@@ -990,6 +990,7 @@ export function mountAgentFront(root, transport, opts = {}) {
         if (!ev.parent) setBusy(ev.name === 'Agent' ? '에이전트 실행 중' : `${toolLabel(ev.name)} 실행 중`);
         endText(sc);
         const d = push(toolCard(ev.name, toolArg(ev.name, ev.input), ev.input), sc);
+        d._tool = { name: ev.name, input: ev.input }; // task 행이 띄운 도구로 갈래를 정한다 (taskRow)
         tools.set(ev.toolUseId, d);
         if (ev.parent) toolParent.set(ev.toolUseId, ev.parent);
         break;
@@ -1007,7 +1008,7 @@ export function mountAgentFront(root, transport, opts = {}) {
         const stat = [d._agent, ev.background ? '백그라운드' : null, u ? `${fmtTok(u.tokens)} · 도구 ${u.toolUses} · ${(u.durationMs / 1000).toFixed(0)}s` : null, ev.phase === 'progress' && ev.lastTool ? toolLabel(ev.lastTool) : null].filter(Boolean).join(' · ');
         d._task.replaceChildren(h('span', { class: 'dim' }, stat), ...(ev.summary ? [h('div', { class: 'sum' }, ev.summary)] : [])); // replaceChildren 은 null 을 글자로 넣는다 (B 워커 지적 2026-09-30)
         if (ev.phase === 'ended') { const sc = ev.toolUseId && subs.get(ev.toolUseId); if (sc) endText(sc); tasks.delete(ev.taskId); }
-        else { const prev = tasks.get(ev.taskId)?.ev; tasks.set(ev.taskId, { card: d, ev: { ...prev, ...ev, agentType: d._agent ?? null, description: prev?.description || ev.description, summary: ev.summary ?? (ev.phase === 'progress' ? ev.description : null) } }); } // progress 의 description 은 지금 하는 일 — 요약 자리에
+        else { const prev = tasks.get(ev.taskId)?.ev; tasks.set(ev.taskId, { card: d, ev: { ...prev, ...ev, agentType: d._agent ?? null, description: prev?.description || ev.description, summary: ev.summary ?? (ev.phase === 'progress' ? ev.description : null), startedAt: prev?.startedAt ?? e.at } }); } // progress 의 description 은 지금 하는 일 — 요약 자리에
         if (!replaying) renderSide();
         break;
       }
@@ -1406,12 +1407,21 @@ export function mountAgentFront(root, transport, opts = {}) {
     return popRow('a', { onclick: () => goTask(card), title: ev.summary ?? null }, vic(info?.vendor ?? ready?.vendor ?? 'claude', 'work'), `${ev.agentType ?? 'task'} · ${ev.description ?? ''}`,
       [u ? `${(u.durationMs / 1000).toFixed(0)}s · ${fmtTok(u.tokens)} 토큰` : null, ev.lastTool].filter(Boolean).join(' · ') || '실행 중');
   };
+  // Claude 의 Monitor·백그라운드 Bash 도 task 이벤트로 온다 (task_type local_bash, 서브에이전트는 local_agent — 2026-11-28 SDK 0.3.322 실측).
+  // 이벤트에 종류를 싣지 않고 띄운 도구 카드 이름으로 갈라 background 칸에 둔다. 정지·출력 보기는 없고 누르면 피드의 그 도구 카드로 (ticket slcode-run-pop-monitor-as-bg, 사용자 2026-11-28)
+  const isShell = (t) => t.card._tool?.name === 'Bash' || t.card._tool?.name === 'Monitor';
+  const shellRow = ({ card, ev }) => {
+    const { name, input } = card._tool, cmd = input?.command ?? input?.ws?.url;
+    return popRow('a', { onclick: () => goTask(card), title: '도구 카드로' }, h('span', { class: 'term' }, icon('term')), ev.description || cmd || name,
+      [name, ev.startedAt ? ago(ev.startedAt) : null, ev.description && cmd && cmd !== ev.description ? h('code', { class: 'cmd', title: cmd }, cmd) : null].filter(Boolean).flatMap((x, i) => (i ? [' · ', x] : [x])));
+  };
   function paintWk() {
     const mates = workingKids(), bg = bgRunning(), n = tasks.size + mates.length + bg.length;
+    const all = [...tasks.values()], shells = all.filter(isShell), agentTasks = all.filter((t) => !isShell(t));
     if (popOpen === 'run' && !n) popOpen = null;
     // 펼친 동안만 2초마다 background 목록을 다시 받는다 — 지난 시간·출력 크기 (생기고 끝나는 것은 session.bg 로 온다)
     term.sync(bgTasks, current);
-    const tick = popOpen === 'run' && bg.length;
+    const tick = popOpen === 'run' && (bg.length || shells.length);
     if (tick && !bgTick) bgTick = setInterval(() => rpc('session.bgList', { id: current }).then((r) => paintBg(r.tasks, true), () => {}), 2000); else if (!tick && bgTick) { clearInterval(bgTick); bgTick = null; }
     const sessions = family?.sessions.length ? family.sessions : current ? [{ id: current, title: info?.title ?? null, parent: null, live: true }] : [];
     // 혼자(관련 세션이 이 세션 하나)면 세션 알약을 두지 않는다 (사용자 2026-11-26)
@@ -1425,8 +1435,9 @@ export function mountAgentFront(root, transport, opts = {}) {
     let pop = null;
     if (popOpen === 'fam') pop = [famRow(sessions.find((s) => s.id === current) ?? { id: current, title: info?.title, live: true }), ...sessions.filter((s) => s.id !== current).map(famRow)];
     else if (popOpen === 'run') {
-      const agents = [...[...tasks.values()].map(taskRow), ...mates.map((k) => famRow(sessions.find((s) => s.id === k.id) ?? { id: k.id, title: k.title, parent: { kind: 'child' }, live: true }))];
-      pop = [agents.length ? h('div', { class: 'gh' }, `에이전트 ${agents.length}`) : null, ...agents, bg.length ? h('div', { class: 'gh' }, `background ${bg.length}`) : null, ...bg.map(bgRow)];
+      const agents = [...agentTasks.map(taskRow), ...mates.map((k) => famRow(sessions.find((s) => s.id === k.id) ?? { id: k.id, title: k.title, parent: { kind: 'child' }, live: true }))];
+      const back = [...shells.map(shellRow), ...bg.map(bgRow)];
+      pop = [agents.length ? h('div', { class: 'gh' }, `에이전트 ${agents.length}`) : null, ...agents, back.length ? h('div', { class: 'gh' }, `background ${back.length}`) : null, ...back];
     }
     // 팀원(자식) 세션은 맨 앞에 부모로 돌아가는 알약 (사용자 2026-11-25, Paseo 처럼). 복제본은 피드의 forked from 표지가 원본으로 간다
     // 열지 못한 꺼진 팀원 화면(refuseSession)은 info 가 없다 — 관련 세션 목록의 parent 로

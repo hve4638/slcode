@@ -12,9 +12,9 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const tmp = (p: string) => fs.mkdtempSync(path.join(os.tmpdir(), p));
 const chrome = ['google-chrome', 'chromium', 'chromium-browser'].find((c) => { try { execFileSync('which', [c], { stdio: 'ignore' }); return true; } catch { return false; } });
 
-/** Messages API 흉내 — 무엇을 받든 "hi" */
-async function fakeApi() {
-  let n = 0;
+/** Messages API 흉내 — 무엇을 받든 "hi". tool 을 주면 메인 에이전트의 첫 요청에만 그 도구 호출 */
+async function fakeApi(tool?: { name: string; input: unknown }) {
+  let n = 0, called = false;
   const sse = (text: string) => ([
     ['message_start', { type: 'message_start', message: { id: `msg_${++n}`, type: 'message', role: 'assistant', model: 'claude-haiku-4-5', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 5, output_tokens: 1 } } }],
     ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }],
@@ -23,11 +23,24 @@ async function fakeApi() {
     ['message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 1 } }],
     ['message_stop', { type: 'message_stop' }],
   ] as [string, unknown][]).map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`).join('');
+  const call = (t: { name: string; input: unknown }) => ([
+    ['message_start', { type: 'message_start', message: { id: `msg_${++n}`, type: 'message', role: 'assistant', model: 'claude-haiku-4-5', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 5, output_tokens: 1 } } }],
+    ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: `toolu_${n}`, name: t.name, input: {} } }],
+    ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify(t.input) } }],
+    ['content_block_stop', { type: 'content_block_stop', index: 0 }],
+    ['message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 1 } }],
+    ['message_stop', { type: 'message_stop' }],
+  ] as [string, unknown][]).map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`).join('');
   const srv = http.createServer((req, res) => {
-    req.resume();
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => chunks.push(c));
     req.on('end', () => {
       if (!req.url?.startsWith('/v1/messages') || req.url.includes('count_tokens')) { res.writeHead(200, { 'content-type': 'application/json' }).end('{"input_tokens":5}'); return; }
-      res.writeHead(200, { 'content-type': 'text/event-stream' }).end(sse('hi'));
+      let main = false;
+      try { main = (JSON.parse(Buffer.concat(chunks).toString('utf8')).tools?.length ?? 0) > 5; } catch { /* 본문 없음 */ }
+      const use = tool && main && !called;
+      if (use) called = true;
+      res.writeHead(200, { 'content-type': 'text/event-stream' }).end(use ? call(tool) : sse('hi'));
     });
   });
   await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()));
@@ -451,6 +464,41 @@ test('웹: 사이드바는 고정 글 줄·활동 기록·"세션 구성" 한 �
     assert.equal(await b.ev(`document.querySelector('.pvl .filter')`), null);
     for (const type of ['rawKeyDown', 'keyUp']) await b.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
     await b.until(`!document.querySelector('dialog.pvd').open`, 'Esc 로 닫힘');
+  } finally {
+    c.close();
+    await b.close().catch(() => {});
+    await h.close('test');
+    api.srv.close();
+    for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
+    Object.assign(process.env, saved);
+  }
+});
+
+test('웹: Claude 의 Monitor 는 실행 중 목록의 background 칸에 터미널 아이콘·단추 없이 보이고, 누르면 피드의 Monitor 카드를 연다 (ticket slcode-run-pop-monitor-as-bg)', { skip: !chrome && 'chrome 없음', timeout: 120000 }, async (t) => {
+  const b = await openChrome(chrome!).catch((e: Error) => e);
+  if (b instanceof Error) { t.skip(b.message); return; }
+  const api = await fakeApi({ name: 'Monitor', input: { description: '서버가 뜰 때까지', timeout_ms: 60000, command: 'for i in $(seq 1 60); do sleep 1; done' } });
+  const saved = { ...process.env };
+  for (const k of Object.keys(process.env)) if (k.startsWith('CLAUDE') || k.startsWith('ANTHROPIC')) delete process.env[k];
+  Object.assign(process.env, { HOME: tmp('slcode-monrow-home-'), ANTHROPIC_API_KEY: 'sk-ant-api03-FAKEKEYFAKEKEY', ANTHROPIC_BASE_URL: api.url, SLCODE_GRACE_SECS: '1' });
+  const { serveSession } = await import('../src/serve.ts');
+  const { connectSession } = await import('../src/client.ts');
+  const h = await serveSession({ dir: tmp('slcode-monrow-'), cwd: tmp('slcode-monrow-work-'), web: true, permissionMode: 'bypassPermissions' });
+  const c = await connectSession(h.sock);
+  try {
+    await b.send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+    await b.send('Page.navigate', { url: h.url });
+    await b.until(`document.querySelector('.pill')?.textContent === '대기'`, '화면');
+    await c.request('session.send', { id: h.session.id, text: 'watch' });
+    await b.until(`document.querySelector('.wk .pl.busy')?.textContent === '1 실행 중'`, '실행 중 알약');
+    await b.ev(`document.querySelector('.wk .pl.busy').click()`);
+    await b.until(`!!document.querySelector('.wk .pop .r')`, '펼친 목록');
+    const pop = await b.ev(`[...document.querySelectorAll('.wk .pop > *')].map((x) => x.classList.contains('gh') ? '# ' + x.textContent : [x.querySelector('.t').textContent, x.querySelector('.s').textContent, !!x.querySelector('.ic .term'), !!x.querySelector('button')].join(' | '))`);
+    assert.equal((pop as string[]).length, 2, '에이전트 칸 없이 background 칸 하나');
+    assert.equal((pop as string[])[0], '# background 1');
+    assert.match((pop as string[])[1], /^서버가 뜰 때까지 \| Monitor · \d+s · for i in \$\(seq 1 60\); do sleep 1; done \| true \| false$/, '설명·도구 이름·지난 시간·명령, 터미널 아이콘, 단추 없음');
+    await b.ev(`document.querySelector('.wk .pop .r').click()`);
+    await b.until(`(() => { const d = [...document.querySelectorAll('details.tool')].find((x) => x.querySelector('summary .name').textContent === 'Monitor'); return d?.open && !document.querySelector('.wk .pop'); })()`, '목록이 닫히고 Monitor 카드가 열린다');
   } finally {
     c.close();
     await b.close().catch(() => {});
