@@ -837,7 +837,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       let r: unknown;
       try {
         try { r = await send(); }
-        catch (e) { if ((e as CoreError).code !== ERR.notLive) throw e; r = await send(); }
+        catch (e) { if ((e as CoreError).code !== ERR.notLive && (e as CoreError).code !== 'closed') throw e; await children.ended(child); r = await send(); }
       } catch (e) { if (ref) dropRef(child, ref); throw e; }
       if (!answer) return r;
       arm(child, ref!);
@@ -970,7 +970,9 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   function maybeEndWithAnswer() {
     if (!answered || closed || !team()?.endWithAnswer) return;
     answered = false;
-    void reported.then(() => setImmediate(() => {
+    const r = reported;
+    void r.then(() => setImmediate(() => {
+      if (r !== reported) return; // 그 사이 다음 턴이 끝났다 — 그 턴의 답을 보낸 뒤 그 턴의 확인이 닫는다
       const calm = session.state === 'idle' && !pending.length && !waiting.length && !draining && !session.pendingApprovals().length;
       if (calm && team()?.endWithAnswer) void close(ANSWERED);
     }));

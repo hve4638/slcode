@@ -84,6 +84,9 @@ export class Children {
     await this.adopt(hello.id, hello.sock, false);
   }
 
+  /** 닫히는 중인 팀원 — 리더와의 연결이 끝나 표에서 빠질 때까지 (hook 의 done 처리가 먼저 돈다) */
+  async ended(id: string): Promise<void> { await this.kids.get(id)?.conn.done; }
+
   /** 기동 때 — 이 세션의 켜진 link 팀원(교체 전의 core 나 닫히기 전의 리더가 띄운 것)을 다시 소유한다. 사람이 따로 소유한 팀원은 팀원 core 가 거절한다 */
   async adoptLive(): Promise<void> {
     for (const m of EventLog.list(this.o.sessionsDir)) {

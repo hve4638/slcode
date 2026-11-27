@@ -188,7 +188,10 @@ test('subagent 는 Claude 서브에이전트처럼: --wait 면 답이 메시지 
   const kid4 = busy.out.trim();
   const req4 = (await until(async () => (await pc.request('session.children', { id: lid })).children.find((k) => k.id === kid4 && k.pending.length))).pending[0];
   const next = cli(dir, lid, ['prompt', kid4, '--wait', '--', 'no-call']);
-  await sleep(500); // 지시가 팀원의 큐에 들어갈 때까지
+  // 지시가 팀원의 큐에 들어갈 때까지 — 부하에서는 CLI 기동이 길어 고정 시간으로는 deny 가 먼저 닿았다 (ticket slcode-ci-test-flakes)
+  const kc4 = await connectSession(sockOf(dir, kid4));
+  await until(async () => (await kc4.request('session.attach', { id: kid4, since: Number.MAX_SAFE_INTEGER })).queue.some((q) => q.text === 'no-call'));
+  kc4.close();
   await pc.request('session.childApprove', { id: lid, child: kid4, requestId: req4.requestId, decision: 'deny' });
   const got = await next;
   assert.equal(got.code, 0, got.err);
@@ -196,6 +199,19 @@ test('subagent 는 Claude 서브에이전트처럼: --wait 면 답이 메시지 
   await until(() => mailTurns(dir, lid, 'result').length === 3); // 앞 턴의 답은 메시지로
   assert.match((mailTurns(dir, lid, 'result')[2].ev as { text: string }).text, new RegExp(`from="${kid4}"[^>]*>\\ndecision=decline`));
   assert.ok(await until(async () => !(await sockAlive(sockOf(dir, kid4)))), '큐가 빈 뒤에 닫혔다');
+
+  // 팀원이 턴을 막 끝내고 답하며 닫히는 순간에 기다리며 시켜도 답을 받는다 — 앞 턴의 닫기 확인이 새 턴의 답보다 먼저 닫거나,
+  // 닫히는 중이라 거절된 지시를 다 닫히기 전에 다시 보내던 경쟁 (ticket slcode-ci-test-flakes). 틈이 deny 뒤 몇 ms 라 보내는 때를 0~7ms 로 훑는다
+  for (let i = 0; i < 8; i++) {
+    const b = await cli(dir, lid, ['team', 'new', '--cwd', work, '-s', '--', 'touch it']);
+    const k = b.out.trim();
+    const rq = (await until(async () => (await pc.request('session.children', { id: lid })).children.find((x) => x.id === k && x.pending.length))).pending[0];
+    await pc.request('session.childApprove', { id: lid, child: k, requestId: rq.requestId, decision: 'deny' });
+    await sleep(i);
+    const r = await pc.request('session.childCall', { id: lid, child: k, method: 'session.send', params: { text: 'no-call' }, wait: true }) as { answer: string };
+    assert.equal(r.answer, 'done', `닫히는 순간에 보낸 지시의 답 (${i + 1}번째)`);
+    assert.ok(await until(async () => !(await sockAlive(sockOf(dir, k)))));
+  }
 
   // --wait 는 답을 받는 팀원만
   const noWait = await cli(dir, lid, ['team', 'new', '--cwd', work, '-t', '--wait', '--', 'no-call']);

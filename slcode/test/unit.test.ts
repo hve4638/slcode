@@ -10,14 +10,17 @@ import type { LoggedEvent } from '../src/protocol.ts';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'slcode-'));
 
+// pid_max(최대 4194304)보다 커서 살아 있을 수 없는 pid. 1234 같은 작은 값은 pid 번호가 작은 CI 러너에서 살아 있었다
+const DEAD = 999999991;
+
 test('lock: 빈 자리·스테일·소유자만 해제', async () => {
   const dir = tmp(); const lock = path.join(dir, 'startup.lock');
-  assert.deepEqual(await acquireLock(lock, 1234, 200), { ok: true });
-  assert.equal(readPid(lock), 1234);
-  // 1234 는 죽은 pid → 스테일로 보고 새 소유자가 가져간다
+  assert.deepEqual(await acquireLock(lock, DEAD, 200), { ok: true });
+  assert.equal(readPid(lock), DEAD);
+  // DEAD 는 죽은 pid → 스테일로 보고 새 소유자가 가져간다
   assert.deepEqual(await acquireLock(lock, 5678, 200), { ok: true });
   assert.equal(readPid(lock), 5678);
-  releaseLock(lock, 1234); assert.ok(fs.existsSync(lock), '남의 잠금은 지우지 않는다');
+  releaseLock(lock, DEAD); assert.ok(fs.existsSync(lock), '남의 잠금은 지우지 않는다');
   releaseLock(lock, 5678); assert.ok(!fs.existsSync(lock));
 });
 
