@@ -412,6 +412,16 @@ export type Methods = {
   /** 출력 파일의 from(바이트) 뒤 — 많으면 끝 128KB 만(그때 start > from), 다음 from 은 end. before 를 주면 그 앞 128KB 안에서 줄 머리부터(end = before).
    *  화면의 출력 창이 열린 동안 부른다 (ticket slcode-sidebar-revamp, 사용자 2026-11-25) */
   'session.bgTail': { params: { id: string; task: string; from?: number; before?: number }; result: { start: number; end: number; text: string } };
+  // ---- flow (ticket slcode-flow-core, 사용자 결정 2026-11-28 — 형식은 잠정) — 세션 안의 `slcode flow` 가 자기 세션 소켓으로 부른다. 스크립트 노드는 이 core 가 실행한다.
+  //      거절(진행 중 flow 가 있는데 start, waiting 이 아닌데 next, 선·인자 틀림)은 flow_refused — 글에 칠 수 있는 명령을 넣는다
+  /** FLOW.yaml 을 찾아 검사하고 시작 노드에 들어간다 — 시작 노드가 스크립트면 next 처럼 이어 실행한다 */
+  'session.flowStart': { params: { id: string; flow: string }; result: { steps: FlowStep[]; view: FlowView } };
+  /** 선을 따라 스크립트 노드를 실행하고 다음 에이전트 노드나 끝에서 멈춘다. 선이 하나면 exit 를 생략할 수 있다 */
+  'session.flowNext': { params: { id: string; exit?: string; args?: Record<string, string> }; result: { steps: FlowStep[]; view: FlowView } };
+  /** 지금 flow(없으면 null — 끝난 flow 도 다음 start 까지 보인다)와 이 세션에서 쓸 수 있는 flow 목록 */
+  'session.flowStatus': { params: { id: string }; result: { view: FlowView | null; flows: FlowEntry[] } };
+  /** 진행 중인 flow 를 끝낸다 — 도는 스크립트가 있으면 끈다 */
+  'session.flowStop': { params: { id: string }; result: { view: FlowView | null } };
   // ---- 팀원 세션 (ticket slcode-team-agent, 사용자 결정 2026-11-07~08) — 리더 core 가 팀원 core 를 띄우고, link 팀원은 소유한다
   /** 리더 세션 안의 `slcode team new` 가 부른다 — 팀원을 띄우고(link 면 소유하고) id 를 돌려준다. vendor·model·effort·mode 는 주지 않으면 리더를 따른다(모델·effort 는 벤더가 같을 때만).
    *  team 은 관여 옵션 — 빠진 키는 teammate 프리셋 값. 이 세션이 팀원을 만들지 못하면(meta.noTeam) team_disabled. */
@@ -515,6 +525,17 @@ export type EventName = keyof Broadcasts;
  *  pid 는 감싸는 sh 의 pid 이자 프로세스 그룹 id. 끝나면 endedAt 과 code(exit code, 모르면 null)·signal(exit 파일 없이 시그널로 죽었을 때). stoppedBy 는 slcode 가 끈 까닭 */
 export type BgTask = { id: string; command: string; description: string; cwd: string; pid: number; startedAt: number; endedAt?: number; code?: number | null; signal?: string | null; stoppedBy?: 'agent' | 'user' | 'close'; output: string; /** 출력 파일 크기(바이트) — 알려 줄 때의 값 */ size: number };
 
+/** flow 의 스크립트 노드 한 번 (ticket slcode-flow-core) — code 는 시그널로 끝나면 null, tail 은 출력 끝 40줄, log 는 전체 출력 파일 */
+export type FlowStep = { node: string; command: string; code: number | null; signal?: string | null; log: string; tail: string };
+/** 지금 flow 의 모양 — node 는 멈춘 노드(running 이면 도는 노드), exits 는 그 노드의 나가는 선 (ticket slcode-flow-core, 형식 잠정) */
+export type FlowView = {
+  flow: string; file: string; node: string; kind: 'agent' | 'script' | 'end'; state: 'waiting' | 'running' | 'blocked' | 'ended' | 'stopped';
+  guide: string; notice?: string; exits: { name: string; to: string; args: string[]; guide?: string }[];
+  visits: Record<string, number>; maxVisits: Record<string, number>;
+};
+/** 쓸 수 있는 flow — 읽지 못하거나 틀린 파일이면 error */
+export type FlowEntry = { name: string; file: string; description: string; error?: string };
+
 export type Mail = { id: string; from: string; to: string; ts: number; kind: string; body: unknown; /** 답장이 가리키는 원 메시지 id (kind=reply) */ re?: string; via?: string; /** 받는 세션이 idle 이 된 뒤에 넣는다 — 없으면 받는 즉시 (ticket slcode-team-agent) */ lazy?: boolean };
 
 export type RequestFrame = { id: number | string; method: string; params?: unknown };
@@ -538,6 +559,8 @@ export const ERR = {
   parentOwned: 'parent_owned',
   /** 팀원을 만들지 못하는 세션 (설정의 "새 세션 팀원" 을 끄고 열었거나 noTeam 팀원) */
   teamDisabled: 'team_disabled',
+  /** flow 가 지금 그 동작을 받지 않는다 (ticket slcode-flow-core) — 글에 칠 수 있는 명령이 있다. CLI 는 종료 코드 2 */
+  flowRefused: 'flow_refused',
 } as const;
 
 export class CoreError extends Error {

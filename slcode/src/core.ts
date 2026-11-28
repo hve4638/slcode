@@ -25,7 +25,8 @@ import { CLAUDE_PREFIX, peerDir, peerName, startPeer } from './claudePeer.js';
 import { ANSWERED, Children, teamOf, teamOptionsError } from './children.js';
 import { familyPrompt, SLCODE_PROMPT } from './prompt.js';
 import { listAgents } from './teamAgents.js';
-import { TEAM_TOOL_NAMES, slcodeMcp } from './teamTools.js';
+import { FLOW_NEXT_TOOL, TEAM_TOOL_NAMES, slcodeMcp } from './teamTools.js';
+import { Flow, FLOW_DIR } from './flow.js';
 import { Background, BG_DIR, BG_STOP_TOOL, endText } from './background.js';
 import { blockInspect, CODEX_ROUTE, codexArgs, codexUpstream, inspectBlocked, inspectEnv, keepsFirstParty, sdkVersion, startInspect, turnCalls, upstreamOf, type InspectProxy } from './inspect.js';
 import { InspectStore, maybeSweep } from './inspectDb.js';
@@ -207,6 +208,8 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   // 교체 때는 손만 떼고(release) 새 core 가 이어 맡는다(adopt). 닫기에는 끈다
   const bgs: Background = new Background({ dir: path.join(logFile.dir, BG_DIR), env, log, onEnd: (t) => take(newMail({ from: `bg:${t.id}`, to: sid, kind: 'exited', body: endText(t) })),
     onChange: () => { if (!closed) broadcast('session.bg', { id: sid, tasks: bgs.list() }); } }); // 화면의 background 표시
+  // flow (ticket slcode-flow-core, 사용자 결정 2026-11-28) — 스크립트 노드는 이 core 가 벤더 env·세션 폴더로 실행한다. 도는 동안은 교체를 미루고 끝나면 다시 본다
+  const flow = new Flow({ dir: path.join(logFile.dir, FLOW_DIR), cwd, stateDir: P.dir, env, log, onIdle: () => maybeRetire() });
   // inspect (ticket slcode-inspect-proxy·slcode-inspect-default-on) — 켜져 있으면 벤더를 띄우기 전에 proxy 를 세우고 벤더 env 의 ANTHROPIC_BASE_URL 을 그리로.
   // 기록은 세션 폴더 inspect/inspect.db. proxy 를 띄운 core 는 3일마다 상태 폴더의 꺼진 세션 raw 를 정리한다 (기록이 늘어나는 것은 proxy 가 떠 있을 때뿐)
   const inspectDir = path.join(logFile.dir, 'inspect');
@@ -324,7 +327,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       // background 도구는 모든 Claude 세션에 — BackgroundRun 은 Bash 처럼 권한 모드대로 승인을 묻고 (ticket slcode-background-run-tool, 사용자 2026-11-23),
       // BackgroundStop 은 이 세션이 띄운 작업만 멈추므로 묻지 않는다
       mcpServers: () => ({ slcode: slcodeMcp({ cli: path.join(PKG, 'dist', 'cli.js'), env, cwd }, canTeam) }),
-      allowedTools: [...(canTeam ? TEAM_TOOL_NAMES : []), BG_STOP_TOOL],
+      allowedTools: [...(canTeam ? TEAM_TOOL_NAMES : []), BG_STOP_TOOL, FLOW_NEXT_TOOL],
       ...(parentId && team()?.endWithAnswer ? { noAsk: true } : {}),
     });
   // 연 표지를 열 때의 훅 기록보다 먼저 — 화면은 이것을 만나면 마지막 턴 뒤의 앞선 열 때 알림(바꾸기 전 프로필·벤더의 것 등)을 지운다
@@ -751,6 +754,16 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     'session.bgStop': (_c, p) => { mine(p?.id); return bgs.stop(String(p.task ?? ''), p.by === 'user' ? 'user' : 'agent'); },
     'session.bgList': (_c, p) => { mine(p?.id); return { tasks: bgs.list() }; },
     'session.bgTail': (_c, p) => { mine(p?.id); return bgs.tail(String(p.task ?? ''), Number(p.from) || 0, typeof p.before === 'number' ? p.before : undefined); },
+    // ---- flow (ticket slcode-flow-core) — 거절은 flow_refused
+    'session.flowStart': (_c, p) => { mine(p?.id); if (typeof p.flow !== 'string' || !p.flow) throw new CoreError(ERR.badRequest, 'flow required'); return flow.start(p.flow); },
+    'session.flowNext': (_c, p) => {
+      mine(p?.id);
+      const args = p.args ?? {};
+      if (typeof args !== 'object' || Array.isArray(args) || Object.values(args).some((v) => typeof v !== 'string')) throw new CoreError(ERR.badRequest, 'args must map names to text');
+      return flow.next(typeof p.exit === 'string' ? p.exit : undefined, args);
+    },
+    'session.flowStatus': (_c, p) => { mine(p?.id); return flow.status(); },
+    'session.flowStop': (_c, p) => { mine(p?.id); return flow.stop(); },
     'session.deliver': (_c, p) => {
       mine(p?.id);
       const m = p.mail;
@@ -1144,7 +1157,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     let deadline: NodeJS.Timeout | undefined;
     // 리더 닫힘 정리 (ticket slcode-team-worktree) — 팀원이 닫히기를 기다려 worktree 를 지우는 일은 벤더 닫기와 함께
     const cleaned = children.cleanWorktrees();
-    const stopped = bgs.closeAll(); // background 작업은 끈다 (사용자 결정 2026-11-23)
+    const stopped = Promise.all([bgs.closeAll(), flow.close()]); // background 작업·flow 의 스크립트는 끈다 (사용자 결정 2026-11-23)
     await Promise.race([session.close(reason), new Promise<void>((r) => { deadline = setTimeout(() => { log(`vendor did not close in ${CLOSE_DEADLINE_MS / 1000}s — leaving it`); r(); }, CLOSE_DEADLINE_MS); })]);
     clearTimeout(deadline);
     await cleaned;
@@ -1167,9 +1180,9 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   let retiring = false;
   /** 돌고 있는 background task — 끝날 때까지 교체를 미룬다 */
   const bg = new Set<string>();
-  /** 내려도 잃는 것이 초안뿐인 때 — 진행 턴·대기 승인·줄 선 턴·밀린 메시지·대기 ask·background task·inspect 토글이 없다 */
+  /** 내려도 잃는 것이 초안뿐인 때 — 진행 턴·대기 승인·줄 선 턴·밀린 메시지·대기 ask·background task·inspect 토글·도는 flow 스크립트가 없다 */
   const calm = () => !closed && !switching && session.state === 'idle' && !session.pendingApprovals().length
-    && !(session instanceof ClaudeSession && session.queued) && !pending.length && !asks.size && !bg.size && !waiting.length && !draining;
+    && !(session instanceof ClaudeSession && session.queued) && !pending.length && !asks.size && !bg.size && !waiting.length && !draining && !flow.running;
   function maybeRetire() {
     if (!retire || retiring || !calm()) return;
     if (owner && !owner.follows) { log('replacement cancelled: the session owner cannot follow it'); retire = null; return; }

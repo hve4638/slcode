@@ -28,8 +28,9 @@ import { providerMethod, PROVIDER_METHODS, type ProviderMethod } from './provide
 import { findAgent, listAgents, type AgentDef } from './teamAgents.js';
 import { createWorktree, removeWorktree, worktreeLoss, type Loss } from './worktree.js';
 import { summarize } from './activity.js';
+import { flowText, parseNextArgs } from './flow.js';
 import type { Worktree } from './worktree.js';
-import { FILES, PERMISSION_MODES, TEAM_PRESETS, type ApprovalRequest, type BgTask, type LoggedEvent, type Methods, type SessionInfo } from './protocol.js';
+import { CoreError, ERR, FILES, PERMISSION_MODES, TEAM_PRESETS, type ApprovalRequest, type BgTask, type LoggedEvent, type Methods, type SessionInfo } from './protocol.js';
 
 type Flags = { port?: string; host?: string; stdio?: boolean; vendor?: string; mode?: string; title?: string; model?: string; effort?: string; profile?: string; env?: string[]; param?: string[]; since?: string; tail?: string; turn?: string; dir?: string; raw?: boolean; 'no-inspect'?: boolean; all?: boolean; force?: boolean; json?: boolean; remember?: boolean; from?: string; unset?: string[]; re?: string; timeout?: string; answer?: string; 'no-web'?: boolean; web?: boolean; takeover?: boolean; version?: boolean; help?: boolean; 'from-start'?: boolean; to?: string[]; remove?: boolean; name?: string; options?: string; subagent?: boolean; teammate?: boolean; detached?: boolean; lazy?: boolean; wait?: boolean; agent?: string; cwd?: string; worktree?: string; self?: boolean; key?: string };
 
@@ -130,6 +131,13 @@ background 실행 (세션 안의 에이전트가 친다 — Claude 세션은 같
                                  Esc(중지)에는 살고 세션을 닫으면 꺼진다. 스스로 끝나면 이 세션이 <slcode-message from="bg:<id>" kind="exited"> 를 받는다
 * bg stop <id>                   프로세스 그룹에 SIGTERM, 5초 안에 끝나지 않으면 SIGKILL. 끝난 꼴을 출력한다 (메시지는 오지 않는다)
 * bg list                        이 세션의 작업 — id·상태·시작 시각·설명·명령·출력 파일
+flow 절차 (세션 안의 에이전트가 친다 — Claude 세션은 같은 일을 하는 FlowNext 도구도 있다)
+* flow start <flow>              절차 .slcode/flows/<flow>/FLOW.yaml(폴더에서 위로, 그다음 상태 폴더의 flows/)를 시작한다 — 세션당 하나
+* flow next [<선>] [--<인자> <값>]...
+                                 지금 에이전트 노드의 선을 고른다. 그 길의 스크립트 노드를 core 가 실행하고 다음 에이전트 노드나 끝에서 멈춰
+                                 안내와 나가는 선을 출력한다. 선이 하나면 생략, 거절(선·인자 틀림, 방문 상한)은 종료 코드 2
+* flow status                    지금 노드·방문 수·나가는 선 (flow 가 없으면 쓸 수 있는 flow 목록)
+* flow stop                      진행 중인 flow 를 끝낸다 (도는 스크립트는 끈다)
 에이전트 플러그인 (Claude·Codex 세션에 싣는다. 바꾼 설정은 새 세션부터, 떠 있는 세션은 사이드바의 다시 싣기로 — Codex 는 skill 만)
   plugin add <folder|github url> slcode-plugin.json(애드온은 slcode-addon.json)이 있는 원본 폴더를 설치한다. 같은 내용이면 아무것도 하지 않는다
                                  https://github.com/<owner>/<repo>[/tree/<브랜치·태그>[/<하위 폴더>]] 는 git 으로 받아 설치한다
@@ -171,7 +179,19 @@ function usage(msg?: string): never {
   process.exit(2);
 }
 // 값이 선택인 --worktree (ticket slcode-team-worktree, Claude 의 --worktree [name] 과 같다) — parseArgs 에는 그런 옵션이 없어 뒤가 없거나 옵션이면 빈 값으로 바꿔 읽는다
+// flow 의 인자 이름은 flow 마다 달라 parseArgs 에 넣지 않는다 (ticket slcode-flow-core) — 전역 파싱은 --dir·--help 만 보고 나머지는 flow.parseNextArgs 가 읽는다
+const FLOW_ARGV: string[] = [];
 const ARGS = process.argv.slice(2);
+if (ARGS[0] === 'flow') {
+  const keep = ['flow'];
+  for (let i = 1; i < ARGS.length; i++) {
+    if (ARGS[i] === '--help' || ARGS[i] === '-h') keep.push(ARGS[i]);
+    else if (ARGS[i] === '--dir' && i + 1 < ARGS.length) keep.push(ARGS[i], ARGS[++i]);
+    else if (ARGS[i].startsWith('--dir=')) keep.push(ARGS[i]);
+    else FLOW_ARGV.push(ARGS[i]);
+  }
+  ARGS.splice(0, ARGS.length, ...keep);
+}
 for (let i = 0, end = ARGS.includes('--') ? ARGS.indexOf('--') : ARGS.length; i < end; i++) if (ARGS[i] === '--worktree' && (i + 1 >= end || ARGS[i + 1].startsWith('-'))) ARGS[i] = '--worktree=';
 let parsed: ReturnType<typeof parseArgs>;
 try {
@@ -306,6 +326,32 @@ async function bg(rest: string[]) {
       const { tasks } = await client.request('session.bgList', { id: sid });
       console.log(tasks.length ? tasks.map((t) => `${t.id}  ${how(t)}  ${new Date(t.startedAt).toISOString()}  ${t.description || '-'}  ${t.command}  ${t.output}`).join('\n') : '(no background tasks)');
     } else usage('bg run|stop|list');
+  } finally { client.close(); }
+}
+/** `slcode flow start|next|status|stop` (ticket slcode-flow-core, 사용자 결정 2026-11-28) — 자기 세션 core 의 session.flow*. 거절(flow_refused)·틀린 인자는 종료 코드 2 */
+async function flowCmd(argv: string[]) {
+  const sid = inSession();
+  const [sub, ...args] = argv;
+  if (sub === 'start' && (args.length !== 1 || args[0].startsWith('-'))) usage('flow start <flow>');
+  if ((sub === 'status' || sub === 'stop') && args.length) usage(`flow ${sub} takes no arguments`);
+  let next: ReturnType<typeof parseNextArgs> | null = null;
+  if (sub === 'next') try { next = parseNextArgs(args); } catch (e) { usage(`flow next: ${(e as Error).message}`); }
+  if (!['start', 'next', 'status', 'stop'].includes(sub)) usage('flow start <flow> | next [<exit>] [--<arg> <value>]... | status | stop');
+  const { client } = await liveClient(sid);
+  try {
+    if (sub === 'start') console.log(flowText(await client.request('session.flowStart', { id: sid, flow: args[0] })));
+    else if (sub === 'next') console.log(flowText(await client.request('session.flowNext', { id: sid, ...(next!.exit !== undefined ? { exit: next!.exit } : {}), args: next!.args })));
+    else if (sub === 'stop') console.log(flowText({ steps: [], ...(await client.request('session.flowStop', { id: sid })) }) || 'no flow is running.');
+    else {
+      const { view, flows } = await client.request('session.flowStatus', { id: sid });
+      const going = view && (view.state === 'waiting' || view.state === 'running' || view.state === 'blocked');
+      const list = flows.length ? flows.map((f) => `  ${f.name}  ${f.error ? `(error: ${f.error})` : f.description || '-'}  ${f.file}`).join('\n') : '  (none — add .slcode/flows/<name>/FLOW.yaml)';
+      console.log(going ? flowText({ steps: [], view }) : `${view ? flowText({ steps: [], view }) : 'no flow is running.'}\nFlows (slcode flow start <name>):\n${list}`);
+    }
+  } catch (e) {
+    if (!(e instanceof CoreError) || e.code !== ERR.flowRefused) throw e;
+    console.error(e.message);
+    process.exitCode = 2;
   } finally { client.close(); }
 }
 /** `slcode team new` (ticket slcode-team-agent, 사용자 결정 2026-11-07~08) — 세션 안의 모델이 Bash 로 친다. 그 세션(리더)의 core 에 팀원을 청하고 id 를 출력하고 바로 끝난다.
@@ -779,6 +825,7 @@ try {
       await resumeLog(log, ['raw', 'no-inspect', 'no-web', 'dir']); // --title·--mode 는 위 기록(meta)에 들어가 카드 세션에도 간다
       break;
     }
+    case 'flow': { await flowCmd(FLOW_ARGV); break; } // flow (ticket slcode-flow-core) — 세션 안 전용
     case 'bg': { await bg(rest); break; } // background 실행 (ticket slcode-background-run-tool) — 세션 안 전용
     case 'team': { // 팀원 (ticket slcode-team-agent) — 세션 안 전용
       if (rest[0] === 'clean-worktree') { await teamCleanWorktree(rest.slice(1)); break; }

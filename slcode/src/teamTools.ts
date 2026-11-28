@@ -15,6 +15,8 @@ const NO_LIMIT_MS = 2147483647;
 
 /** 세션이 보는 도구 이름 — mcp__<서버 키>__<도구>. 서버 키 slcode 는 core 의 mcpServers 키다. 이 이름들은 승인을 묻지 않는다 */
 export const TEAM_TOOL_NAMES = ['mcp__slcode__Subagent', 'mcp__slcode__ContinueSubagent'] as const;
+/** flow 의 선 고르기 (ticket slcode-flow-core) — 모든 Claude 세션에, 승인을 묻지 않는다 */
+export const FLOW_NEXT_TOOL = 'mcp__slcode__FlowNext';
 
 type Run = { code: number; out: string; err: string };
 export type TeamToolsOptions = {
@@ -131,7 +133,27 @@ export function teamTools(o: TeamToolsOptions) {
 }
 
 /** MCP 서버 slcode — 팀원 도구는 team 일 때만, background 도구(background.bgTools, ticket slcode-background-run-tool)는 모든 Claude 세션에 */
+/** FlowNext (ticket slcode-flow-core, 사용자 2026-11-28) — `slcode flow next` 를 부른다. Bash 도구는 10분에 끊겨 긴 스크립트 노드의 결과를 못 받는다.
+ *  Esc 로 멈추면 CLI 만 끊기고 core 의 스크립트는 끝까지 돈다 */
+export function flowTools(o: TeamToolsOptions) {
+  const next = tool(
+    'FlowNext',
+    'Take an exit of the current slcode flow node, the same as the shell command `slcode flow next <exit> [--<arg> <value>]`. '
+      + 'slcode runs the script nodes on that path itself (judged by their exit codes) and stops at the next agent node or the end. '
+      + 'Returns what ran, the new node\'s guide, and its exits. Omit exit when the node has only one.',
+    {
+      exit: z.string().optional().describe('The exit name, for example "commit"'),
+      args: z.record(z.string(), z.string()).optional().describe('The arguments the exit takes, for example {"message": "fix: …"}'),
+    },
+    async (a, extra) => {
+      const r = await runCli(o, ['flow', 'next', ...(a.exit ? [a.exit] : []), ...Object.entries(a.args ?? {}).flatMap(([k, v]) => [`--${k}`, v])], null, signalOf(extra));
+      return text([r.out, r.err].filter(Boolean).join('\n') || `slcode exited with ${r.code}`, r.code !== 0);
+    },
+  );
+  return [next] as const;
+}
+
 export function slcodeMcp(o: TeamToolsOptions, team: boolean): McpSdkServerConfigWithInstance {
   // alwaysLoad — Agent 도구처럼 늘 보이게 (도구 검색 뒤로 미루지 않는다)
-  return createSdkMcpServer({ name: 'slcode', tools: [...(team ? teamTools(o) : []), ...bgTools(o)], alwaysLoad: true, timeout: NO_LIMIT_MS });
+  return createSdkMcpServer({ name: 'slcode', tools: [...(team ? teamTools(o) : []), ...bgTools(o), ...flowTools(o)], alwaysLoad: true, timeout: NO_LIMIT_MS });
 }

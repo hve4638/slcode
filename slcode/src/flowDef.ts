@@ -1,0 +1,135 @@
+// flow 정의 형식 (ticket slcode-flow-core, 사용자 결정 2026-11-28) — FLOW.yaml 의 칸 이름·짧은 꼴·검사 규칙은 이 모듈에만 둔다.
+// 형식은 잠정이다(사용자 2026-11-28: 굳히지 말고 언제든 고칠 수 있게). 바꿀 때는 이 모듈과 flow.flowText 의 안내 꼴만 고친다.
+// 찾는 곳은 폴더에서 위로 올라가며 .slcode/flows/<이름>/FLOW.yaml, 그다음 상태 폴더의 flows/ — 같은 이름은 가까운 것이 이긴다 (teamAgents 와 같은 규칙).
+import fs from 'node:fs';
+import path from 'node:path';
+import { parse } from 'yaml';
+import type { FlowEntry } from './protocol.js';
+
+export const FLOW_FILE = 'FLOW.yaml';
+export const DEFAULT_MAX_VISITS = 10;
+
+export type FlowExit = { name: string; to: string; args: string[]; guide?: string };
+export type FlowNode =
+  | { kind: 'agent'; guide: string; maxVisits: number; exits: FlowExit[] }
+  | { kind: 'script'; run: string; maxVisits: number; ok: string; fail: string }
+  | { kind: 'end'; maxVisits: number };
+export type FlowDef = { description: string; start: string; nodes: Record<string, FlowNode> };
+
+const FLOW_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const NODE_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
+/** env ARG_<이름> 이 셸에서 $ARG_<이름> 으로 읽히게 */
+const ARG_NAME = /^[a-z][a-z0-9_]{0,63}$/;
+
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
+
+export function parseFlow(text: string, file: string): FlowDef {
+  const bad = (why: string): never => { throw new Error(`${file}: ${why}`); };
+  let doc: unknown;
+  try { doc = parse(text); } catch (e) { bad(`not valid YAML: ${(e as Error).message.split('\n')[0]}`); }
+  if (!isObj(doc)) bad('the file must be a mapping with start and nodes');
+  const top = doc as Obj;
+  const only = (o: Obj, keys: string[], where: string) => { for (const k of Object.keys(o)) if (!keys.includes(k)) bad(`${where}: unknown field '${k}' (${keys.join(', ')})`); };
+  only(top, ['description', 'start', 'max-visits', 'nodes'], 'top level');
+  const visits = (v: unknown, where: string): number | undefined => {
+    if (v === undefined) return undefined;
+    if (!Number.isInteger(v) || (v as number) < 1) bad(`${where}: max-visits must be a positive integer`);
+    return v as number;
+  };
+  const flowMax = visits(top['max-visits'], 'top level') ?? DEFAULT_MAX_VISITS;
+  const str = (v: unknown, where: string): string => { if (typeof v !== 'string' || !v.trim()) bad(`${where} must be text`); return (v as string).trim(); };
+  const nodeName = (v: unknown, where: string): string => { const n = str(v, where); if (!NODE_NAME.test(n)) bad(`${where}: '${n}' is not a node name ([a-z0-9-])`); return n; };
+  if (!isObj(top.nodes) || !Object.keys(top.nodes).length) bad('nodes must be a mapping of node names');
+  const start = nodeName(top.start, 'start');
+  const nodes: Record<string, FlowNode> = {};
+  for (const [name, raw] of Object.entries(top.nodes as Obj)) {
+    const at = `node ${name}`;
+    if (!NODE_NAME.test(name)) bad(`${at}: not a node name ([a-z0-9-])`);
+    if (!isObj(raw)) bad(`${at}: must be a mapping`);
+    const n = raw as Obj;
+    const kinds = (['agent', 'run', 'end'] as const).filter((k) => n[k] !== undefined);
+    if (kinds.length !== 1) bad(`${at}: needs exactly one of agent, run, end`);
+    const maxVisits = visits(n['max-visits'], at) ?? flowMax;
+    if (kinds[0] === 'agent') {
+      only(n, ['agent', 'guide', 'max-visits', 'exits'], at);
+      if (n.agent !== 'main') bad(`${at}: agent must be main (teammate nodes are not supported yet)`);
+      if (!isObj(n.exits) || !Object.keys(n.exits).length) bad(`${at}: exits must map exit names to nodes`);
+      const exits: FlowExit[] = [];
+      for (const [ex, e] of Object.entries(n.exits as Obj)) {
+        const where = `${at} exit ${ex}`;
+        if (!NODE_NAME.test(ex)) bad(`${where}: not an exit name ([a-z0-9-])`);
+        if (typeof e === 'string') { exits.push({ name: ex, to: nodeName(e, where), args: [] }); continue; }
+        if (!isObj(e)) bad(`${where}: must be a node name or { to, args, guide }`);
+        only(e as Obj, ['to', 'args', 'guide'], where);
+        const { to, args = [], guide } = e as Obj;
+        if (!Array.isArray(args) || args.some((a) => typeof a !== 'string' || !ARG_NAME.test(a))) bad(`${where}: args must be a list of argument names ([a-z][a-z0-9_])`);
+        if (new Set(args as string[]).size !== (args as string[]).length) bad(`${where}: an argument is listed twice`);
+        exits.push({ name: ex, to: nodeName(to, `${where} to`), args: args as string[], ...(guide !== undefined ? { guide: str(guide, `${where} guide`) } : {}) });
+      }
+      nodes[name] = { kind: 'agent', guide: n.guide === undefined ? '' : str(n.guide, `${at} guide`), maxVisits, exits };
+    } else if (kinds[0] === 'run') {
+      only(n, ['run', 'max-visits', 'on'], at);
+      if (!isObj(n.on)) bad(`${at}: on must be { ok: <node>, fail: <node> }`);
+      only(n.on as Obj, ['ok', 'fail'], `${at} on`);
+      const on = n.on as Obj;
+      nodes[name] = { kind: 'script', run: str(n.run, `${at} run`), maxVisits, ok: nodeName(on.ok, `${at} on.ok`), fail: nodeName(on.fail, `${at} on.fail`) };
+    } else {
+      only(n, ['end', 'max-visits'], at);
+      if (n.end !== true) bad(`${at}: end must be true`);
+      nodes[name] = { kind: 'end', maxVisits };
+    }
+  }
+  const has = (to: string, where: string) => { if (!Object.hasOwn(nodes, to)) bad(`${where} points to a missing node '${to}'`); };
+  has(start, 'start');
+  for (const [name, n] of Object.entries(nodes)) {
+    if (n.kind === 'agent') for (const e of n.exits) has(e.to, `node ${name} exit ${e.name}`);
+    if (n.kind === 'script') { has(n.ok, `node ${name} on.ok`); has(n.fail, `node ${name} on.fail`); }
+  }
+  // 스크립트 노드끼리 도는 고리 — next 한 번에 노드 한 번이라는 규칙을 정의 단계에서 지킨다 (재시도로 쓰기가 두 번 일어나지 않게)
+  const state = new Map<string, 'open' | 'done'>();
+  const walk = (name: string, trail: string[]) => {
+    const n = nodes[name];
+    if (n.kind !== 'script') return;
+    if (state.get(name) === 'done') return;
+    if (state.get(name) === 'open') bad(`script nodes loop without an agent node: ${[...trail.slice(trail.indexOf(name)), name].join(' → ')}`);
+    state.set(name, 'open');
+    for (const to of new Set([n.ok, n.fail])) walk(to, [...trail, name]);
+    state.set(name, 'done');
+  };
+  for (const name of Object.keys(nodes)) walk(name, []);
+  return { description: typeof top.description === 'string' ? top.description.trim() : '', start, nodes };
+}
+
+function flowDirs(cwd: string, dir: string): string[] {
+  const out: string[] = [];
+  for (let d = path.resolve(cwd); ; d = path.dirname(d)) {
+    out.push(path.join(d, '.slcode', 'flows'));
+    if (path.dirname(d) === d) break;
+  }
+  return [...out, path.join(dir, 'flows')];
+}
+
+export function listFlows(cwd: string, dir: string): FlowEntry[] {
+  const seen = new Map<string, FlowEntry>();
+  for (const d of flowDirs(cwd, dir)) {
+    let names: string[];
+    try { names = fs.readdirSync(d); } catch { continue; }
+    for (const name of names) {
+      const file = path.join(d, name, FLOW_FILE);
+      if (!FLOW_NAME.test(name) || seen.has(name) || !fs.existsSync(file)) continue;
+      try { seen.set(name, { name, file, description: parseFlow(fs.readFileSync(file, 'utf8'), file).description }); }
+      catch (e) { seen.set(name, { name, file, description: '', error: (e as Error).message }); }
+    }
+  }
+  return [...seen.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export function findFlow(cwd: string, dir: string, name: string): string | null {
+  if (!FLOW_NAME.test(name)) return null;
+  for (const d of flowDirs(cwd, dir)) {
+    const file = path.join(d, name, FLOW_FILE);
+    if (fs.existsSync(file)) return file;
+  }
+  return null;
+}

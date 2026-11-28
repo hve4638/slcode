@@ -2,6 +2,7 @@
 // 고정 문구만 — 사용자 문구는 CLAUDE.md·AGENTS.md 로. Claude 는 시스템 프롬프트 preset 의 append, Codex 는 thread/start·fork 의 developerInstructions.
 // 웹(web/markdown.js)이 그리는 형식과 serve 의 file 경로가 이 문구의 약속이다 — 한쪽을 바꾸면 같이 바꾼다.
 // messaging 절은 mail.ts 의 머리표 꼴이 약속이다 (ticket slcode-p2p-messaging, 2026-10-19).
+// flow 절은 flow.ts·cli 의 flow 동사·teamTools 의 FlowNext 가 약속이다 (ticket slcode-flow-core, 2026-11-28).
 // background 절은 background.ts·cli 의 bg 동사와 core 의 끝 알림(from="bg:<id>" kind="exited")이 약속이다 (ticket slcode-background-run-tool, 2026-11-23) — 벤더마다 갈리지 않게 도구와 CLI 를 함께 적는다.
 import type { TeamOptions, TeamAgent } from './protocol.js';
 import type { Worktree } from './worktree.js';
@@ -23,7 +24,10 @@ from="claude:<name>" is a Claude Code session running outside slcode (for exampl
 
 # slcode background commands
 Bash run_in_background has a time limit (30 minutes by default) and stops when the user interrupts you. For a server, a watcher, or any command that may run longer than 30 minutes or must keep running after an interrupt, use the BackgroundRun tool if you have it, or else the shell command \`slcode bg run -n <description> -- '<command>'\`. slcode runs it with no time limit and returns a task id and an output file with its stdout and stderr; read the file to check on it. It keeps running when your turn ends or is interrupted, and stops when this session closes. When it ends you get <slcode-message from="bg:<id>" kind="exited"> with its exit code. Stop it with BackgroundStop or \`slcode bg stop <id>\`, and list tasks with \`slcode bg list\`.
-For a short background wait, such as a build you will check in a few minutes, Bash run_in_background is fine.`;
+For a short background wait, such as a build you will check in a few minutes, Bash run_in_background is fine.
+
+# slcode flow
+A flow is a procedure of nodes in .slcode/flows/<name>/FLOW.yaml. When the user asks you to work through a flow, run \`slcode flow start <name>\` (\`slcode flow status\` lists them). At an agent node, do the work its guide describes, then take one of its exits with the FlowNext tool if you have it, or else the shell command \`slcode flow next <exit> [--<arg> <value>]\`. slcode then runs the script nodes on that path itself, judges them by their exit codes, and prints what ran, the next node's guide and its exits. Do not run a flow's script commands yourself instead of taking the exit. If the flow is blocked, tell the user; \`slcode flow stop\` ends a flow.`;
 
 /** 팀 지시 (ticket slcode-team-agent, 사용자 결정 2026-11-07~08) — SLCODE_PROMPT 뒤에 붙인다. link 팀원은 리더와 켜진 옵션을, 팀원을 만들 수 있는 세션(team)은
  *  만드는 법과 돌아오는 메시지 꼴을 받는다. tools 면(Claude) subagent 는 MCP 도구(teamTools.ts)로, 아니면(Codex) CLI 로. 둘 다 아니면 빈 문자열. 메시지의 kind 는 core.ts 가 보내는 것과 같다.
