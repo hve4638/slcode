@@ -3,7 +3,7 @@
 // 화면 하나 = 세션 하나 (사용자 결정 2026-09-25/26): 세션 id 는 opts.sessionId(웹 주소 /s/<id>), 없으면 서버에 server.info 로 묻는다. 서버 하나는 메인 세션과 그 자손을 다룬다 (ticket slcode-web-session-url).
 // 세션 목록·새 세션은 이 화면에 없다 — 새 세션은 새 `slcode` 명령(또는 superlite 의 새 카드).
 // transport = { request(method, params), onEvent(fn), onStatus(fn) } (rpc.js 표면).
-import { renderMarkdown } from './markdown.js';
+import { fileLink, renderMarkdown } from './markdown.js';
 import { DEFAULTS, applySettings, closeOnBackdrop, ctxLevel, glyph, settingsDialog } from './settings.js';
 import { inspectDialog } from './inspect.js';
 import { activityPanel } from './activity.js';
@@ -699,7 +699,10 @@ export function mountAgentFront(root, transport, opts = {}) {
     top: '<path d="M5 3h14"/><path d="m18 13-6-6-6 6"/><path d="M12 7v14"/>',
     plus: '<path d="M12 5v14"/><path d="M5 12h14"/>',
     stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
+    flow: '<rect width="8" height="8" x="3" y="3" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect width="8" height="8" x="13" y="13" rx="2"/>', // lucide workflow
     chevron: '<path d="M6 9l6 6 6-6"/>',
+    passed: '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>', // lucide circle-check — flow 목록의 지난 스크립트 (ticket slcode-flow-status-line)
+    failed: '<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/>', // lucide circle-x
     panel: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/>',
     // 권한 모드 — lucide hand·shield-check·shield-alert (사용자 2026-10-24)
     hand: '<path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/>',
@@ -940,6 +943,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   function setState(state) {
     pill.className = `pill ${state}`; pill.textContent = STATE_LABEL[state] ?? state;
     busyNow = state === 'running' || state === 'requires_action';
+    if (popOpen === 'flow') paintWk(); // flow 목록의 메인 행 (ticket slcode-flow-status-line)
     showBusy(state === 'running');
     if (busyNow && picker.el.isConnected) showDock(); // 메시지 턴 등이 시작됐다 — session.rewind 는 idle 에서만 된다
     input.disabled = state === 'exited' || !!info?.locked; settingsUi.endable(state !== 'exited'); canSend();
@@ -1428,6 +1432,8 @@ export function mountAgentFront(root, transport, opts = {}) {
     // 혼자(관련 세션이 이 세션 하나)면 세션 알약을 두지 않는다 (사용자 2026-11-26)
     const alone = sessions.length <= 1;
     if (popOpen === 'fam' && alone) popOpen = null;
+    const fv = flowLive();
+    if (popOpen === 'flow' && !fv) popOpen = null;
     const pill = (key, cls, ...kids) => h('button', { class: `pl ${cls}${popOpen === key ? ' open' : ''}`, onclick: () => {
       popOpen = popOpen === key ? null : key;
       if (popOpen === 'fam') opts.preload?.(sessions.filter((x) => x.live && x.id !== current).map((x) => x.id));
@@ -1439,7 +1445,7 @@ export function mountAgentFront(root, transport, opts = {}) {
       const agents = [...agentTasks.map(taskRow), ...mates.map((k) => famRow(sessions.find((s) => s.id === k.id) ?? { id: k.id, title: k.title, parent: { kind: 'child' }, live: true }))];
       const back = [...shells.map(shellRow), ...bg.map(bgRow)];
       pop = [agents.length ? h('div', { class: 'gh' }, `에이전트 ${agents.length}`) : null, ...agents, back.length ? h('div', { class: 'gh' }, `background ${back.length}`) : null, ...back];
-    }
+    } else if (popOpen === 'flow') pop = flowPop(fv, sessions);
     // 팀원(자식) 세션은 맨 앞에 부모로 돌아가는 알약 (사용자 2026-11-25, Paseo 처럼). 복제본은 피드의 forked from 표지가 원본으로 간다
     // 열지 못한 꺼진 팀원 화면(refuseSession)은 info 가 없다 — 관련 세션 목록의 parent 로
     const par = info?.parent ?? family?.sessions.find((x) => x.id === (current ?? refused))?.parent;
@@ -1450,7 +1456,8 @@ export function mountAgentFront(root, transport, opts = {}) {
       up ? famGo(up, 'pl back', icon('chevron'), h('span', { class: 'nm' }, famName(up))) : null,
       alone ? null : pill('fam', 'calm fam-chip', h('span', { class: 'rd' }), `세션 ${sessions.length} ▾`),
       n ? pill('run', 'busy', h('span', { class: 'rd' }), `${n} 실행 중`) : null,
-      pop ? h('div', { class: 'pop' }, ...pop) : null].filter(Boolean));
+      fv ? pill('flow', `flowpl ${fv.state === 'running' ? 'busy' : fv.state === 'blocked' ? 'blk' : 'calm'}`, ...flowChip(fv)) : null,
+      pop ? h('div', { class: `pop${popOpen === 'flow' ? ' fpop' : ''}` }, ...pop) : null].filter(Boolean));
     if (!term.el.parentNode) wk.append(term.el);
   }
 
@@ -1492,6 +1499,68 @@ export function mountAgentFront(root, transport, opts = {}) {
     if (tick) paintWk(); else renderSide(); // renderSide 가 알약도 다시 그린다
   }
   const loadBg = () => rpc('session.bgList', { id: current }).then((r) => paintBg(r.tasks), () => paintBg([]));
+
+  // ---- flow 알약 (ticket slcode-flow-status-line, 사용자 결정 2026-11-28 — 후보 A) — 진행 중인 flow 의 지금 노드·방문 수. 도는 스크립트는 맥동 점과 지난 시간,
+  // 멈춤(blocked)은 노란 글자, 직전 스크립트가 실패했으면 끝에 빨간 exit N. 붙을 때 session.flowStatus 한 번, 그 뒤는 core 의 session.flow 로만 다시 그린다(폴링 없음).
+  // 누르면 위로 목록: 정의 파일, 지나온 스크립트 최근 셋(위쪽이 그라데이션으로 사라짐)과 지금 진행 중인 것 하나, '자세히' 로 전부. 끝내는 단추는 두지 않는다 — 에이전트에게 끄라고 말하면 된다(사용자 2026-11-28)
+  let flowView = null, flowTick = null, flowMore = false;
+  const flowLive = () => (flowView && ['waiting', 'running', 'blocked'].includes(flowView.state) ? flowView : null);
+  const since = (ms) => h('span', { 'data-since': String(ms) }, ago(ms)); // 도는 스크립트의 지난 시간 — 1초마다 글자만 바꾼다
+  const runEnd = (r) => (r.code !== null ? `exit ${r.code}` : `killed${r.signal ? ` ${r.signal}` : ''}`);
+  function flowChip(v) {
+    if (v.state === 'running') return [h('span', { class: 'rd' }), h('span', {}, `${v.flow} · ${v.node} 실행 중 · `, since(v.run?.startedAt ?? Date.now()))];
+    if (v.state === 'blocked') return [icon('flow'), `${v.flow} · ${v.node} 멈춤`];
+    const last = v.runs.at(-1);
+    return [icon('flow'), h('span', {}, `${v.flow} · ${v.node}${v.teammate?.as ? ` · 팀원 ${v.teammate.as}` : ''} ${v.visits[v.node] ?? 0}/${v.maxVisits[v.node]}`,
+      last && last.code !== 0 ? h('span', { class: 'bad' }, ` · ${last.node} ${runEnd(last)}`) : null)];
+  }
+  const flowFile = (p, cls, ...kids) => { const l = fileLink(p); return h('a', { class: cls, href: l.href, 'data-open': l.open, target: '_blank', rel: 'noopener', title: p }, ...kids); };
+  /** 스크립트 한 번 — 누르면 그 로그 */
+  const logRow = (p, title, sub) => flowFile(p, 'r', h('span', { class: 'ic' }, h('span', { class: 'term' }, icon('term'))), h('span', { class: 't' }, title), h('span', { class: 's' }, sub));
+  // 목록 (사용자 2026-11-28 다시 정함) — 지금 진행 중인 것 하나만: 스크립트는 그 스크립트와 지난 시간(누르면 로그), 팀원 노드는 그 팀원 세션 행(누르면 그 세션),
+  // 메인 노드는 이 세션 행과 진행 중·대기, 멈춤은 사유. 에이전트가 볼 선·안내는 두지 않는다. 오래된 실행 기록은 '자세히' 를 눌러야 보인다
+  function flowNow(v, sessions) {
+    if (v.state === 'blocked') {
+      const m = /^(\S+) reached its visit limit \((\d+)\)/.exec(v.notice ?? '');
+      return popRow('div', { class: 'cur fblk' }, icon('flow'), `${v.node} 에서 멈춤`, m ? `${m[1]} 을 상한(${m[2]}번)까지 돌아 더 가지 않습니다` : '더 가지 않습니다');
+    }
+    if (v.state === 'running' && v.run) return logRow(v.run.log, v.node, ['실행 중 · ', since(v.run.startedAt)]);
+    if (v.kind === 'team' && !v.teammate) return popRow('div', { class: 'cur' }, vic(vendorOf({ id: current })), `팀원 · ${v.node}`, '띄우는 중');
+    if (v.teammate) return famRow(sessions.find((s) => s.id === v.teammate.id) ?? { id: v.teammate.id, title: v.teammate.as ?? null, parent: { kind: 'child' }, live: true });
+    const st = info?.state ?? 'idle', [dot, label] = st === 'running' ? ['work', '진행 중'] : st === 'requires_action' ? ['pend', '승인 대기'] : ['idle', '대기'];
+    return popRow('div', { class: 'cur' }, vic(vendorOf({ id: current }), dot), [`메인 · ${v.node}`], label);
+  }
+  // 지나온 스크립트 (사용자 2026-11-28) — GitHub Actions 의 step 처럼 한 줄: 성공·실패 아이콘, 이름, 실패면 exit N, 오른쪽에 걸린 시간. 누르면 로그.
+  // 지금 행 위에 최근 셋을 오래된 것이 위로, 위쪽이 그라데이션으로 사라지게. '자세히' 는 전부를 스크롤로 보인다. notice 원문은 에이전트용이라 보이지 않는다(사용자 2026-11-28)
+  const runRow = (r) => flowFile(r.log, `fstep ${r.code === 0 ? 'pass' : 'fail'}`,
+    icon(r.code === 0 ? 'passed' : 'failed'), h('span', { class: 't' }, r.node), r.code === 0 ? null : h('span', { class: 'bad' }, runEnd(r)),
+    h('span', { class: 'gap' }), h('span', { class: 'dur', title: `${ago(r.endedAt)} 전` }, ago(Date.now() - (r.endedAt - r.startedAt))));
+  /** '자세히' 의 전부 — 최근 몇 줄 높이로 자르고 맨 아래(최근)에서 시작한다. 위로 가려진 줄이 있으면 위 끝을 서서히 가린다 */
+  function flowSteps(runs) {
+    const box = h('div', { class: 'fsteps all' }, runs.map(runRow));
+    const cut = () => box.classList.toggle('cut', box.scrollTop > 0);
+    box.onscroll = cut;
+    requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; cut(); });
+    return box;
+  }
+  function flowPop(v, sessions) {
+    const past = flowMore ? flowSteps(v.runs) : v.runs.length ? h('div', { class: 'fsteps fade' }, v.runs.slice(-3).map(runRow)) : null;
+    const more = v.runs.length > 3 ? h('button', { class: 'fmore', onclick: (e) => { e.stopPropagation(); flowMore = !flowMore; paintWk(); } }, flowMore ? '접기' : '자세히') : null;
+    return [
+      h('div', { class: 'fh' }, icon('flow'), h('b', {}, v.flow), v.description ? h('span', { class: 'dim' }, v.description) : null, h('span', { class: 'gap' }), flowFile(v.file, 'flk', '정의 보기')),
+      past,
+      flowNow(v, sessions),
+      more ? h('div', { class: 'ffoot' }, more) : null];
+  }
+
+  function paintFlow(v) {
+    flowView = v;
+    const tick = flowLive()?.state === 'running';
+    if (tick && !flowTick) flowTick = setInterval(() => { for (const e of wk.querySelectorAll('[data-since]')) e.textContent = ago(+e.dataset.since); }, 1000);
+    else if (!tick && flowTick) { clearInterval(flowTick); flowTick = null; }
+    paintWk();
+  }
+  const loadFlow = () => rpc('session.flowStatus', { id: current }).then((r) => paintFlow(r.view), () => paintFlow(null));
 
   // ---- 사이드바 (ticket slcode-sidebar-revamp, 사용자 2026-11-26) — 맨 위에 고정한 글 줄(모델·세션 id·벤더 세션 id), 할 일이 있을 때만 붙는 줄,
   // 가로줄 아래 활동 기록, 그 아래 '세션 구성' 한 줄(누르면 창, preview.js). 접는 칸은 두지 않는다.
@@ -1801,7 +1870,7 @@ export function mountAgentFront(root, transport, opts = {}) {
     finally { attaching = false; }
     if (first && r.summary) { more = !!r.more; oldest = r.history[0]?.seq ?? 0; }
     if (first && r.prompts) outlineSeed(r.prompts);
-    info = r.info; setTitle(info.title); syncInspect(); paintLock(); loadKids(); loadBg();
+    info = r.info; setTitle(info.title); syncInspect(); paintLock(); loadKids(); loadBg(); loadFlow();
     if (r.draft && !input.value) { input.value = r.draft; input.oninput(); } // 다시 로드된 화면 — 쓰던 글을 되살린다 (치던 중이면 그대로)
     replayHistory(r.history, first ? r.summary : null);
     loadInputHistory();
@@ -1819,6 +1888,7 @@ export function mountAgentFront(root, transport, opts = {}) {
     else if (m.event === 'session.changed' && m.params.id === current) { info = m.params; setTitle(info.title); syncInspect(); renderMode(); renderSide(); paintVendor(); paintLock(); }
     else if (m.event === 'session.children' && m.params.id === current) paintKids(m.params.children);
     else if (m.event === 'session.bg' && m.params.id === current) paintBg(m.params.tasks);
+    else if (m.event === 'session.flow' && m.params.id === current) paintFlow(m.params.view);
     else if (m.event === 'session.queue' && m.params.id === current) paintQueue(m.params.items);
     else if (m.event === 'session.restored' && m.params.id === current) restoreInput(m.params.text, m.params.attachments);
     else if (m.event === 'core.replaced') { loadCommands(); promptBusy = false; loadPlugins(); } // 옛 core 에서 받은 명령 목록을 새 core 의 것으로 — serve 가 다시 붙은 뒤에 알린다

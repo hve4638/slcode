@@ -1313,6 +1313,34 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .wk .pop .r .act .bgstop:hover:not(:disabled) { color: var(--acf-err); border-color: color-mix(in srgb, var(--acf-err) 50%, var(--acf-line)); background: color-mix(in srgb, var(--acf-err) 8%, var(--acf-panel)); }
 .acf .wk .pop .r .act .bgstop:disabled { cursor: default; color: var(--acf-muted); }
 .acf .wk .pop .r .act .bgstop.arm, .acf .wk .pop .r .act .bgstop:disabled { padding: 0 8px; } /* 아이콘만일 때는 정사각형, 글자가 들어가면 옆으로 넓힌다 */
+.acf .wk .pl.flowpl svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+/* flow 알약 (ticket slcode-flow-status-line, 사용자 2026-11-28 후보 A) — 멈춤은 노란 글자, 직전 스크립트 실패는 끝에 빨간 글자 */
+.acf .wk .pl.flowpl.blk { color: var(--acf-warn); border-color: color-mix(in srgb, var(--acf-warn) 45%, var(--acf-line)); }
+.acf .wk .pl.flowpl .bad, .acf .wk .fpop .bad { color: var(--acf-err); }
+.acf .wk .fpop .fh { display: flex; align-items: center; gap: 7px; padding: 7px 8px 4px; }
+.acf .wk .fpop .fh svg { width: 14px; height: 14px; flex: none; fill: none; stroke: var(--acf-muted); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.acf .wk .fpop .fh .dim { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--acf-muted); font-size: 12px; }
+.acf .wk .fpop .fh .gap { flex: 1; }
+.acf .wk .fpop .flk { flex: none; font-size: 12px; color: var(--acf-accent); text-decoration: none; }
+.acf .wk .fpop .flk:hover { text-decoration: underline; }
+.acf .wk .fpop .ffoot { display: flex; align-items: center; gap: 6px; padding: 6px 6px 2px; margin-top: 6px; border-top: 1px solid var(--acf-line); }
+.acf .wk .fpop .ok { color: var(--acf-ok); }
+.acf .wk .fpop .r.fblk .t, .acf .wk .fpop .r.fblk .ic { color: var(--acf-warn); }
+.acf .wk .fpop .r.fblk .ic svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.acf .wk .fpop .r.fblk .s { white-space: normal; }
+.acf .wk .fpop .fstep { display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 10px 0 11px; border-radius: 6px; color: var(--acf-fg); font-size: 12.5px; text-decoration: none; }
+.acf .wk .fpop .fstep:hover { background: var(--acf-soft); }
+.acf .wk .fpop .fstep svg { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.acf .wk .fpop .fstep.pass svg { color: var(--acf-ok); }
+.acf .wk .fpop .fstep.fail svg { color: var(--acf-err); }
+.acf .wk .fpop .fstep .t { color: var(--acf-fg); }
+.acf .wk .fpop .fstep .gap { flex: 1; }
+.acf .wk .fpop .fstep .dur { color: var(--acf-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.acf .wk .fpop .fsteps.fade { mask-image: linear-gradient(to bottom, transparent, #000 100%); -webkit-mask-image: linear-gradient(to bottom, transparent, #000 100%); }
+.acf .wk .fpop .fsteps.all { max-height: 130px; overflow-y: auto; scrollbar-width: thin; }
+.acf .wk .fpop .fsteps.all.cut { mask-image: linear-gradient(to bottom, transparent, #000 40px); -webkit-mask-image: linear-gradient(to bottom, transparent, #000 40px); }
+.acf .wk .fpop .fmore { height: 26px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--acf-muted); font-size: 12px; cursor: pointer; }
+.acf .wk .fpop .fmore:hover { background: var(--acf-soft); color: var(--acf-fg); }
 .acf .wk .bgstop.arm { color: var(--acf-err) !important; border-color: var(--acf-err) !important; background: color-mix(in srgb, var(--acf-err) 14%, transparent) !important; font-weight: 600; }
 /* background 출력 창 (bgterm.js) — 알약 줄 위 오른쪽에 뜨는 작은 검은 창 */
 .acf .wk .tw { position: absolute; bottom: calc(100% + 6px); right: 0; width: min(640px, 100%); height: min(280px, 45vh); display: flex; flex-direction: column; border: 1px solid var(--acf-line); border-radius: 10px; background: #0b0c0e; box-shadow: 0 10px 30px var(--acf-shadow); z-index: 4; overflow: hidden; }

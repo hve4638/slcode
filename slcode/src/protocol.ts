@@ -510,6 +510,8 @@ export type Broadcasts = {
   'session.children': { id: string; children: ChildView[] };
   /** 이 세션의 background 작업 전부 (session.bgList 와 같은 꼴) — 작업이 생기거나 끝날 때 (ticket slcode-background-run-tool) */
   'session.bg': { id: string; tasks: BgTask[] };
+  /** flow 상태가 바뀔 때마다 지금 view (ticket slcode-flow-status-line, 사용자 결정 2026-11-28) — 화면은 붙을 때 session.flowStatus 로 한 번 받고 그 뒤는 이것으로만 그린다 */
+  'session.flow': { id: string; view: FlowView | null };
   /** 소유권을 빼앗긴 연결에만 — 새 소유자의 pid (protocol 3) */
   'core.owner': { pid: number | null };
   /** 내려가는 core 가 연결을 끊기 직전에 모든 연결에 — 새 core 의 pid·version. 받은 쪽은 닫힘이 아니라 같은 소켓에 다시 붙기로 다룬다 (3단계). 화면은 serve 중계가 새 core 에 다시 붙은 뒤에 받는다 */
@@ -527,12 +529,16 @@ export type BgTask = { id: string; command: string; description: string; cwd: st
 
 /** flow 의 스크립트 노드 한 번 (ticket slcode-flow-core) — code 는 시그널로 끝나면 null, tail 은 출력 끝 40줄, log 는 전체 출력 파일 */
 export type FlowStep = { node: string; command: string; code: number | null; signal?: string | null; log: string; tail: string };
-/** 지금 flow 의 모양 — node 는 멈춘 노드(running 이면 도는 노드), exits 는 그 노드의 나가는 선 (ticket slcode-flow-core, 형식 잠정) */
+/** 지금 flow 의 모양 — node 는 멈춘 노드(running 이면 도는 노드), exits 는 그 노드의 나가는 선 (ticket slcode-flow-core, 형식 잠정).
+ *  run 은 state running 일 때 도는 스크립트, runs 는 이 flow 에서 끝난 스크립트 노드 — 화면의 flow 알약 목록 (ticket slcode-flow-status-line) */
 export type FlowView = {
-  flow: string; file: string; node: string; kind: 'agent' | 'script' | 'end'; state: 'waiting' | 'running' | 'blocked' | 'ended' | 'stopped';
+  flow: string; description: string; file: string; node: string; kind: 'agent' | 'script' | 'end'; state: 'waiting' | 'running' | 'blocked' | 'ended' | 'stopped';
   guide: string; notice?: string; exits: { name: string; to: string; args: string[]; guide?: string }[];
   visits: Record<string, number>; maxVisits: Record<string, number>;
+  run?: { command: string; seq: number; startedAt: number; log: string }; runs: FlowRun[];
 };
+/** 끝난 스크립트 노드 한 번 — code 는 시그널로 끝나면 null, log 는 전체 출력 파일 (ticket slcode-flow-status-line) */
+export type FlowRun = { seq: number; node: string; code: number | null; signal?: string | null; startedAt: number; endedAt: number; log: string };
 /** 쓸 수 있는 flow — 읽지 못하거나 틀린 파일이면 error */
 export type FlowEntry = { name: string; file: string; description: string; error?: string };
 

@@ -6,7 +6,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { findFlow, listFlows, parseFlow, type FlowDef, type FlowExit } from './flowDef.js';
-import { CoreError, ERR, type FlowEntry, type FlowStep, type FlowView } from './protocol.js';
+import { CoreError, ERR, type FlowEntry, type FlowRun, type FlowStep, type FlowView } from './protocol.js';
 
 /** 세션 폴더 안의 flow 폴더 */
 export const FLOW_DIR = 'flow';
@@ -21,6 +21,8 @@ type FlowState = {
   /** 도는 스크립트 노드 — from 은 이번 next 를 친 노드(중단되면 그리로 돌아간다) */
   running?: { node: string; from: string; seq: number; pid: number; startedAt: number };
   notice?: string; seq: number; startedAt: number;
+  /** 끝난 스크립트 노드 — 화면의 실행 기록 (ticket slcode-flow-status-line) */
+  runs: FlowRun[];
 };
 export type NextArgs = { exit?: string; args: Record<string, string> };
 type Result = { steps: FlowStep[]; view: FlowView };
@@ -38,7 +40,8 @@ export class Flow {
   private child: ChildProcess | null = null;
   private ended: Promise<void> | null = null;
   private closed = false;
-  constructor(private o: { dir: string; cwd: string; stateDir: string; env: NodeJS.ProcessEnv; log: (m: string) => void; onIdle?: () => void }) {
+  /** onChange 는 상태를 저장할 때마다 지금 view — core 가 session.flow 로 방송한다 (ticket slcode-flow-status-line) */
+  constructor(private o: { dir: string; cwd: string; stateDir: string; env: NodeJS.ProcessEnv; log: (m: string) => void; onIdle?: () => void; onChange?: (view: FlowView | null) => void }) {
     try { this.st = JSON.parse(fs.readFileSync(this.stateFile, 'utf8')); } catch { this.st = null; }
     const st = this.st, r = st?.running;
     if (st && st.state === 'running' && r) {
@@ -46,17 +49,22 @@ export class Flow {
       const back = st.def.nodes[r.from]?.kind === 'agent';
       st.node = r.from; st.state = back ? 'waiting' : 'blocked'; st.running = undefined;
       st.notice = `${r.node} was interrupted (slcode stopped while it ran) and was not run again; it may or may not have finished. Its output is in ${this.logFile(r.seq, r.node)}.`;
-      this.save();
+      this.write(); // 아직 core 의 연결이 없다 — 화면은 붙을 때 status 로 받는다
       this.o.log(`flow ${st.flow}: ${r.node} was interrupted — back at ${st.node}`);
     }
   }
 
   private get stateFile() { return path.join(this.o.dir, 'state.json'); }
   private logFile(seq: number, node: string) { return path.join(this.o.dir, `${String(seq).padStart(4, '0')}-${node}.log`); }
-  private save() {
+  private write() {
     fs.mkdirSync(this.o.dir, { recursive: true });
     fs.writeFileSync(`${this.stateFile}.tmp`, JSON.stringify(this.st));
     fs.renameSync(`${this.stateFile}.tmp`, this.stateFile);
+  }
+  /** 상태가 바뀌는 곳은 모두 이리로 — 화면 방송도 여기 한 곳에서 (ticket slcode-flow-status-line) */
+  private save() {
+    this.write();
+    this.o.onChange?.(this.view());
   }
 
   /** 스크립트 노드가 도는 중 — core 가 교체를 미룬다 */
@@ -72,7 +80,7 @@ export class Flow {
     let def: FlowDef;
     try { def = parseFlow(fs.readFileSync(file!, 'utf8'), file!); } catch (e) { return refuse((e as Error).message); }
     fs.rmSync(this.o.dir, { recursive: true, force: true });
-    this.st = { flow: name, file: file!, def, node: def.start, state: 'waiting', visits: {}, args: {}, seq: 0, startedAt: Date.now() };
+    this.st = { flow: name, file: file!, def, node: def.start, state: 'waiting', visits: {}, args: {}, seq: 0, startedAt: Date.now(), runs: [] };
     this.o.log(`flow ${name} started (${file})`);
     return this.advance(def.start, def.start, 'start');
   }
@@ -120,6 +128,7 @@ export class Flow {
       const step = await this.run(target, n.run, from, st.seq);
       steps.push(step);
       if (this.closed) throw new CoreError('closed', `the session closed while [${target}] ran; it was stopped and will not run again`); // running 으로 두어 다음 기동이 중단으로 처리한다
+      st.runs.push({ seq: st.seq, node: target, code: step.code, ...(step.signal ? { signal: step.signal } : {}), startedAt: st.running!.startedAt, endedAt: Date.now(), log: step.log });
       st.running = undefined;
       if ((st.state as FlowView['state']) === 'stopped') break;
       if (step.code !== 0) st.notice = `${label}: ${target} failed (${step.code !== null ? `exit ${step.code}` : `killed by ${step.signal}`}), so ${n.ok} did not run.`;
@@ -191,12 +200,14 @@ export class Flow {
   private view(): FlowView | null {
     const st = this.st;
     if (!st) return null;
-    const n = st.def.nodes[st.node];
+    const n = st.def.nodes[st.node], r = st.running, rn = r && st.def.nodes[r.node];
     return {
-      flow: st.flow, file: st.file, node: st.node, kind: n.kind, state: st.state,
+      flow: st.flow, description: st.def.description, file: st.file, node: st.node, kind: n.kind, state: st.state,
       guide: n.kind === 'agent' ? n.guide : '', ...(st.notice ? { notice: st.notice } : {}),
       exits: n.kind === 'agent' ? n.exits.map((e) => ({ name: e.name, to: e.to, args: e.args, ...(e.guide ? { guide: e.guide } : {}) })) : [],
       visits: { ...st.visits }, maxVisits: Object.fromEntries(Object.entries(st.def.nodes).map(([k, v]) => [k, v.maxVisits])),
+      ...(r && rn?.kind === 'script' ? { run: { command: rn.run, seq: r.seq, startedAt: r.startedAt, log: this.logFile(r.seq, r.node) } } : {}),
+      runs: [...st.runs],
     };
   }
 }
