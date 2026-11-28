@@ -238,13 +238,14 @@ export function mountAgentFront(root, transport, opts = {}) {
   const RISK = { low: '낮음', medium: '보통', high: '높음', critical: '심각' };
   const MODES = [['default', '승인 요청', 'hand'], ['auto', '자동 승인', 'shieldCheck'], ['bypassPermissions', '전체 액세스', 'shieldAlert']];
   const modeIco = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); modeIco.setAttribute('viewBox', '0 0 24 24');
-  const modeBtn = h('button', { class: 'ghost pill-btn mode' });
+  const modeLbl = h('span', {}, '');
+  const modeBtn = h('button', { class: 'ghost pill-btn mode' }, modeLbl);
   const modeMenu = h('div', { class: 'menu acf-mode', popover: '' });
   modeBtn.popoverTargetElement = modeMenu;
-  // 모드별 색(auto 노랑·bypass 빨강, 2026-10-09)을 글자·알약까지 칠했다가 뺐고 (사용자 2026-10-13), 지금은 아이콘만 칠한다 — 자동 승인 노랑·전체 액세스 빨강, 알약과 메뉴 둘 다. 작성창의 알약은 이름·꺾쇠·바탕 없이 아이콘 하나(바탕은 올렸을 때만), 이름은 툴팁 (ticket slcode-mode-icon-color, 사용자 2026-11-26). 메뉴는 승인 요청·자동 승인·전체 액세스 셋, 설명 없이 모드별 아이콘만 — 알약도 같은 아이콘 (사용자 2026-10-24) — 이름만 화면용이고 값은 그대로,
+  // 모드별 색(auto 노랑·bypass 빨강, 2026-10-09)을 글자·알약까지 칠했다가 뺐고 (사용자 2026-10-13), 지금은 아이콘만 칠한다 — 자동 승인 노랑·전체 액세스 빨강, 알약과 메뉴 둘 다 (ticket slcode-mode-icon-color, 사용자 2026-11-26). 작성창 알약을 아이콘 하나로 줄였다가 이름·꺾쇠·바탕이 있는 알약으로 되돌렸다 (ticket slcode-mode-pill-label-restore, 사용자 2026-11-28). 메뉴는 승인 요청·자동 승인·전체 액세스 셋, 설명 없이 모드별 아이콘만 — 알약도 같은 아이콘 (사용자 2026-10-24) — 이름만 화면용이고 값은 그대로,
   // 옛 acceptEdits·plan 세션은 core 가 resume 때 auto 로 고쳐 쓴다 (ticket slcode-permission-modes-three)
   const modeName = (v) => MODES.find(([m]) => m === v)?.[1] ?? v;
-  const paintMode = (v) => { modeBtn.title = modeName(v); modeBtn.setAttribute('aria-label', `권한 모드: ${modeName(v)}`); modeIco.innerHTML = ICONS[MODES.find(([m]) => m === v)?.[2] ?? 'shieldCheck']; modeIco.setAttribute('class', `m-${v}`); };
+  const paintMode = (v) => { modeLbl.textContent = modeName(v); modeIco.innerHTML = ICONS[MODES.find(([m]) => m === v)?.[2] ?? 'shieldCheck']; modeIco.setAttribute('class', `m-${v}`); };
   const modeIcon = (ico, v) => { const s = icon(ico); s.setAttribute('class', `m-${v}`); return s; };
   function renderMode() {
     const cur = info?.permissionMode ?? ready?.permissionMode ?? 'default';
@@ -793,7 +794,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   const pencil = iconBtn('pencil', '이름 바꾸기', editName);
   title.addEventListener('dblclick', editName);
   nameRow.append(pencil);
-  sendBtn.append(icon('up')); addBtn.append(icon('plus')); stopBtn.append(icon('stop')); modelBtn.append(icon('chevron')); modeBtn.append(modeIco); sideBtn.append(icon('panel')); gearBtn.append(icon('gear')); jumpBtn.prepend(icon('down'));
+  sendBtn.append(icon('up')); addBtn.append(icon('plus')); stopBtn.append(icon('stop')); modelBtn.append(icon('chevron')); modeBtn.prepend(modeIco); modeBtn.append(icon('chevron')); sideBtn.append(icon('panel')); gearBtn.append(icon('gear')); jumpBtn.prepend(icon('down'));
   // 보낼 게 없거나(빈 입력·첨부 없음) 세션이 끝났으면 보내기 버튼을 비활성처럼 (사용자 2026-09-27)
   // 실행 중엔 보내기 자리에 중단 (사용자 2026-10-09) — 입력이나 첨부가 생기면 다시 보내기, 작업 중에도 보낼 수 있으므로
   const canSend = () => {
