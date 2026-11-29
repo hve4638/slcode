@@ -537,8 +537,10 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .hero-back { font-size: 12px; margin-bottom: 10px; }
 /* 모델 메뉴 맨 위 벤더 토글 — 첫 메시지 뒤엔 지금 벤더만 칠한 채 흐리게 (ticket slcode-vendor-model-picker) */
 .acf .menu.acf-models .vendor { display: flex; gap: 2px; padding: 2px; margin-bottom: 6px; border-radius: 8px; background: var(--acf-soft); }
-.acf .menu.acf-models .vendor .seg { flex: 1; border: 0; padding: 5px 0; border-radius: 6px; background: transparent; color: var(--acf-muted); font-size: 13px; }
-.acf .menu.acf-models .vendor .seg[aria-pressed=true] { background: var(--acf-panel); color: var(--acf-fg); box-shadow: 0 1px 2px var(--acf-shadow); }
+.acf .menu.acf-models .vendor .seg { flex: 1 1 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 0; padding: 6px 0; border-radius: 6px; background: transparent; color: var(--acf-muted); font-size: 13px; white-space: nowrap; }
+/* 칸은 단색 아이콘, 지금 칸만 이름을 붙여 넓힌다 (ticket slcode-vendor-picker-tidy) */
+.acf .menu.acf-models .vendor .seg svg { width: 15px; height: 15px; flex: none; fill: currentColor; }
+.acf .menu.acf-models .vendor .seg[aria-pressed=true] { flex-grow: 2.6; background: var(--acf-panel); color: var(--acf-fg); box-shadow: 0 1px 2px var(--acf-shadow); }
 .acf .menu.acf-models .vendor.locked { opacity: .5; }
 .acf .menu.acf-models .vendor.locked .seg { cursor: default; }
 .acf .menu.acf-models .note { padding: 7px 10px; color: var(--acf-muted); }
