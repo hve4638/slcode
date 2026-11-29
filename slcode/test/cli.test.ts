@@ -15,13 +15,13 @@ const TSX = import.meta.resolve('tsx'); // 자식의 cwd 를 바꿔도 tsx 를 �
 function run(dir: string, args: string[], env: NodeJS.ProcessEnv = {}, cwd?: string): Promise<Out> {
   return new Promise((resolve) => execFile(process.execPath, ['--import', TSX, CLI, ...args], { cwd, env: { ...process.env, SLCODE_DIR: dir, SLCODE_GRACE_SECS: '1', SLCODE_SESSION_ID: undefined, SUPERLITE_SOCK: undefined, ...env } }, (e, stdout, stderr) => resolve({ code: (e as { code?: number } | null)?.code ?? 0, stdout, stderr })));
 }
-function start(dir: string, args: string[]): { child: ChildProcess; out: Promise<string>; line: (n: number) => Promise<string>; err: string[]; exit: Promise<number | null> } {
-  const child = spawn(process.execPath, ['--import', 'tsx', CLI, ...args], { env: { ...process.env, SLCODE_DIR: dir, SLCODE_GRACE_SECS: '1', SLCODE_SESSION_ID: undefined, SUPERLITE_SOCK: undefined }, stdio: ['pipe', 'pipe', 'pipe'] });
+function start(dir: string, args: string[], env: NodeJS.ProcessEnv = {}): { child: ChildProcess; out: Promise<string>; line: (n: number) => Promise<string>; err: string[]; exit: Promise<number | null> } {
+  const child = spawn(process.execPath, ['--import', 'tsx', CLI, ...args], { env: { ...process.env, SLCODE_DIR: dir, SLCODE_GRACE_SECS: '1', SLCODE_SESSION_ID: undefined, SUPERLITE_SOCK: undefined, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
   const err: string[] = [];
   child.stderr!.setEncoding('utf8'); child.stderr!.on('data', (d: string) => err.push(d));
   const lines: string[] = []; let buf = '';
   child.stdout!.setEncoding('utf8'); child.stdout!.on('data', (d: string) => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { lines.push(buf.slice(0, i)); buf = buf.slice(i + 1); } });
-  const line = async (n: number) => { const t0 = Date.now(); while (lines.length <= n && Date.now() - t0 < 15000) await sleep(50); if (lines.length <= n) throw new Error(`no stdout line ${n}`); return lines[n]; };
+  const line = async (n: number) => { const t0 = Date.now(); while (lines.length <= n && Date.now() - t0 < 60000) await sleep(50); if (lines.length <= n) throw new Error(`no stdout line ${n}`); return lines[n]; };
   const exit = new Promise<number | null>((resolve) => child.on('exit', (c) => resolve(c)));
   return { child, get out() { return line(0); }, line, err, exit }; // out 은 게으르게 — stdout 이 없는 자식에서 거부가 남지 않게
 }
@@ -248,8 +248,10 @@ test('resume·continue (superlite 밖): 살아 있는 세션은 웹 주소, cont
 test('close --force: 응답하는 세션은 정상 종료, 멈춘 세션(core 를 SIGSTOP)은 3초 뒤 core 를 kill 하고 closedAt 을 남긴다, 꺼진 세션은 exit 1', async (t) => {
   const dir = tmp('slcode-cli-');
   const work = tmp('slcode-work-');
-  const a = start(dir, ['new', work, '--no-web', '--title', 'force1']);
-  const b = start(dir, ['new', work, '--no-web', '--title', 'force2']);
+  // 가짜 codex — 실제 claude CLI 는 부하에서 닫는 데 3초를 넘겨 '응답하는 세션' 도 kill 됐다 (ticket slcode-tests-flaky-under-load)
+  const codex = { SLCODE_CODEX_BIN: `${process.execPath} ${path.join(import.meta.dirname, 'fixtures', 'fake-codex.mjs')}` };
+  const a = start(dir, ['new', work, '--no-web', '--vendor', 'codex', '--title', 'force1'], codex);
+  const b = start(dir, ['new', work, '--no-web', '--vendor', 'codex', '--title', 'force2'], codex);
   t.after(() => { for (const x of [a, b]) if (x.child.exitCode === null && x.child.signalCode === null) x.child.kill('SIGKILL'); });
   await a.out; await b.out; await sleep(500);
   const ok = await run(dir, ['close', 'force1', '--force']);

@@ -185,7 +185,9 @@ test('웹: 새 serve 가 core 교체를 청하면 진행 중인 턴이 끝난 �
   const replaced = await b.until((m) => m.event === 'core.replaced');
   assert.equal(replaced.params.pid, newCore);
   assert.ok(b.events.findIndex((m) => m.event === 'session.changed' && m.params.id === id) < b.events.indexOf(replaced), '다시 붙은(session.changed) 뒤에 온다');
-  assert.ok(!fs.existsSync(`/proc/${oldCore}`) || fs.readFileSync(`/proc/${oldCore}/stat`, 'utf8').split(' ')[2] === 'Z', '옛 core 는 끝났다');
+  // 옛 core 는 core.replaced 를 알린 뒤 연결을 닫고 내려간다 — 부하에서는 그 사이에 이 줄에 닿았다 (ticket slcode-tests-flaky-under-load)
+  const gone = () => { try { return fs.readFileSync(`/proc/${oldCore}/stat`, 'utf8').split(' ')[2] === 'Z'; } catch { return true; } };
+  assert.ok(await waitFor(async () => gone()).catch(() => false), '옛 core 는 끝났다');
   // 소유자는 core.replaced 를 받은 뒤 새 core 에 다시 붙어 core.own 을 보낸다 — 새 core 가 보인 직후엔 아직일 수 있다
   const owner = await waitFor(async () => { const o = (await b.call('server.info')).result.owner; return o === e.child.pid && o; }, 5000).catch(() => null);
   assert.equal(owner, e.child.pid, '진입 프로세스가 새 core 의 소유자로 다시 붙었다');

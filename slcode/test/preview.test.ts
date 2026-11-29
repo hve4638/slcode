@@ -126,6 +126,7 @@ test('claude: session.promptPreview 는 세션이 실제로 보내는 system 과
   const { SLCODE_PROMPT } = await import('../src/prompt.ts');
   const h = await runCore({ dir, cwd: work, permissionMode: 'bypassPermissions' });
   const c = await connectSession(h.sock);
+  await c.request('core.own', { pid: process.pid }); // 테스트가 소유자다 — 소유자가 없으면 core 는 기동 10초 뒤 'owner gone' 으로 닫혀 부하에서 턴이 끊겼다 (ticket slcode-tests-flaky-under-load)
   try {
     const id = h.session.id;
     await c.request('session.attach', { id });

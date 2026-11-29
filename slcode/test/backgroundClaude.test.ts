@@ -61,6 +61,7 @@ test('claude: BackgroundRun 은 승인 요청 모드에서 승인을 묻고, 허
   // 팀원을 만들지 못하는 세션에도 실린다
   const h = await runCore({ dir, cwd: tmp('slcode-bgc-work-'), permissionMode: 'default', noTeam: true } as any);
   const c = await connectSession(h.sock);
+  await c.request('core.own', { pid: process.pid }); // 테스트가 소유자다 — 소유자가 없으면 core 는 기동 10초 뒤 'owner gone' 으로 닫혀 부하에서 턴이 끊겼다 (ticket slcode-tests-flaky-under-load)
   const id = h.session.id;
   const evs: any[] = [];
   c.onEvent((m: any) => { if (m.event === 'session.event') evs.push(m.params.ev); });

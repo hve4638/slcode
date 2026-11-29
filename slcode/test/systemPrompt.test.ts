@@ -184,6 +184,8 @@ test('claude: 가져온 원본이 판으로 저장되고, 세션은 그 판을 �
   const { EventLog } = await import('../src/eventLog.ts');
   type View = { version: number; latest: number; description: string; original: boolean; fetchedAt: number | null; identity: string; items: PromptItem[]; tail: string; slcode: string };
   const call = (m: string, p: unknown) => promptMethod(dir, work, m as never, p);
+  /** 테스트가 소유자다 — 소유자가 없으면 core 는 기동 10초 뒤 'owner gone' 으로 닫혀 부하에서 턴이 끊겼다 (ticket slcode-tests-flaky-under-load). 연결은 core 가 닫힐 때 끊긴다 */
+  const owned = async (sock: string) => { const c = await connectSession(sock); await c.request('core.own', { pid: process.pid, follows: true }); return c; };
   const turn = async (sock: string, id: string, text: string) => {
     const c = await connectSession(sock);
     let done!: () => void;
@@ -193,7 +195,7 @@ test('claude: 가져온 원본이 판으로 저장되고, 세션은 그 판을 �
   };
   const setPrompt = async (sock: string, id: string, name: string | null) => {
     const c = await connectSession(sock);
-    await c.request('core.own', { pid: process.pid, follows: true });
+    await c.request('core.own', { pid: process.pid, follows: true, takeover: true });
     const replaced = new Promise<void>((r) => c.onEvent((m: any) => { if (m.event === 'core.replaced') r(); }));
     await c.request('session.setSystemPrompt', { id, name });
     await replaced;
@@ -244,6 +246,7 @@ test('claude: 가져온 원본이 판으로 저장되고, 세션은 그 판을 �
     await setProfile('lean', ['system-prompt=lean'], dir);
     assert.deepEqual(((await call('prompt.list', {})) as { prompts: unknown[] }).prompts, [{ name: 'lean', latest: 2, fetchedAt: view.fetchedAt, model: null, description: 'mine', usedBy: ['lean'] }]);
     let h = await runCore({ dir, cwd: work, permissionMode: 'bypassPermissions', profile: 'lean' });
+    await owned(h.sock);
     const id = h.session.id;
     assert.deepEqual(EventLog.open(path.join(dir, 'sessions'), id)!.meta.prompt, { name: 'lean', version: 2 });
     const st = await turn(h.sock, id, 'one');
@@ -262,11 +265,13 @@ test('claude: 가져온 원본이 판으로 저장되고, 세션은 그 판을 �
     // 모두 되돌린 v3 — 세션을 다시 열어도 v2 그대로, 사이드바에 새 판
     await call('prompt.save', { name: 'lean', base: 2, items: edited(view.items, () => ({ off: false })) });
     h = await runCore({ dir, cwd: work, resume: id });
+    await owned(h.sock);
     assert.deepEqual([(await turn(h.sock, id, 'two')).latest], [3]);
     assert.ok(api.systems.at(-1)!.join('\n\n').includes('EDITED-PRONOUN-RULE'));
     // 올리기 — core 가 다시 뜨고 다음 턴부터 v3
     await setPrompt(h.sock, id, 'lean');
     await h.done;
+    await owned(h.sock);
     assert.deepEqual((await turn(h.sock, id, 'three')).current, { name: 'lean', version: 3 });
     const back = api.systems.at(-1)!.join('\n\n');
     assert.equal(back.includes('EDITED-PRONOUN-RULE'), false);
@@ -285,6 +290,7 @@ test('claude: 가져온 원본이 판으로 저장되고, 세션은 그 판을 �
     delete m.prompt; m.systemPrompt = { pieces: [{ ...pieceKey('x', norm), off: true }], added: [] };
     fs.writeFileSync(metaFile, JSON.stringify(m));
     h = await runCore({ dir, cwd: work, resume: id });
+    await owned(h.sock);
     assert.deepEqual((await turn(h.sock, id, 'four')).current, null);
     const vendor = api.systems.at(-1)!.join('\n\n');
     assert.ok(vendor.includes(off.text));

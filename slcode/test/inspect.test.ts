@@ -344,6 +344,7 @@ test('inspect: core 가 claude 의 API 호출을 턴에 묶어 남기고, 끄고
   const { connectSession } = await import('../src/client.ts');
   const h = await runCore({ dir, cwd: work, inspect: true, permissionMode: 'bypassPermissions' });
   const c = await connectSession(h.sock);
+  await c.request('core.own', { pid: process.pid }); // 테스트가 소유자다 — 소유자가 없으면 core 는 기동 10초 뒤 'owner gone' 으로 닫혀 부하에서 턴이 끊겼다 (ticket slcode-tests-flaky-under-load)
   const id = h.session.id;
   try {
     const ends: number[] = [];
@@ -398,6 +399,7 @@ test('inspect: 이 SDK 에서 막혔다고 기록돼 있으면 켜지 않고 기
   blockInspect(path.join(dir, 'inspect-blocked.json'));
   const h = await runCore({ dir, cwd: work, inspect: true, permissionMode: 'bypassPermissions' });
   const c = await connectSession(h.sock);
+  await c.request('core.own', { pid: process.pid }); // 테스트가 소유자다 — 소유자가 없으면 core 는 기동 10초 뒤 'owner gone' 으로 닫혀 부하에서 턴이 끊겼다 (ticket slcode-tests-flaky-under-load)
   const id = h.session.id;
   try {
     const stored = EventLog.open(corePaths(dir).sessionsDir, id)!;

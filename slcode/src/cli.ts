@@ -571,13 +571,14 @@ async function serve(opts: { cwd: string; resume?: string }) {
       // superlite 서비스(serviceStart web)면 데몬이 정한 웹 소켓 주소 (ticket plugin-service-web)
       webSock: flags.stdio ? process.env.SUPERLITE_SERVICE_WEB || undefined : undefined,
     });
+    const bye = () => { err(`session ${h.session.id} closed. To continue: slcode resume ${h.session.id}`); process.exit(0); };
+    const stop = () => void h.close('signal').then(bye);
+    // 첫 줄을 내기 전에 단다 — 그 줄을 보고 바로 온 Ctrl-C 가 처리기 없이 프로세스를 죽여 세션이 소유자 유예 뒤에야 닫혔다 (ticket slcode-tests-flaky-under-load)
+    process.on('SIGINT', stop); process.on('SIGTERM', stop); process.on('SIGHUP', stop);
     // --stdio 면 첫 줄이 hello(JSON) — 그 뒤 stdout 은 프레임만. 아니면 사람이 읽는 URL(또는 소켓 경로) 한 줄
     if (flags.stdio) { helloSent = true; console.log(JSON.stringify({ url: h.url ? reachable(h.url) : null, id: h.session.id, sock: h.sock })); }
     else if (h.url) console.log(reachable(h.url)); else console.log(h.sock);
     err(`session ${h.session.id} in ${opts.cwd} — Ctrl-C closes the session (later: slcode resume ${h.session.id})`);
-    const bye = () => { err(`session ${h.session.id} closed. To continue: slcode resume ${h.session.id}`); process.exit(0); };
-    const stop = () => void h.close('signal').then(bye);
-    process.on('SIGINT', stop); process.on('SIGTERM', stop); process.on('SIGHUP', stop);
     await h.done;
     bye();
   } catch (e) { err((e as Error).message); process.exit(1); }
@@ -723,13 +724,13 @@ async function attachStdio(log: EventLog) {
     dir: flags.dir, cwd: log.meta.cwd, web: false, stdio: true, attach: { id: log.meta.id, sock: log.sockPath, url, takeover: flags.takeover }, log: err,
     webSock: process.env.SUPERLITE_SERVICE_WEB || undefined,
   });
-  helloSent = true;
-  console.log(JSON.stringify({ url, id: log.meta.id, sock: log.sockPath }));
-  // 빼앗은 소유자면 serve() 처럼 시그널에 세션을 닫는다 — 없으면 superlite 가 카드를 멈출 때 core 가 owner gone 유예 뒤에야 닫았다
+  // 빼앗은 소유자면 serve() 처럼 시그널에 세션을 닫는다 — 없으면 superlite 가 카드를 멈출 때 core 가 owner gone 유예 뒤에야 닫았다. hello 전에 단다 (serve() 와 같은 까닭)
   if (flags.takeover) {
     const stop = () => void h.close('signal').then(() => process.exit(0));
     process.on('SIGINT', stop); process.on('SIGTERM', stop); process.on('SIGHUP', stop);
   }
+  helloSent = true;
+  console.log(JSON.stringify({ url, id: log.meta.id, sock: log.sockPath }));
   await h.done;
   process.exit(0);
 }

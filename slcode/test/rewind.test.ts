@@ -54,6 +54,7 @@ test('claude: 대화 되돌리기는 재기동을 기다리지 않고 돌아오�
   const { connectSession } = await import('../src/client.ts');
   const h = await runCore({ dir: tmp('slcode-rw-'), cwd: work, permissionMode: 'bypassPermissions' } as any);
   const c = await connectSession(h.sock);
+  await c.request('core.own', { pid: process.pid }); // 테스트가 소유자다 — 소유자가 없으면 core 는 기동 10초 뒤 'owner gone' 으로 닫혀 부하에서 턴이 끊겼다 (ticket slcode-tests-flaky-under-load)
   const id = h.session.id;
   const evs: any[] = [];
   let wake: (() => void) | null = null;

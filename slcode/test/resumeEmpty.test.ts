@@ -66,7 +66,9 @@ test('claude: 첫 프롬프트 전의 id 는 남기지 않는다, 기록이 없�
     } finally { c.close(); }
   };
   const handles: { close: (r?: string) => Promise<void> }[] = [];
-  const open = async (o: { resume?: string } = {}) => { const h = await runCore({ dir, cwd: work, permissionMode: 'bypassPermissions', ...o }); handles.push(h); return h; };
+  /** 테스트가 소유자다 — 소유자가 없으면 core 는 기동 10초 뒤 'owner gone' 으로 닫혀 부하에서 턴이 끊겼다 (ticket slcode-tests-flaky-under-load). 연결은 core 가 닫힐 때 끊긴다 */
+  const own = async (sock: string) => { const c = await connectSession(sock); await c.request('core.own', { pid: process.pid, follows: true }); return c; };
+  const open = async (o: { resume?: string } = {}) => { const h = await runCore({ dir, cwd: work, permissionMode: 'bypassPermissions', ...o }); handles.push(h); await own(h.sock); return h; };
   try {
     // 빈 세션 — 훅이 돌아도 남기지 않고, 다시 띄우면 닫히지 않고 첫 턴이 돈다
     let h = await open();
@@ -105,7 +107,7 @@ test('claude: 첫 프롬프트 전의 id 는 남기지 않는다, 기록이 없�
     await hooked(d);
     {
       const c = await connectSession(h.sock);
-      await c.request('core.own', { pid: process.pid, follows: true });
+      await c.request('core.own', { pid: process.pid, follows: true, takeover: true });
       const replaced = new Promise<void>((r) => c.onEvent((m: any) => { if (m.event === 'core.replaced') r(); }));
       await c.request('core.retire', { pkg: PKG });
       await replaced;
@@ -113,8 +115,8 @@ test('claude: 첫 프롬프트 전의 id 는 남기지 않는다, 기록이 없�
     }
     await h.done;
     {
-      const c = await connectSession(h.sock);
-      try { assert.notEqual((await c.request('core.auth', {})).pid, process.pid, '새 core'); } finally { c.close(); }
+      const c = await own(h.sock); // 새 core 도 소유한다 — serve 가 교체 뒤 다시 붙어 소유하듯
+      assert.notEqual((await c.request('core.auth', {})).pid, process.pid, '새 core');
     }
     assert.equal((await turn(h, d, 'after-swap')).ok, true);
     assert.deepEqual(failed(d, 0), []);

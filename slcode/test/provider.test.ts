@@ -199,6 +199,7 @@ test('claude custom 세션: 셸·--env·~/.claude/settings.json 의 연결 값 �
     const meta = EventLog.open(corePaths(dir).sessionsDir, id)!.meta;
     assert.equal(meta.vendor, 'claude'); assert.equal(meta.provider, 'fake'); assert.equal(meta.model, 'fake/alpha');
     c = await connectSession(core.sock);
+    await c.request('core.own', { pid: process.pid }); // 테스트가 소유자다 — 소유자가 없으면 core 는 기동 10초 뒤 'owner gone' 으로 닫혀 부하에서 턴이 끊겼다 (ticket slcode-tests-flaky-under-load)
     await c.request('session.attach', { id });
     const turn = async (text: string) => {
       const n = prov.reqs.filter((r) => r.tools > 0).length;
@@ -255,6 +256,7 @@ test('claude custom 세션의 토큰 한도 (ticket slcode-provider-token-limits
   let c: Awaited<ReturnType<typeof connectSession>> | null = null;
   try {
     c = await connectSession(core.sock);
+    await c.request('core.own', { pid: process.pid }); // 테스트가 소유자다 — 소유자가 없으면 core 는 기동 10초 뒤 'owner gone' 으로 닫혀 부하에서 턴이 끊겼다 (ticket slcode-tests-flaky-under-load)
     await c.request('session.attach', { id });
     const main = () => prov.reqs.filter((r) => r.tools > 0);
     const turn = async (text: string) => {

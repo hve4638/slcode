@@ -79,7 +79,7 @@ async function openChrome(bin: string) {
       sock.send(JSON.stringify({ id, method, params }));
     });
     const ev = async (expression: string) => (await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })).result.result?.value;
-    const until = async (expression: string, what: string) => { const t = Date.now(); while (Date.now() - t < 20000) { if (await ev(expression)) return; await sleep(30); } assert.fail(`timed out: ${what}`); };
+    const until = async (expression: string, what: string) => { const t = Date.now(); while (Date.now() - t < 60000) { if (await ev(expression)) return; await sleep(30); } assert.fail(`timed out: ${what}`); };
     const key = async (k: string) => {
       const code = { Enter: 13, Escape: 27, ArrowUp: 38 }[k]!;
       await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: k, code: k, windowsVirtualKeyCode: code });
@@ -128,7 +128,7 @@ test('웹: 입력창·말풍선 맨 앞의 아는 슬래시 명령만 강조한�
     for (const text of ['/hl-demo 해 줘', '그냥 /hl-demo 글']) {
       const want = ends + 1, t0 = Date.now();
       await c.request('session.send', { id, text });
-      while (ends < want) { if (Date.now() - t0 > 30000) assert.fail(`timed out: ${text}`); await sleep(30); }
+      while (ends < want) { if (Date.now() - t0 > 60000) assert.fail(`timed out: ${text}`); await sleep(30); }
     }
     await b.until(`document.querySelectorAll('.feed .user .bubble').length === 2`, '말풍선 둘');
     assert.deepEqual(await b.ev(bubbles), ['/hl-demo', null]);

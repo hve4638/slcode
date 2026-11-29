@@ -115,7 +115,7 @@ async function openChrome(bin: string) {
       sock.send(JSON.stringify({ id, method, params }));
     });
     const ev = async (expression: string) => (await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })).result.result?.value;
-    const until = async (expression: string, what: string) => { const t = Date.now(); while (Date.now() - t < 30000) { if (await ev(expression)) return; await sleep(30); } assert.fail(`timed out: ${what}`); };
+    const until = async (expression: string, what: string) => { const t = Date.now(); while (Date.now() - t < 60000) { if (await ev(expression)) return; await sleep(30); } assert.fail(`timed out: ${what}`); };
     await send('Page.enable'); await send('Runtime.enable');
     return { send, ev, until, close };
   } catch (e) {

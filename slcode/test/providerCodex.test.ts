@@ -26,6 +26,8 @@ test('codex custom 세션: app-server 에 -c model_provider·model_providers 인
   const id = core.session.id;
   let child: string | null = null, c: Awaited<ReturnType<typeof connectSession>> | null = null;
   try {
+    c = await connectSession(core.sock);
+    await c.request('core.own', { pid: process.pid }); // 테스트가 소유자다 — 소유자가 없으면 core 는 기동 10초 뒤 'owner gone' 으로 닫혀 부하에서 턴이 끊겼다 (ticket slcode-tests-flaky-under-load)
     await until(() => fs.existsSync(envFile));
     const e = JSON.parse(fs.readFileSync(envFile, 'utf8'));
     assert.equal(e.SLCODE_PROVIDER_KEY, 'ollama');
@@ -34,7 +36,6 @@ test('codex custom 세션: app-server 에 -c model_provider·model_providers 인
     assert.match(args, /model_providers\.slcode-local\.base_url="http:\/\/127\.0\.0\.1:9\/v1"/);
     assert.doesNotMatch(args, /openai_base_url/);
     assert.match(args, /model_context_window=32768/, '모델의 컨텍스트 한도 (ticket slcode-provider-token-limits)');
-    c = await connectSession(core.sock);
     await c.request('session.attach', { id });
     const m = await c.request('session.models', { id });
     assert.deepEqual(m.models.map((x) => x.value), ['qwen:7b']);

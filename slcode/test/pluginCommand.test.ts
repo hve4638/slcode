@@ -88,6 +88,7 @@ test('core: /roleas 는 턴 없이 돌아 state 를 바꾸고, 보관한 컨텍�
   await addPlugin(src, dir);
   const h = await runCore({ dir, cwd: work, permissionMode: 'bypassPermissions' });
   const c = await connectSession(h.sock);
+  await c.request('core.own', { pid: process.pid }); // 테스트가 소유자다 — 소유자가 없으면 core 는 기동 10초 뒤 'owner gone' 으로 닫혀 부하에서 턴이 끊겼다 (ticket slcode-tests-flaky-under-load)
   const id = h.session.id;
   const evs: any[] = [];
   let wake: (() => void) | null = null;

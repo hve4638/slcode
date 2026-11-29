@@ -221,6 +221,7 @@ test('inspect codex: core 가 app-server 에 proxy 주소를 주고 WebSocket �
   const { connectSession } = await import('../src/client.ts');
   const h = await runCore({ dir, cwd: work, vendor: 'codex', inspect: true, permissionMode: 'bypassPermissions' });
   const c = await connectSession(h.sock);
+  await c.request('core.own', { pid: process.pid }); // 테스트가 소유자다 — 소유자가 없으면 core 는 기동 10초 뒤 'owner gone' 으로 닫혀 부하에서 턴이 끊겼다 (ticket slcode-tests-flaky-under-load)
   const id = h.session.id;
   try {
     const ends: number[] = [];
@@ -268,6 +269,7 @@ test('inspect codex: 켠 뒤 성공한 첫 턴까지 모델 호출이 proxy 로 
   const { connectSession } = await import('../src/client.ts');
   const h = await runCore({ dir, cwd: work, vendor: 'codex', inspect: true, permissionMode: 'bypassPermissions' });
   const c = await connectSession(h.sock);
+  await c.request('core.own', { pid: process.pid }); // 테스트가 소유자다 — 소유자가 없으면 core 는 기동 10초 뒤 'owner gone' 으로 닫혀 부하에서 턴이 끊겼다 (ticket slcode-tests-flaky-under-load)
   const id = h.session.id;
   try {
     await c.request('session.attach', { id });

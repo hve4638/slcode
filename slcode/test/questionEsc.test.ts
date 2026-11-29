@@ -199,7 +199,7 @@ async function openChrome(bin: string) {
       sock.send(JSON.stringify({ id, method, params }));
     });
     const ev = async (expression: string) => (await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })).result.result?.value;
-    const until = async (expression: string, what: string) => { const t = Date.now(); while (Date.now() - t < 20000) { if (await ev(expression)) return; await sleep(30); } assert.fail(`timed out: ${what}`); };
+    const until = async (expression: string, what: string) => { const t = Date.now(); while (Date.now() - t < 60000) { if (await ev(expression)) return; await sleep(30); } assert.fail(`timed out: ${what}`); };
     const key = async (k: string) => {
       const code = { Enter: 13, Escape: 27, ArrowDown: 40, ArrowUp: 38 }[k]!;
       await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: k, code: k, windowsVirtualKeyCode: code });

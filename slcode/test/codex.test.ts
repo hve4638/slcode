@@ -22,10 +22,9 @@ const deadline = (ms: number, msg: string) => new Promise<never>((_, j) => setTi
 /** 그 세션의 n 번째 codex 기동이 끝날 때까지(로그에 session.ready 가 n 개) 기다려 그때의 로그를 준다. vendorSessionId 는 ready 보다 먼저 쓰인다.
  *  고정 sleep(300) 은 전체 테스트를 병렬로 돌리는 부하에서 모자라 단언이 실패했고, 닫지 못한 세션 때문에 파일이 끝나지 않고 멈췄다 */
 async function untilReady(dir: string, id: string, n: number): Promise<EventLog> {
-  for (let i = 0; i < 100; i++) {
+  for (const t0 = Date.now(); Date.now() - t0 < 60000; await sleep(100)) {
     const log = EventLog.open(corePaths(dir).sessionsDir, id)!;
     if (log.all.filter((x) => x.ev.kind === 'session.ready').length >= n) return log;
-    await sleep(100);
   }
   throw new Error(`codex start ${n} of ${id} not ready`);
 }
@@ -150,7 +149,8 @@ test('codex: thread/start 의 id 는 첫 turn/start 뒤에 남긴다, 없어진 
     const c = await connectSession(h.sock);
     await c.request('session.attach', { id });
     await c.request('session.send', { id, text: 'auth-fail' }); // 승인 없이 끝나는 턴
-    for (let i = 0; i < 100 && !EventLog.open(corePaths(dir).sessionsDir, id)!.all.some((x) => x.ev.kind === 'turn.end'); i++) await sleep(100);
+    // 10초 상한으로 조용히 지나가던 대기 — 부하에서 턴이 늦게 끝나면 id 를 남기기 전에 단언했다 (ticket slcode-tests-flaky-under-load)
+    for (const t0 = Date.now(); !EventLog.open(corePaths(dir).sessionsDir, id)!.all.some((x) => x.ev.kind === 'turn.end'); await sleep(100)) if (Date.now() - t0 > 60000) throw new Error('auth-fail turn did not end');
     c.close();
     assert.equal(EventLog.open(corePaths(dir).sessionsDir, id)!.meta.vendorSessionId, 'thr-1');
   } finally { await h.close('test'); }

@@ -67,12 +67,12 @@ async function importOnce(t: { after: (f: () => void) => void }, dir: string, en
   t.after(() => { if (child.exitCode === null) child.kill('SIGINT'); });
   let out = '', err = '';
   child.stdout!.on('data', (d) => (out += d)); child.stderr!.on('data', (d) => (err += d));
-  const t0 = Date.now(); while (!out.includes('\n') && child.exitCode === null && Date.now() - t0 < 15000) await sleep(50);
+  const t0 = Date.now(); while (!out.includes('\n') && child.exitCode === null && Date.now() - t0 < 60000) await sleep(50);
   assert.ok(out.trim().endsWith('sock'), out + err);
-  for (const t1 = Date.now(); until && !until() && Date.now() - t1 < 5000;) await sleep(50);
+  for (const t1 = Date.now(); until && !until() && Date.now() - t1 < 60000;) await sleep(50);
   child.kill('SIGINT'); await ended(child);
   const sock = out.trim().split('\n')[0];
-  for (const t2 = Date.now(); (await sockAlive(sock)) && Date.now() - t2 < 5000;) await sleep(50); // 다음 import 가 살아 있는 세션으로 보지 않게
+  for (const t2 = Date.now(); (await sockAlive(sock)) && Date.now() - t2 < 60000;) await sleep(50); // 다음 import 가 살아 있는 세션으로 보지 않게. 5초 상한은 부하에서 모자랐다 (ticket slcode-tests-flaky-under-load)
   return err;
 }
 const sessions = (dir: string) => EventLog.list(corePaths(dir).sessionsDir);
