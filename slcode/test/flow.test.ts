@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, execFile } from 'node:child_process';
 import { parseFlow, listFlows, findFlow, flowAt, isFlowPath, type FlowPlugin } from '../src/flowDef.ts';
-import { Flow, flowText, parseSelectArgs, type FlowTeam } from '../src/flow.ts';
+import { enterText, Flow, flowText, parseSelectArgs, type FlowTeam } from '../src/flow.ts';
 import { connectSession } from '../src/client.ts';
 import { sockAlive } from '../src/live.ts';
 import { EventLog } from '../src/eventLog.ts';
@@ -443,7 +443,7 @@ test('slcode flow: 세션 안에서 start·select·status·stop — select 는 �
   assert.equal((await cli(dir, id, ['flow', 'start', 'nope'])).code, 2);
   const s = await cli(dir, id, ['flow', 'start', 'ship']);
   assert.equal(s.code, 0, s.err);
-  assert.match(s.out, /^\[work\] main · visit 1\/20\n/);
+  assert.match(s.out, /^<slcode-flow-enter:ship>\n\[work\] main · visit 1\/20\n[\s\S]*\n<\/slcode-flow-enter:ship>\n$/, '진입 표시로 감싼다 (ticket slcode-team-new-flow)');
   const none = await cli(dir, id, ['flow', 'select', 'commit']);
   assert.equal(none.code, 2);
   assert.match(none.err, /'commit' is not <flow>:<exit>/);
@@ -480,7 +480,7 @@ test('slcode flow: 세션 안에서 start·select·status·stop — select 는 �
   assert.equal((await cli(dir, id, ['flow', 'start', 'ship'])).code, 0);
   const pushed = await cli(dir, id, ['flow', 'start', './hot.yaml'], work);
   assert.equal(pushed.code, 0, pushed.err);
-  assert.match(pushed.out, /^\[build\] main · .*\nWhen hot ends or is stopped, flow ship resumes at \[work\]\.\n$/s);
+  assert.match(pushed.out, /^<slcode-flow-enter:hot>\n\[build\] main · .*\nWhen hot ends or is stopped, flow ship resumes at \[work\]\.\n<\/slcode-flow-enter:hot>\n$/s);
   assert.equal((await cli(dir, id, ['flow', 'select', 'ship:merge'])).code, 2, '바깥 flow 의 선');
   const back = await cli(dir, id, ['flow', 'stop']);
   assert.match(back.out, /^flow hot was stopped at \[build\]\.\nBack in flow ship at \[work\]\.\n\[work\] main · visit 1\/20\n/);
@@ -508,7 +508,7 @@ test('slcode flow: 설치한 플러그인(애드온)의 flow — .slcode 가 없
   const id = m.id;
   const st0 = await cli(dir, id, ['flow', 'status']);
   assert.equal(st0.out, 'no flow is running.\nFlows (slcode flow start <name>):\n  submit  -  plugin superlite\n');
-  assert.match((await cli(dir, id, ['flow', 'start', 'submit'])).out, /^\[work\] main · visit 1\/10\n/);
+  assert.match((await cli(dir, id, ['flow', 'start', 'submit'])).out, /^<slcode-flow-enter:submit>\n\[work\] main · visit 1\/10\n/);
   assert.equal((await cli(dir, id, ['flow', 'select', 'submit:go'])).code, 0);
   // check 는 플러그인 폴더(세션 링크 아래)의 check.sh — 세션 폴더에서 돈다. 팀원 노드에서는 메인을 깨우지 않으므로 flow 상태로 본다
   const linkDir = path.join(log.dir, 'agent-plugins', 'superlite', 'flows', 'submit');
@@ -521,7 +521,7 @@ test('slcode flow: 설치한 플러그인(애드온)의 flow — .slcode 가 없
   // 메인 노드에서 기다릴 때 경로 flow 를 위에 쌓는다
   assert.equal((await cli(dir, id, ['flow', 'start', 'submit'])).code, 0);
   const pushed = await cli(dir, id, ['flow', 'start', './flow-123'], work);
-  assert.match(pushed.out, /^\[work\] main · .*\nWhen flow-123 ends or is stopped, flow submit resumes at \[work\]\.\n$/s);
+  assert.match(pushed.out, /^<slcode-flow-enter:flow-123>\n\[work\] main · .*\nWhen flow-123 ends or is stopped, flow submit resumes at \[work\]\.\n<\/slcode-flow-enter:flow-123>\n$/s);
   assert.match((await cli(dir, id, ['flow', 'stop'])).out, /^flow flow-123 was stopped at \[work\]\.\nBack in flow submit at \[work\]\.\n/);
 });
 
@@ -737,4 +737,19 @@ test('slcode flow: 팀원 노드 — 예시 1 의 두 점검을 차례로. 팀�
   await until(async () => !(await sockAlive(new EventLog(corePaths(dir).sessionsDir, metaOf(dir, kid2!)).sockPath)));
   assert.deepEqual(mailTurns(dir, id, 'closed'), [], '닫혀도 끝남 알림은 없다');
   assert.deepEqual(fs.readFileSync(path.join(work, 'ran'), 'utf8').trim().split('\n'), ['lint', 'lint']);
+});
+
+test('Flow: prepare 는 찾기·읽기·정의 검사만 — start 는 prepare 한 것도 받는다. 팀원 노드의 정의에 flow 가 있으면 거절하고, enterText 는 진입 표시로 감싼다 (ticket slcode-team-new-flow)', async () => {
+  const { work, make } = project(REVIEW, 'review');
+  fs.mkdirSync(path.join(work, '.slcode', 'agents'), { recursive: true });
+  fs.writeFileSync(path.join(work, '.slcode', 'agents', 'reviewer.md'), '---\nflow: other\n---\nYou review changes.\n');
+  const f = make({ team: { start: async () => 't1', close: async () => {} } });
+  assert.throws(() => f.prepare('review'), refused(/node inspect: teammate definition 'reviewer' has flow: other — a teammate on a flow node only decides that node/));
+  assert.throws(() => f.prepare('nope'), refused(/^no flow 'nope' \(flows: review\)$/));
+  reviewerDef(work);
+  const p = f.prepare('review');
+  assert.equal(f.status().view, null, 'prepare 는 시작하지 않는다');
+  const r = await f.start(p);
+  assert.equal(r.view.node, 'implement');
+  assert.equal(enterText('review', flowText(r)), `<slcode-flow-enter:review>\n${flowText(r)}\n</slcode-flow-enter:review>`);
 });

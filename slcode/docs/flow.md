@@ -11,6 +11,8 @@ slcode flow stop                               # 맨 위 flow 를 끝낸다
 
 Claude 세션에는 `slcode flow select` 와 같은 일을 하는 FlowSelect 도구가 있다. 거절은 종료 코드 2 이고, 글에 칠 수 있는 명령이 들어 있다.
 
+`slcode team new --flow <flow | 경로>` 로 띄운 팀원은 뜨자마자 그 flow 를 시작한다. 이름은 팀원 폴더(`--worktree` 면 그 worktree)에서 찾는다. 에이전트 정의의 frontmatter `flow:` 가 기본값이고, 그 경로는 정의 파일 폴더 기준이다. 시작하지 못하면 팀원은 뜨지 않고 `team new` 가 같은 거절 글로 종료 코드 2 를 낸다. `--wait` 와는 쓰지 않는다.
+
 ## 찾는 곳
 
 flow 하나는 폴더 하나다. 폴더 이름이 flow 이름이고 그 안에 `FLOW.yaml` 이 있다. `slcode flow start <이름>` 은 아래 순서로 찾고, 같은 이름이면 앞의 것이 이긴다.
@@ -95,6 +97,7 @@ nodes:
 
 ## 돌아가는 방식
 
+- flow 에 들어가면 첫 노드의 안내를 `<slcode-flow-enter:<flow>>` 와 `</slcode-flow-enter:<flow>>` 사이에 준다. `slcode flow start` 의 출력이 이 꼴이고, `team new --flow` 팀원의 첫 메시지는 이 꼴 뒤에 빈 줄과 지시가 붙는다(지시가 없으면 이 꼴만).
 - 선을 고르면 곧 돌아온다. 스크립트 노드를 차례로 실행해 다음 메인 노드나 끝, 멈춤에 닿으면 지나온 길과 다음 노드의 안내가 메시지 한 장(kind=flow)으로 온다. 팀원 노드에 닿을 때는 메인을 깨우지 않는다.
 - 노드에 들어갈 때 방문 수를 센다. 상한에 닿으면 들어가지 않고 멈춘다(blocked). 그 뒤에는 `slcode flow stop` 만 받는다.
 - 정의는 start 때 통째로 읽어 둔다. 도중에 `FLOW.yaml` 을 고쳐도 진행 중인 flow 는 바뀌지 않는다.

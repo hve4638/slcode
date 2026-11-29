@@ -674,3 +674,63 @@ test('worktree subagent: Subagent 도구의 isolation "worktree" 는 이름 없�
   assert.equal(fs.existsSync(path.join(w2, 'wip.txt')), true, '잃을 작업이 있는 worktree 는 남는다');
   assert.equal(meta(dir, id2).worktree!.removedAt, undefined);
 });
+
+// ---- team new --flow (ticket slcode-team-new-flow, 사용자 결정 2026-11-30)
+const WORK_FLOW = `start: work
+nodes:
+  work:
+    agent: main
+    guide: 이슈를 고친다.
+    exits: { done: mark }
+  mark: { run: 'echo "$PWD $SLCODE_FLOW_DIR" >> marked', on: { ok: end, fail: work } }
+  end: { end: true }
+`;
+test('team new --worktree x --flow w: 팀원이 자기 worktree 에서 찾은 flow 의 첫 노드 안내(진입 표시)와 지시를 첫 메시지로 받아 끝까지 돈다. 정의의 flow: 는 기본값, 거절이면 팀원·worktree·세션 기록이 남지 않는다, --wait 와는 쓰지 않는다', async (t) => {
+  // 가짜 팀원은 진입 표시로 시작하는 첫 메시지의 턴 안에서 선을 고른다 — 끝 메시지는 FAKE_CODEX_MAIL_DONE 으로 읽고 끝낸다
+  const extra = { FAKE_CODEX_FLOW_CMD: `${process.execPath} ${path.resolve(import.meta.dirname, '..', 'dist', 'cli.js')} flow select w:done` };
+  const { dir, work, lid } = await start(t, extra);
+  repo(work);
+  fs.mkdirSync(path.join(work, '.slcode', 'flows', 'w'), { recursive: true });
+  fs.writeFileSync(path.join(work, '.slcode', 'flows', 'w', 'FLOW.yaml'), WORK_FLOW);
+  git(work, 'add', '.slcode'); git(work, 'commit', '-q', '-m', 'flow');
+  t.after(() => fs.rmSync(`${work}.worktrees`, { recursive: true, force: true }));
+  const sessions = () => EventLog.list(corePaths(dir).sessionsDir).length;
+
+  const a = await cli(dir, lid, ['team', 'new', '--worktree', 'feat/w', '--flow', 'w', '-n', 'fixer', '--', 'fix it'], extra, undefined, work);
+  assert.equal(a.code, 0, a.err);
+  const kid = a.out.trim(), wt = path.join(`${work}.worktrees`, 'feat-w');
+  assert.match(a.err, new RegExp(`started in ${wt} on branch feat/w with flow w`));
+  const first = await until(() => log(dir, kid).find((e) => e.ev.kind === 'turn.start'));
+  assert.equal(first.ev.kind === 'turn.start' && first.ev.text,
+    `<slcode-flow-enter:w>\n[work] main · visit 1/10\n이슈를 고친다.\nExits:\n  slcode flow select w:done   → mark\n</slcode-flow-enter:w>\n\nfix it`);
+  // 선을 고르면 스크립트가 팀원의 worktree 에서, flow 폴더도 worktree 의 것으로 돈다. 끝은 팀원에게 메시지로
+  assert.match(await until(() => mailTurns(dir, kid, 'flow')[0]?.ev.kind === 'turn.start' && (mailTurns(dir, kid, 'flow')[0].ev as { text: string }).text), /\[mark\] .* → exit 0 in \d+s .*\n\[end\] flow w ended\./);
+  assert.equal(fs.readFileSync(path.join(wt, 'marked'), 'utf8'), `${wt} ${path.join(wt, '.slcode', 'flows', 'w')}\n`);
+  assert.equal(fs.existsSync(path.join(work, 'marked')), false, '리더 폴더가 아니다');
+  assert.equal(mailTurns(dir, lid, 'flow').length, 0, '리더에게는 flow 메시지가 가지 않는다');
+
+  // 거절 — 팀원을 띄우지 않고 flow start 와 같은 글, 종료 코드 2. worktree·브랜치·세션 기록은 남지 않는다
+  const n0 = sessions();
+  const no = await cli(dir, lid, ['team', 'new', '--worktree', 'feat/no', '--flow', 'nope', '--', 'x'], extra, undefined, work);
+  assert.equal(no.code, 2, no.err);
+  assert.equal(no.err.trim(), "no flow 'nope' (flows: w)");
+  assert.equal(fs.existsSync(path.join(`${work}.worktrees`, 'feat-no')), false);
+  assert.equal(hasBranch(work, 'feat/no'), false);
+  assert.equal(sessions(), n0);
+  const wait = await cli(dir, lid, ['team', 'new', '--subagent', '--wait', '--flow', 'w', '--', 'x'], extra, undefined, work);
+  assert.equal(wait.code, 2);
+  assert.match(wait.err, /--wait does not take a flow \(--flow\)/);
+
+  // 정의의 flow: — 지시가 없으면 진입 표시만 보내고 곧바로 시작한다. 경로는 정의 파일 폴더 기준
+  fs.mkdirSync(path.join(work, '.slcode', 'agents'), { recursive: true });
+  fs.writeFileSync(path.join(work, '.slcode', 'agents', 'fixer.md'), '---\nflow: ../flows/w\n---\nYou fix issues.\n');
+  const d = await cli(dir, lid, ['team', 'new', '--agent', 'fixer', '--cwd', work], extra, undefined, work);
+  assert.equal(d.code, 0, d.err);
+  assert.match(d.err, /with flow \.\.\/flows\/w/);
+  const dk = d.out.trim();
+  const dfirst = await until(() => log(dir, dk).find((e) => e.ev.kind === 'turn.start'));
+  assert.match(dfirst.ev.kind === 'turn.start' ? dfirst.ev.text : '', /^<slcode-flow-enter:w>\n\[work\] main · visit 1\/10\n[\s\S]*\n<\/slcode-flow-enter:w>$/);
+  const dw = await cli(dir, lid, ['team', 'new', '--agent', 'fixer', '--subagent', '--wait', '--', 'x'], extra, undefined, work);
+  assert.equal(dw.code, 2);
+  assert.match(dw.err, /--wait does not take a flow \(flow: of agent fixer\)/);
+});

@@ -40,6 +40,8 @@ type Saved = { seq: number; stack: FlowState[] };
 export type SelectArgs = { flow: string; exit: string; args: Record<string, string> };
 /** wait 면 이어 가는 결과가 메시지로 온다. decided 는 고른 선 */
 type Result = { view: FlowView; decided?: string; wait?: boolean };
+/** 찾아 읽은 flow — start 에 그대로 넘긴다 */
+export type Prepared = { name: string; file: string; def: FlowDef };
 export type TeamNode = Extract<FlowNode, { kind: 'team' }>;
 /** 팀원 노드의 팀원을 띄우고 닫는 일 — core 가 준다. start 는 팀원 id 를 돌려준다. agent 는 as 의 팀원 정의(이 모듈이 찾는다, as 가 없으면 null) */
 export type FlowTeam = { start: (node: string, n: TeamNode, prompt: string, agent: AgentDef | null) => Promise<string>; close: (id: string) => Promise<void> };
@@ -102,15 +104,8 @@ export class Flow {
   /** 스크립트 노드가 도는 중 — core 가 교체를 미룬다 */
   get running(): boolean { return this.top?.state === 'running'; }
 
-  /** arg 는 flow 이름 또는 경로. 맨 위가 메인 노드에서 기다리면 그 위에 쌓는다 (ticket slcode-flow-stack) */
-  async start(arg: string): Promise<Result> {
-    const top = live(this.top) ? this.top : null;
-    if (top) {
-      const n = top.def.nodes[top.node];
-      if (top.state === 'blocked') refuse(`flow ${top.flow} is blocked at [${top.node}]: ${top.notice ?? ''} Tell the user; only slcode flow stop ends this flow.`);
-      if (top.state === 'running') refuse(`flow ${top.flow} is running [${top.node}]. ${onTop(top.flow)}`);
-      if (n.kind === 'team') refuse(`flow ${top.flow} waits for ${top.team ? `teammate ${n.as ? `${n.as} ` : ''}(${top.team.id})` : 'its teammate'} at [${top.node}]. ${onTop(top.flow)}`);
-    }
+  /** 찾아 읽고 정의를 검사한다 — 거절은 던진다. team new --flow 팀원의 core 가 벤더를 띄우기 전에 부른다 (ticket slcode-team-new-flow) */
+  prepare(arg: string): Prepared {
     let name: string, file: string;
     if (isFlowPath(arg)) {
       try { ({ name, file } = flowAt(path.resolve(this.o.cwd, arg))); } catch (e) { return refuse((e as Error).message); }
@@ -123,13 +118,30 @@ export class Flow {
       }
       file = found;
     }
-    const same = this.stack.find((s) => live(s) && s.flow === name);
-    if (same) refuse(`flow ${name} is already in progress in this session (at [${same.node}]); a flow cannot start on top of itself.`);
     let def: FlowDef;
     try { def = parseFlow(fs.readFileSync(file, 'utf8'), file); } catch (e) { return refuse((e as Error).message); }
     for (const [node, n] of Object.entries(def.nodes)) {
-      if (n.kind === 'team' && n.as && !this.agent(file, n.as)) refuse(`${file}: node ${node}: no teammate definition '${n.as}' (agents/${n.as}.md beside it, or .slcode/agents/${n.as}.md)`);
+      if (n.kind !== 'team' || !n.as) continue;
+      const a = this.agent(file, n.as);
+      if (!a) refuse(`${file}: node ${node}: no teammate definition '${n.as}' (agents/${n.as}.md beside it, or .slcode/agents/${n.as}.md)`);
+      // 팀원 노드의 팀원은 리더 flow 의 판정만 한다 — 자기 flow 를 갖지 않는다 (ticket slcode-team-new-flow)
+      if (a!.flow !== undefined) refuse(`${file}: node ${node}: teammate definition '${n.as}' has flow: ${a!.flow} — a teammate on a flow node only decides that node (${a!.file})`);
     }
+    return { name, file, def };
+  }
+
+  /** arg 는 flow 이름·경로 또는 prepare 한 것. 맨 위가 메인 노드에서 기다리면 그 위에 쌓는다 (ticket slcode-flow-stack) */
+  async start(arg: string | Prepared): Promise<Result> {
+    const top = live(this.top) ? this.top : null;
+    if (top) {
+      const n = top.def.nodes[top.node];
+      if (top.state === 'blocked') refuse(`flow ${top.flow} is blocked at [${top.node}]: ${top.notice ?? ''} Tell the user; only slcode flow stop ends this flow.`);
+      if (top.state === 'running') refuse(`flow ${top.flow} is running [${top.node}]. ${onTop(top.flow)}`);
+      if (n.kind === 'team') refuse(`flow ${top.flow} waits for ${top.team ? `teammate ${n.as ? `${n.as} ` : ''}(${top.team.id})` : 'its teammate'} at [${top.node}]. ${onTop(top.flow)}`);
+    }
+    const { name, file, def } = typeof arg === 'string' ? this.prepare(arg) : arg;
+    const same = this.stack.find((s) => live(s) && s.flow === name);
+    if (same) refuse(`flow ${name} is already in progress in this session (at [${same.node}]); a flow cannot start on top of itself.`);
     const st: FlowState = { flow: name, file, def, node: def.start, state: 'waiting', visits: {}, args: {}, startedAt: Date.now(), runs: [] };
     if (top) this.stack.push(st);
     else { fs.rmSync(this.o.dir, { recursive: true, force: true }); this.stack = [st]; this.seq = 0; } // 진행 중인 것이 없으면 비우고 시작
@@ -343,6 +355,9 @@ function tail(file: string): string {
     return lines.slice(-TAIL_LINES).join('\n');
   } finally { fs.closeSync(fd); }
 }
+
+/** flow 진입 표시 (ticket slcode-team-new-flow, 사용자 2026-11-30) — flow start 의 출력과 team new --flow 팀원의 첫 메시지. 웹(web/app.js FLOW_ENTER)이 이 꼴을 읽는다 */
+export const enterText = (flow: string, text: string) => `<slcode-flow-enter:${flow}>\n${text}\n</slcode-flow-enter:${flow}>`;
 
 /** CLI 와 FlowSelect 도구가 보이는 글 — 에이전트가 읽는다. self 는 보는 세션 — 팀원 노드를 맡은 팀원이면 그 노드의 guide·선을 보인다.
  *  resumed 는 stop 으로 맨 위를 빼고 이어진 바깥 flow (ticket slcode-flow-stack) */

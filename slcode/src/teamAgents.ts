@@ -1,5 +1,5 @@
 // 팀원 에이전트 정의 (ticket slcode-team-agent, 사용자 결정 2026-11-09) — 팀원을 띄울 때 쓰는 설정 묶음에 붙인 이름 (`slcode team new --agent <이름>`).
-// Markdown 파일 하나에 하나 (Claude Code .claude/agents/*.md 와 같은 꼴): 파일 이름이 에이전트 이름, frontmatter 는 description·model·effort·mode·relation·profile,
+// Markdown 파일 하나에 하나 (Claude Code .claude/agents/*.md 와 같은 꼴): 파일 이름이 에이전트 이름, frontmatter 는 description·model·effort·mode·relation·profile·flow(ticket slcode-team-new-flow),
 // 본문은 팀원에게 줄 지시문. 폴더에서 위로 올라가며 .slcode/agents/, 그다음 상태 폴더의 agents/ — 같은 이름은 가까운 것이 이긴다.
 // 값의 검사는 쓰는 쪽(cli team new)이 한다.
 import fs from 'node:fs';
@@ -10,6 +10,8 @@ import type { Vendor } from './protocol.js';
 export type AgentDef = {
   name: string; file: string; description: string; instructions: string;
   model?: string; effort?: string; mode?: string; relation?: string; profile?: string;
+  /** 팀원이 뜨자마자 시작할 flow — 이름 또는 경로(정의 파일 폴더 기준) */
+  flow?: string;
 };
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
@@ -27,7 +29,7 @@ function readAgent(file: string, name: string): AgentDef | null {
   try { text = fs.readFileSync(file, 'utf8'); } catch { return null; }
   const { fields: f, body } = frontmatter(text);
   const opt = (k: string) => (f[k] ? { [k]: f[k] } : {});
-  return { name, file, description: f.description ?? '', instructions: body.trim(), ...opt('model'), ...opt('effort'), ...opt('mode'), ...opt('relation'), ...opt('profile') };
+  return { name, file, description: f.description ?? '', instructions: body.trim(), ...opt('model'), ...opt('effort'), ...opt('mode'), ...opt('relation'), ...opt('profile'), ...opt('flow') };
 }
 
 export function listAgents(cwd: string, dir: string): AgentDef[] {

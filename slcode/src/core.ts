@@ -27,7 +27,7 @@ import { ANSWERED, Children, teamOf, teamOptionsError } from './children.js';
 import { familyPrompt, SLCODE_PROMPT } from './prompt.js';
 import { listAgents, modelVendor } from './teamAgents.js';
 import { FLOW_SELECT_TOOL, TEAM_TOOL_NAMES, slcodeMcp } from './teamTools.js';
-import { Flow, FLOW_DIR } from './flow.js';
+import { enterText, Flow, FLOW_DIR, flowText, type Prepared } from './flow.js';
 import { Background, BG_DIR, BG_STOP_TOOL, endText } from './background.js';
 import { blockInspect, CODEX_ROUTE, codexArgs, codexUpstream, inspectBlocked, inspectEnv, keepsFirstParty, sdkVersion, startInspect, turnCalls, upstreamOf, type InspectProxy } from './inspect.js';
 import { InspectStore, maybeSweep } from './inspectDb.js';
@@ -135,6 +135,8 @@ export type CoreOptions = {
   flowNode?: string;
   /** 팀원의 git worktree (worktree.ts, CLI 가 만든다) — meta.worktree 로 남긴다 */
   worktree?: Worktree;
+  /** 새 세션이 뜨자마자 시작할 flow — 이름 또는 절대 경로 (ticket slcode-team-new-flow). 못 찾거나 틀리면 세션을 만들지 않는다. meta 에는 남기지 않는다 */
+  flow?: string;
   log?: (msg: string) => void;
 };
 
@@ -321,6 +323,11 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   if (!acp) try { agent = loadSessionPlugins(linksDir, env, logFile.meta.agentPlugins ?? {}, P.dir, harness, prof.profile, params); } catch (e) { agentFailed = (e as Error).message; }
   const load = !claude ? undefined : claudeLoad(prof.profile.claude, cwd, env, (agent?.loaded ?? []).map((l, i) => ({ name: l.name, path: agent!.plugins[i].path })));
   let agentLoaded: Loaded[] = agent?.loaded ?? [];
+  // team new --flow (ticket slcode-team-new-flow, 사용자 2026-11-30) — 플러그인 flow 도 찾게 플러그인을 실은 뒤, 벤더를 띄우기 전에 거절을 가린다. 거절이면 팀원은 뜨지 않는다
+  let entering: Prepared | null = null;
+  if (!opts.resume && opts.flow) {
+    try { entering = flow.prepare(opts.flow); } catch (e) { EventLog.remove(P.sessionsDir, logFile.meta.id); throw e; }
+  }
   // system prompt (ticket slcode-prompt-library, 사용자 2026-11-19) — 세션에 적힌 판의 저장 원본에 그 판의 설정을 입혀 보낸다. Claude Code 를 다시 돌리지 않는다:
   // 모델별 문단은 가져올 때 고른 모델의 것이다. 판이 없거나 원본이 없으면 벤더 기본으로 띄우고 사유를 남긴다. 적힌 것이 없으면 벤더 기본 — SDK 에 덮어쓰지 않는다
   let prompt: string[] | undefined, promptFailed: string | null = null;
@@ -409,7 +416,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     return { usable: t.usable, vendor };
   };
   if (hooks?.commands().length) void commandsNow().catch(() => {});
-  if (!opts.resume && opts.prompt?.trim()) session.send(opts.prompt);
+  if (!opts.resume && opts.prompt?.trim() && !entering) session.send(opts.prompt); // flow 로 시작하면 진입 표시와 함께 아래에서
   // codex 감시 (사용자 결정 2026-10-19) — proxy 를 세운 뒤 처음 성공한 턴까지 모델 호출(/responses)이 하나도 기록되지 않았으면 codex 가 proxy 를 거치지 않는다
   // (openai 가 아닌 model_provider·workspace routing 등). 알리고 이 세션만 끈다 — 새 세션은 막지 않는다
   if (codex) session.onEvent((e) => {
@@ -941,13 +948,14 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     const options: TeamOptions = { ...TEAM_PRESETS.teammate, ...given };
     { const why = teamOptionsError(options); if (why) throw new CoreError(ERR.badRequest, why); }
     if (p.worktree !== undefined && (typeof p.worktree?.path !== 'string' || path.resolve(p.worktree.path) !== path.resolve(p.cwd))) throw new CoreError(ERR.badRequest, 'worktree.path must be the cwd');
+    if (p.flow !== undefined && (typeof p.flow !== 'string' || !p.flow)) throw new CoreError(ERR.badRequest, 'flow must be a flow name or path');
     // 주지 않은 벤더·모델·effort·권한 모드는 리더를 따른다 — 모델·effort 는 벤더가 같을 때만 (사용자 결정 5-1·3)
     // custom 세션의 팀원은 벤더를 주지 않으면 리더의 프로바이더도 따른다 (ticket slcode-custom-provider)
     const vendor = p.vendor ?? logFile.meta.vendor;
     const same = vendor === logFile.meta.vendor;
     return children.spawn({
       cwd: p.cwd, vendor, ...(p.vendor === undefined && logFile.meta.provider ? { provider: logFile.meta.provider } : {}), title: p.title, model: p.model ?? (same ? session.model ?? undefined : undefined), effort: p.effort ?? (same ? session.effort ?? undefined : undefined),
-      permissionMode: p.mode ?? logFile.meta.permissionMode ?? undefined, profile: p.profile, env: p.env, params: p.params, prompt: p.prompt, raw: opts.raw, team: options, ...(p.agent ? { agent: p.agent } : {}), ...(p.worktree ? { worktree: p.worktree } : {}), ...(p.flowNode ? { flowNode: p.flowNode } : {}),
+      permissionMode: p.mode ?? logFile.meta.permissionMode ?? undefined, profile: p.profile, env: p.env, params: p.params, prompt: p.prompt, raw: opts.raw, team: options, ...(p.agent ? { agent: p.agent } : {}), ...(p.worktree ? { worktree: p.worktree } : {}), ...(p.flowNode ? { flowNode: p.flowNode } : {}), ...(p.flow ? { flow: p.flow } : {}),
       ...(logFile.meta.inspect ? { inspect: true } : {}),
     });
   }
@@ -1334,6 +1342,11 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   if (revertPending) revertVendor();
   else if (earlyExit) { await close(earlyExit); throw new CoreError('vendor_exit', earlyExit); }
   armOwnerGrace();
+  // 첫 메시지는 진입 표시, 지시가 있으면 빈 줄 뒤에 (사용자 2026-11-30). 모든 선언 뒤에 둔다 — start 가 방송하고 스크립트 노드의 결과를 메일로 받는다
+  if (entering) {
+    const r = await flow.start(entering), intro = enterText(r.view.flow, flowText(r, sid));
+    session.send(opts.prompt?.trim() ? `${intro}\n\n${opts.prompt}` : intro);
+  }
   // 벤더는 첫 메시지 전에만 바꾼다 — 그때 다른 벤더의 목록을 기억해 둔 것이 없으면 뒤에서 받아 둔다 (modelCache.prefetchModels). 기동·첫 턴과 겹치지 않게 조금 뒤, 팀원은 하지 않는다
   if (!parentId && !logFile.all.some((x) => x.ev.kind === 'turn.start') && process.env.SLCODE_MODEL_PREFETCH !== '0') {
     setTimeout(() => void prefetchModels(P.dir, env, cwd, provider ? null : logFile.meta.vendor ?? 'claude', prefetching.signal), PREFETCH_DELAY_MS).unref();

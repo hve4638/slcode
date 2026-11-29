@@ -1008,8 +1008,18 @@ export function mountAgentFront(root, transport, opts = {}) {
   // 스택 (ticket slcode-flow-stack) — 맨 위가 끝나 바깥 flow 로 돌아온 줄, 바깥이 기다린다는 꼬리 줄
   const FLOW_BACK = /^Back in flow (\S+) at \[(\S+)\]\.$/;
   const FLOW_OUTER = /^When \S+ ends or is stopped, flow \S+ resumes at \[\S+\]\.$/;
-  /** start 의 인자에서 flow 이름 — src/flowDef.ts flowAt 과 같은 규칙(FLOW.yaml 이면 폴더, 아니면 확장자를 뺀 파일) */
-  const flowNameOf = (a) => { if (!a.includes('/') && !/\.ya?ml$/i.test(a)) return a; const p = a.replace(/\/+$/, '').split('/'); const b = p.at(-1); return b === 'FLOW.yaml' ? p.at(-2) : b.replace(/\.ya?ml$/i, ''); };
+  // flow 진입 표시 (ticket slcode-team-new-flow, 사용자 2026-11-30) — src/flow.ts enterText 의 꼴. flow start 의 출력과 team new --flow 팀원의 첫 메시지.
+  // 도구 결과는 잘려 올 수 있어 닫는 태그가 없어도 읽는다. 뒤(rest)는 팀원 첫 메시지의 지시
+  const FLOW_ENTER = /^<slcode-flow-enter:([^>\s]+)>\n([\s\S]*?)(?:\n<\/slcode-flow-enter:\1>(?:\n\n([\s\S]*))?|$)/;
+  /** 진입 글 → 카드의 꼴. live 면 방금 들어간 것 — 잘린 안내·선은 view 에서 */
+  function flowEnter(name, inner, live) {
+    let m;
+    if ((m = /^flow \S+ started at \[(\S+)\]\. slcode runs/.exec(inner))) return { flow: name, from: m[1], steps: [] };
+    if (!(m = /^\[(\S+)\] (?:main|teammate) · visit /.exec(inner))) return null;
+    const f = parseFlowMail(`flow ${name} started at [${m[1]}]\n${inner}`), v = flowView;
+    if (f && live && v?.flow === name && v.node === m[1] && v.state === 'waiting') f.halt = { kind: 'node', node: v.node, visit: `${v.visits[v.node] ?? 0}/${v.maxVisits[v.node]}`, guide: v.guide, exits: v.exits.map((e) => `${e.name} → ${e.to}`) };
+    return f;
+  }
   const flowArgs = (s) => [...s.matchAll(/ --([\w-]+) ("(?:[^"\\]|\\.)*")/g)].map((m) => { try { return [m[1], JSON.parse(m[2])]; } catch { return [m[1], m[2]]; } });
   function parseFlowMail(body) {
     const lines = body.split('\n'), head = FLOW_HEAD.exec(lines[0]);
@@ -1124,24 +1134,30 @@ export function mountAgentFront(root, transport, opts = {}) {
     if (prev && prev !== c) prev.classList.add('fold');
     m.set(c._f.flow, c);
   }
+  // 진입 표시로 시작하는 메시지 — team new --flow 팀원의 첫 메시지(사용자 2026-11-30). 진입 카드와, 지시가 있으면 그 아래 보통 말풍선. 꼴이 맞지 않으면 null(보통 말풍선)
+  function enterCard(text, seq, at, live) {
+    const en = FLOW_ENTER.exec(text), f = en && flowEnter(en[1], en[2], live);
+    if (!f) return null;
+    const c = flowCard(new Date(at || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+    c._paint(f, text);
+    flowShow(c);
+    main.flowOpen = f.halt ? null : c;
+    if (!f.halt) flowFill();
+    const rest = en[3]?.trim();
+    return h('div', { class: 'mail flowmail' }, c, rest ? h('div', { class: 'user' }, h('div', { class: 'bubble' }, said(rest))) : null, rewindBtn(seq, text));
+  }
   // 명령 아래 flow 카드 (사용자 2026-11-29) — flow 를 움직인 명령(slcode flow start·select, FlowSelect 도구)이 끝나면 그 도구 줄 바로 아래에 카드를 붙인다.
   // 결과 글(src/flow.ts flowText 의 첫 줄, 꼴을 바꾸면 같이)로 알아본다: 이어 가는 중이면 열린 카드(main.flowOpen)로 두고 session.flow 의 view.trail 로 실시간으로 채우다가
   // 결과 메시지가 오면 그 내용으로 굳힌다(mailCard). 곧바로 메인 노드에 닿은 start 는 처음부터 굳은 카드. stop 은 그 flow 의 마지막 카드에 남긴다. 거절·status 는 카드를 만들지 않는다
   function flowOnTool(d, ev, at, live) {
     if (!ev.ok || ev.parent) return;
-    const out = ev.summary ?? '', cmd = d._tool?.input?.command ?? '', st0 = /\bslcode flow start (\S+)/.exec(cmd);
-    const st = st0 && [st0[0], flowNameOf(st0[1].replace(/^['"]|['"]$/g, ''))];
+    const out = ev.summary ?? '', cmd = d._tool?.input?.command ?? '', en = FLOW_ENTER.exec(out);
     // 선은 <flow>:<선> — 셸 명령이나 FlowSelect 도구의 exit 에서 flow 이름 (ticket slcode-flow-stack)
     const sel = /\bslcode flow select ([^:\s'"]+):/.exec(cmd)?.[1] ?? (typeof d._tool?.input?.exit === 'string' ? d._tool.input.exit.split(':')[0] : null);
     let m, f;
-    if ((m = /^flow (\S+) started at \[(\S+)\]\. slcode runs/.exec(out))) f = { flow: m[1], from: m[2], steps: [] };
+    if (en) f = flowEnter(en[1], en[2], live);
     else if ((m = /^\[(\S+)\] took (\S+)\. slcode runs the flow from here/.exec(out))) f = { flow: sel ?? flowView?.flow ?? '', from: m[1], exit: m[2], steps: [] };
-    else if (st && (m = /^\[(\S+)\] main · visit /.exec(out))) {
-      f = parseFlowMail(`flow ${st[1]} started at [${m[1]}]\n${out}`);
-      // 도구 결과는 잘려 온다 — 방금 실행한 명령이면 안내·선은 view 에서 (기록을 다시 그릴 때는 잘린 글 그대로)
-      const v = flowView;
-      if (f && live && v?.flow === st[1] && v.node === m[1] && v.state === 'waiting') f.halt = { kind: 'node', node: v.node, visit: `${v.visits[v.node] ?? 0}/${v.maxVisits[v.node]}`, guide: v.guide, exits: v.exits.map((e) => `${e.name} → ${e.to}`) };
-    } else if ((m = /^flow (\S+) was stopped at \[(\S+)\]/.exec(out))) {
+    else if ((m = /^flow (\S+) was stopped at \[(\S+)\]/.exec(out))) {
       const c = main.flowOpen ?? main.flows?.get(m[1]);
       // 맨 위를 멈춰 바깥 flow 로 돌아왔다 — 그 노드의 안내는 stop 출력에 (ticket slcode-flow-stack)
       const lines = out.split('\n'), b = lines.findIndex((l) => FLOW_BACK.test(l)), bm = b < 0 ? null : FLOW_BACK.exec(lines[b]);
@@ -1194,6 +1210,8 @@ export function mountAgentFront(root, transport, opts = {}) {
         if (!replaying) busySince = e.at || Date.now(); setBusy('작업 중');
         endText(); main.acts = null; // 이 턴 마지막 응답의 아이콘 줄 — turn.end 가 inspect 버튼을 붙인다
         // main.turnEl: 이 턴의 내 요청(메시지 카드) — 그 바로 다음 항목이 '답변 시작으로' 가 가는 곳 (실행 중 줄은 늘 맨 끝으로 옮겨지므로 사이에 끼지 않는다)
+        { const en = !ev.origin && ev.text ? enterCard(ev.text, e.seq, e.at, live) : null; // team new --flow 팀원의 첫 메시지 (ticket slcode-team-new-flow)
+          if (en) { outlineAdd(e.seq, ev, main.turnEl = push(en)); break; } }
         if (live && !ev.origin) hist.add(e.seq, ev.text);
         if (ev.origin === 'mail') { outlineAdd(e.seq, ev, main.turnEl = push(mailCard(ev.text, e.seq))); break; }
         outlineAdd(e.seq, ev, main.turnEl = push(h('div', { class: 'user' }, h('div', { class: 'bubble' }, ev.origin ? h('span', { class: 'origin' }, ev.origin) : null,
