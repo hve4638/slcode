@@ -12,6 +12,8 @@ export const DEFAULT_MAX_VISITS = 10;
 export type FlowExit = { name: string; to: string; args: string[]; guide?: string };
 export type FlowNode =
   | { kind: 'agent'; guide: string; maxVisits: number; exits: FlowExit[] }
+  /** 팀원 노드 (ticket slcode-flow-team-node) — as 는 팀원 정의(.slcode/agents/<as>.md), model 은 team new -m 처럼 */
+  | { kind: 'team'; guide: string; maxVisits: number; exits: FlowExit[]; as?: string; model?: string }
   | { kind: 'script'; run: string; maxVisits: number; ok: string; fail: string }
   | { kind: 'end'; maxVisits: number };
 export type FlowDef = { description: string; start: string; nodes: Record<string, FlowNode> };
@@ -20,6 +22,8 @@ const FLOW_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const NODE_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 /** env ARG_<이름> 이 셸에서 $ARG_<이름> 으로 읽히게 */
 const ARG_NAME = /^[a-z][a-z0-9_]{0,63}$/;
+/** 팀원 정의 이름 — teamAgents 와 같다 */
+const AGENT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -52,8 +56,10 @@ export function parseFlow(text: string, file: string): FlowDef {
     if (kinds.length !== 1) bad(`${at}: needs exactly one of agent, run, end`);
     const maxVisits = visits(n['max-visits'], at) ?? flowMax;
     if (kinds[0] === 'agent') {
-      only(n, ['agent', 'guide', 'max-visits', 'exits'], at);
-      if (n.agent !== 'main') bad(`${at}: agent must be main (teammate nodes are not supported yet)`);
+      if (n.agent !== 'main' && n.agent !== 'team') bad(`${at}: agent must be main or team`);
+      const team = n.agent === 'team';
+      only(n, ['agent', 'guide', 'max-visits', 'exits', ...(team ? ['as', 'model'] : [])], at);
+      if (n.as !== undefined && (typeof n.as !== 'string' || !AGENT_NAME.test(n.as))) bad(`${at}: as must be a teammate definition name (.slcode/agents/<name>.md)`);
       if (!isObj(n.exits) || !Object.keys(n.exits).length) bad(`${at}: exits must map exit names to nodes`);
       const exits: FlowExit[] = [];
       for (const [ex, e] of Object.entries(n.exits as Obj)) {
@@ -67,7 +73,10 @@ export function parseFlow(text: string, file: string): FlowDef {
         if (new Set(args as string[]).size !== (args as string[]).length) bad(`${where}: an argument is listed twice`);
         exits.push({ name: ex, to: nodeName(to, `${where} to`), args: args as string[], ...(guide !== undefined ? { guide: str(guide, `${where} guide`) } : {}) });
       }
-      nodes[name] = { kind: 'agent', guide: n.guide === undefined ? '' : str(n.guide, `${at} guide`), maxVisits, exits };
+      const guide = n.guide === undefined ? '' : str(n.guide, `${at} guide`);
+      nodes[name] = team
+        ? { kind: 'team', guide, maxVisits, exits, ...(n.as !== undefined ? { as: n.as as string } : {}), ...(n.model !== undefined ? { model: str(n.model, `${at} model`) } : {}) }
+        : { kind: 'agent', guide, maxVisits, exits };
     } else if (kinds[0] === 'run') {
       only(n, ['run', 'max-visits', 'on'], at);
       if (!isObj(n.on)) bad(`${at}: on must be { ok: <node>, fail: <node> }`);
@@ -83,10 +92,10 @@ export function parseFlow(text: string, file: string): FlowDef {
   const has = (to: string, where: string) => { if (!Object.hasOwn(nodes, to)) bad(`${where} points to a missing node '${to}'`); };
   has(start, 'start');
   for (const [name, n] of Object.entries(nodes)) {
-    if (n.kind === 'agent') for (const e of n.exits) has(e.to, `node ${name} exit ${e.name}`);
+    if (n.kind === 'agent' || n.kind === 'team') for (const e of n.exits) has(e.to, `node ${name} exit ${e.name}`);
     if (n.kind === 'script') { has(n.ok, `node ${name} on.ok`); has(n.fail, `node ${name} on.fail`); }
   }
-  // 스크립트 노드끼리 도는 고리 — next 한 번에 노드 한 번이라는 규칙을 정의 단계에서 지킨다 (재시도로 쓰기가 두 번 일어나지 않게)
+  // 스크립트 노드끼리 도는 고리(에이전트·팀원 노드를 거치지 않는다) — next 한 번에 노드 한 번이라는 규칙을 정의 단계에서 지킨다 (재시도로 쓰기가 두 번 일어나지 않게)
   const state = new Map<string, 'open' | 'done'>();
   const walk = (name: string, trail: string[]) => {
     const n = nodes[name];

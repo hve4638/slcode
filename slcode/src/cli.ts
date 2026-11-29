@@ -25,7 +25,7 @@ import { randomUUID } from 'node:crypto';
 import type { Profile } from './profiles.js';
 import type { ProfileMethod } from './profileMethods.js';
 import { providerMethod, PROVIDER_METHODS, type ProviderMethod } from './providerMethods.js';
-import { findAgent, listAgents, type AgentDef } from './teamAgents.js';
+import { findAgent, listAgents, modelVendor, type AgentDef } from './teamAgents.js';
 import { createWorktree, removeWorktree, worktreeLoss, type Loss } from './worktree.js';
 import { summarize } from './activity.js';
 import { flowText, parseNextArgs } from './flow.js';
@@ -248,9 +248,7 @@ if (provider) {
   if (!flags.model) usage('--model <provider>:<model> needs a model name');
 } else if (words[0] === 'team' && flags.model && flags.vendor === undefined) {
   // team new 는 앞머리 없는 모델 이름으로도 벤더를 고른다 (사용자 2026-11-08: 모호하지 않으면 모델만). 모르는 이름은 리더의 벤더 (core)
-  if (/^(claude-|opus|sonnet|haiku|fable)/i.test(flags.model)) flags.vendor = 'claude';
-  else if (/^(gpt-|o\d|codex)/i.test(flags.model)) flags.vendor = 'codex';
-  else if (/^gemini-/i.test(flags.model)) flags.vendor = 'antigravity'; // Gemini 는 Antigravity(agy) 로만 돈다 (ticket slcode-antigravity-vendor)
+  flags.vendor = modelVendor(flags.model).vendor;
 }
 // 권한 모드는 셋만 — 메뉴에서 뺀 acceptEdits·plan 도 거절한다 (ticket slcode-permission-modes-three, 사용자 결정 2026-10-23)
 if (flags.mode !== undefined && !(PERMISSION_MODES as readonly string[]).includes(flags.mode)) usage(`unknown mode '${flags.mode}' (${PERMISSION_MODES.join('|')})`);
@@ -329,7 +327,8 @@ async function bg(rest: string[]) {
     } else usage('bg run|stop|list');
   } finally { client.close(); }
 }
-/** `slcode flow start|next|status|stop` (ticket slcode-flow-core, 사용자 결정 2026-11-28) — 자기 세션 core 의 session.flow*. 거절(flow_refused)·틀린 인자는 종료 코드 2 */
+/** `slcode flow start|next|status|stop` (ticket slcode-flow-core, 사용자 결정 2026-11-28) — 자기 세션 core 의 session.flow*. 거절(flow_refused)·틀린 인자는 종료 코드 2.
+ *  글에는 자기 세션 id 를 준다 — 팀원 노드를 맡은 팀원은 그 노드의 guide·선을 본다 (ticket slcode-flow-team-node) */
 async function flowCmd(argv: string[]) {
   const sid = inSession();
   const [sub, ...args] = argv;
@@ -340,14 +339,14 @@ async function flowCmd(argv: string[]) {
   if (!['start', 'next', 'status', 'stop'].includes(sub)) usage('flow start <flow> | next [<exit>] [--<arg> <value>]... | status | stop');
   const { client } = await liveClient(sid);
   try {
-    if (sub === 'start') console.log(flowText(await client.request('session.flowStart', { id: sid, flow: args[0] })));
-    else if (sub === 'next') console.log(flowText(await client.request('session.flowNext', { id: sid, ...(next!.exit !== undefined ? { exit: next!.exit } : {}), args: next!.args })));
-    else if (sub === 'stop') console.log(flowText({ steps: [], ...(await client.request('session.flowStop', { id: sid })) }) || 'no flow is running.');
+    if (sub === 'start') console.log(flowText(await client.request('session.flowStart', { id: sid, flow: args[0] }), sid));
+    else if (sub === 'next') console.log(flowText(await client.request('session.flowNext', { id: sid, ...(next!.exit !== undefined ? { exit: next!.exit } : {}), args: next!.args }), sid));
+    else if (sub === 'stop') console.log(flowText(await client.request('session.flowStop', { id: sid })) || 'no flow is running.');
     else {
       const { view, flows } = await client.request('session.flowStatus', { id: sid });
       const going = view && (view.state === 'waiting' || view.state === 'running' || view.state === 'blocked');
       const list = flows.length ? flows.map((f) => `  ${f.name}  ${f.error ? `(error: ${f.error})` : f.description || '-'}  ${f.file}`).join('\n') : '  (none — add .slcode/flows/<name>/FLOW.yaml)';
-      console.log(going ? flowText({ steps: [], view }) : `${view ? flowText({ steps: [], view }) : 'no flow is running.'}\nFlows (slcode flow start <name>):\n${list}`);
+      console.log(going ? flowText({ view }, sid) : `${view ? flowText({ view }, sid) : 'no flow is running.'}\nFlows (slcode flow start <name>):\n${list}`);
     }
   } catch (e) {
     if (!(e instanceof CoreError) || e.code !== ERR.flowRefused) throw e;

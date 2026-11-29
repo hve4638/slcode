@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { frontmatter } from 'slcode-plugin/agentFormat';
+import type { Vendor } from './protocol.js';
 
 export type AgentDef = {
   name: string; file: string; description: string; instructions: string;
@@ -48,4 +49,15 @@ export function findAgent(cwd: string, dir: string, name: string): AgentDef | nu
   if (!NAME.test(name)) return null;
   for (const d of agentDirs(cwd, dir)) { const a = readAgent(path.join(d, `${name}.md`), name); if (a) return a; }
   return null;
+}
+
+/** 모델 이름으로 벤더 — team new -m 과 flow 팀원 노드의 model (사용자 2026-11-08: 모호하지 않으면 모델만). 모르는 이름은 vendor 없이 (리더의 벤더) */
+const MODEL_PROVIDERS: Record<string, Vendor> = { anthropic: 'claude', openai: 'codex', antigravity: 'antigravity' };
+export function modelVendor(model: string): { vendor?: Vendor; model: string } {
+  const colon = model.indexOf(':');
+  if (colon > 0 && Object.hasOwn(MODEL_PROVIDERS, model.slice(0, colon))) return { vendor: MODEL_PROVIDERS[model.slice(0, colon)], model: model.slice(colon + 1) };
+  if (/^(claude-|opus|sonnet|haiku|fable)/i.test(model)) return { vendor: 'claude', model };
+  if (/^(gpt-|o\d|codex)/i.test(model)) return { vendor: 'codex', model };
+  if (/^gemini-/i.test(model)) return { vendor: 'antigravity', model }; // Gemini 는 Antigravity(agy) 로만 돈다 (ticket slcode-antigravity-vendor)
+  return { model };
 }

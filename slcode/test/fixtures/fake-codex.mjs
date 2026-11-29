@@ -8,7 +8,9 @@
 // no-call 이면 API 를 부르지 않고 성공한 턴으로 마친다. tools 면 명령 성공·실패, 파일 변경, MCP 도구 항목을 내고 마친다
 // FAKE_CODEX_LOST 면 thread/resume 이 rollout 없음으로 실패한다 (턴 없는 thread·지워진 기록, ticket slcode-resume-empty-claude)
 // FAKE_CODEX_ENV 면 기동 때 받은 PATH·SLCODE_SESSION_ID·CORE_X·인자를 그 파일에 JSON 으로 남긴다 (ticket slcode-session-bin-path, 에이전트 플러그인 env·MCP 인자는 slcode-agent-plugin-codex). SE_* 는 se 에 모은다 (세션 env, ticket slcode-new-session-env), SLCODE_PARAM_* 는 sp 에 (세션 인자, ticket slcode-agent-plugin-part-when) SLCODE_PROVIDER_KEY 도 (custom provider, ticket slcode-custom-provider)
+// FAKE_CODEX_FLOW_CMD 면 flow 팀원 노드의 첫 지시(You work on node [...])나 'take an exit' 이 든 턴 안에서 그 bash 명령을 돌리고 출력을 답으로 마친다 (flow.test.ts, ticket slcode-flow-team-node)
 import fs from 'node:fs';
+import { execFile } from 'node:child_process';
 import readline from 'node:readline';
 import WebSocket from 'ws';
 // 다 쓴 뒤 이름을 바꾼다 — 파일이 보이자마자 읽는 테스트가 빈 파일을 JSON 으로 읽다 실패했다 (ticket slcode-tests-flaky-under-load)
@@ -77,6 +79,13 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
         for (const n of [1, 2]) notify('error', { threadId: thread.id, turnId: 't-1', willRetry: true, error: error(`Reconnecting... ${n}/5`) });
         notify('error', { threadId: thread.id, turnId: 't-1', willRetry: false, error: error('unexpected status 401 Unauthorized') });
         notify('turn/completed', { threadId: thread.id, turn: { id: 't-1', status: 'failed', error: error('unexpected status 401 Unauthorized'), durationMs: 5, items: [] } });
+        return;
+      }
+      if (process.env.FAKE_CODEX_FLOW_CMD && /You work on node \[|take an exit/.test(text)) {
+        execFile('bash', ['-c', process.env.FAKE_CODEX_FLOW_CMD], (e, stdout, stderr) => {
+          notify('item/agentMessage/delta', { threadId: thread.id, turnId: 't-1', itemId: 'msg-1', delta: `${stdout}${stderr}` });
+          notify('turn/completed', { threadId: thread.id, turn: { id: 't-1', status: 'completed', error: null, durationMs: 1, items: [] } });
+        });
         return;
       }
       // 자식 세션 시험 (children.test.ts) — 메시지 턴은 승인을 묻지 않고 끝낸다. 부모가 승인 대기에 서 있으면 다음 메시지가 턴이 되지 않는다

@@ -374,13 +374,14 @@ export function mountAgentFront(root, transport, opts = {}) {
   // 팀원 세션 (ticket slcode-team-agent, 사용자 2026-11-08) — kidAsks: 리더의 입력창 위 "팀원" 승인 줄, lockOver: 입력 제어 중인 팀원의 흐린 입력 상자 위 자물쇠 (paintLock·paintKids).
   // kidAsks 는 composer 밖(dock 위)에 둔다 — 리더 자신의 승인 카드가 composer 를 가려도 남는다
   const kidAsks = h('div', { class: 'kid-asks', hidden: '' });
-  // 입력창 위 알약 줄 (ticket slcode-sidebar-revamp) — 세션 목록과 실행 중(에이전트·팀원·background). 채우는 쪽은 paintWk. 승인 카드가 입력창 자리에 뜨면 같이 가려진다
+  // 입력창 위 알약 줄 (ticket slcode-sidebar-revamp) — 세션 목록과 실행 중(에이전트·팀원·background)·flow. 채우는 쪽은 paintWk.
+  // 큐와 함께 composer 밖(dock 위)에 둔다 — 승인 카드가 입력창 자리에 떠도 알약이 남는다 (사용자 2026-11-29)
   const wk = h('div', { class: 'wk' });
   // background 출력 창 (사용자 2026-11-25) — 알약 줄 위에 뜬다. icon·ago 는 아래에서 정의된다
   const term = bgTerm(h, (m, p) => rpc(m, p), { icon: (n) => icon(n), ago: (ms) => ago(ms) });
   const lockOver = h('div', { class: 'lockover', hidden: '' });
   const box = h('div', { class: 'box' }, inputHint, chips, h('div', { class: 'field' }, input, inputHl), h('div', { class: 'row' }, addBtn, modeBtn, modeMenu, h('span', { class: 'gap' }), modelBtn, modelMenu, stopBtn, sendBtn), slashMenu, filePick, lockOver);
-  const composer = h('div', { class: 'composer' }, queueTray, wk, box, stat);
+  const composer = h('div', { class: 'composer' }, box, stat);
   const side = h('aside', { class: 'side' });
   const dock = h('div', { class: 'dock' });
   // 실행 중 표시 — 피드 맨 끝(내 요청 바로 아래)에 한 줄: 맥동 점 · 지금 하는 일 · 경과. state 가 running 일 때만, 새 항목이 와도 늘 마지막 (사용자 2026-09-30)
@@ -456,7 +457,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   // 입력창 쪽(팀원 승인·승인 카드·입력창)은 피드 아래 칸이 아니라 피드 바닥 위에 겹쳐 놓는다 — 대화가 알약 줄 뒤를 지나 입력 상자 뒤로 들어가 사라진다 (ticket slcode-feed-fade-under-composer, 사용자 2026-11-26: 흐림 없이).
   // 겹친 높이(--below)만큼 피드 아래 여백을 두어 맨 아래의 글이 가리지 않게 하고, 스크롤바 폭(--sbw)만큼 비켜 스크롤바는 끝까지 보인다.
   // 배경색은 입력 상자(승인 카드가 떠 있으면 그 카드) 윗변에서 모서리 반지름만큼 내려온 높이(--solid)부터 — 글이 잘리는 선이 상자 뒤에 숨는다
-  const below = h('div', { class: 'below' }, kidAsks, dock, composer);
+  const below = h('div', { class: 'below' }, kidAsks, queueTray, wk, dock, composer);
   const center = h('div', { class: 'main' }, feed, below);
   center.addEventListener('pointerdown', () => el.classList.remove('peek'));
   el.append(
@@ -738,6 +739,7 @@ export function mountAgentFront(root, transport, opts = {}) {
     info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
     triangleAlert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
     circleCheck: '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+    circleStop: '<circle cx="12" cy="12" r="10"/><rect x="9" y="9" width="6" height="6" rx="1"/>', // lucide circle-stop — 중지한 flow
     star: '<path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/>',
     zap: '<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>',
     shield: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>',
@@ -944,10 +946,161 @@ export function mountAgentFront(root, transport, opts = {}) {
   }
   function mailCard(text, seq) {
     const when = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); };
-    return h('div', { class: 'mail' }, ...mailParts(text).map((m) => h('div', { class: 'envelope' },
+    const parts = mailParts(text).map((m) => ({ m, f: m.kind === 'flow' ? parseFlowMail(m.body) : null }));
+    // flow 결과 — 그 명령 아래의 열린 카드를 같은 내용으로 굳히고, 도착한 자리에도 카드를 둔다(앞 카드는 접힌다, 사용자 2026-11-29 안 2)
+    const arrived = (f, m) => {
+      const open = main.flowOpen;
+      if (open && open._f.flow === f.flow) { open._paint(f, m.body); main.flowOpen = null; }
+      const c = flowCard(when(m.at)); c._paint(f, m.body); flowShow(c);
+      return c;
+    };
+    return h('div', { class: `mail${parts.every((p) => p.f) ? ' flowmail' : ''}` }, ...parts.map(({ m, f }) => f ? arrived(f, m) : h('div', { class: 'envelope' },
       h('div', { class: 'head' }, icon('mail'), h('span', { class: 'from' }, m.from), m.kind !== 'message' ? h('span', { class: 'kind' }, m.kind) : null,
         m.via ? h('span', { class: 'via' }, m.via === 'outside' ? '세션 밖에서 보냄' : `실제 발신 ${m.via}`) : null, h('span', { class: 'at' }, when(m.at))),
       h('div', { class: 'body' }, m.body))), rewindBtn(seq, text));
+  }
+  // flow 메시지 카드 (ticket slcode-flow-team-node, 사용자 2026-11-29 프로토타입 안 A) — src/flow.ts trailText 의 꼴을 읽는다(꼴을 바꾸면 같이).
+  // GitHub Actions 의 step 처럼 지나온 단계를 한 줄씩: 스크립트는 성공·실패 아이콘·명령·걸린 시간, 누르면 출력 파일을 줄 번호와 함께 아래에 펼친다(실패는 처음부터 펼침).
+  // 팀원 판정은 고른 선과 그 인자(이유)를 아래에. 끝에 지금 노드의 안내와 나가는 선. 꼴이 맞지 않으면 봉투 그대로
+  const FLOW_HEAD = /^flow (\S+)(?:: \[(\S+)\] took (\S+)(.*)| started at \[(\S+)\])$/;
+  const FLOW_RUN = /^\[(\S+)\] (.*) → (exit (-?\d+)|killed by .*) in (\d+s|\d+m \d+s) \(output: (.*)\)$/;
+  const FLOW_MATE = /^\[(\S+)\] teammate (?:(\S+) )?\((\S+)\) took (\S+)(.*) in (\d+s|\d+m \d+s)$/;
+  const FLOW_EXIT = /^\s+slcode flow next (\S+).*?\s+→ ([^:\s]+)/;
+  const flowArgs = (s) => [...s.matchAll(/ --([\w-]+) ("(?:[^"\\]|\\.)*")/g)].map((m) => { try { return [m[1], JSON.parse(m[2])]; } catch { return [m[1], m[2]]; } });
+  function parseFlowMail(body) {
+    const lines = body.split('\n'), head = FLOW_HEAD.exec(lines[0]);
+    if (!head) return null;
+    const steps = [];
+    let i = 1;
+    for (let m; i < lines.length; i++) {
+      const l = lines[i];
+      if ((m = FLOW_RUN.exec(l))) steps.push({ node: m[1], command: m[2], ok: m[4] === '0', end: m[3], dur: m[5], log: m[6], tail: [] });
+      else if ((m = FLOW_MATE.exec(l))) steps.push({ node: m[1], as: m[2], exit: m[4], args: flowArgs(m[5]), dur: m[6] });
+      else if (l.startsWith('  ') && steps.at(-1)?.tail) steps.at(-1).tail.push(l.slice(2));
+      else break;
+    }
+    const rest = lines.slice(i), now = /^\[(\S+)\] (main|teammate) · visit (\d+)\/(\d+)$/.exec(rest[0] ?? '');
+    let halt;
+    if (now) {
+      const x = rest.indexOf('Exits:');
+      halt = { kind: 'node', node: now[1], visit: `${now[3]}/${now[4]}`, guide: rest.slice(1, x < 0 ? undefined : x).join('\n'),
+        exits: x < 0 ? [] : rest.slice(x + 1).map((l) => FLOW_EXIT.exec(l)).filter(Boolean).map((m) => `${m[1]} → ${m[2]}`) };
+    } else if (/^\[\S+\] flow \S+ ended\.$/.test(rest[0] ?? '')) halt = { kind: 'ended' };
+    else halt = { kind: 'other', text: rest.join('\n').replace(/^\[\S+\] blocked: /, '') };
+    return { flow: head[1], from: head[2] ?? head[5], exit: head[3], steps, halt };
+  }
+  /** 스크립트 출력 — 처음 펼칠 때 파일을 읽는다. 못 읽으면(카드 화면 등) 메시지에 실린 출력 끝 */
+  function flowLog(s) {
+    const box = h('div', { class: 'flog' });
+    const fill = (lines) => box.replaceChildren(...(lines.length ? lines : ['(출력 없음)']).map((l) => h('div', {}, l || ' ')));
+    const href = fileLink(s.log).href;
+    if (!href) fill(s.tail);
+    else fetch(href).then((r) => (r.ok ? r.text() : Promise.reject())).then((t) => fill(t.replace(/\n$/, '').split('\n')), () => fill(s.tail));
+    return box;
+  }
+  /** 막힌 까닭 — 에이전트용 영어 글을 알약 목록(flowNow)과 같은 말로. 모르는 꼴이면 '사용자에게 알려라' 꼬리만 떼고 그대로 */
+  function blockedText(t) {
+    const m = /^(\S+) reached its visit limit \((\d+)\)/.exec(t);
+    if (m) return `${m[1]} 을 상한(${m[2]}번)까지 돌아 더 가지 않습니다`;
+    const mate = /^could not start the teammate of (\S+): (.*?) Tell the user/.exec(t);
+    if (mate) return `${mate[1]} 의 팀원을 띄우지 못했습니다: ${mate[2]}`;
+    return t.replace(/ Tell the user; only slcode flow stop ends this flow\.$/, '');
+  }
+  // 카드 하나 — _paint(f, body) 로 다시 그린다. f 는 parseFlowMail 의 꼴에 live(지금 도는 것 {node, text, since?})를 더한 것, halt 가 없으면 아직 가는 중. body 는 에이전트가 받은 원문(있을 때만 <> 단추).
+  // 머리 줄을 누르면 접는다 — 접힌 머리는 글 없이 맨 오른쪽 표시 하나: 통과 체크·실패 빨간 글자·중지·멈춤·도는 점 (사용자 2026-11-29)
+  function flowCard(at) {
+    const el = h('div', { class: 'fcard' });
+    el._paint = (f, body) => {
+      el._f = f; el._body = body;
+      const rows = f.steps.map((s) => {
+        if (!s.log) {
+          const why = s.args.map(([k, v]) => h('div', { class: 'why' }, k === 'reason' ? `“${v}”` : `${k}: ${v}`));
+          return [h('div', { class: 'fst mate' }, h('span', { class: 'chev' }), icon('bot'), h('span', { class: 'nd' }, s.node), h('span', { class: 'cmd' }, `팀원 ${s.as ?? ''} · ${s.exit} 선택`), h('span', { class: 'dur' }, s.dur)), ...why];
+        }
+        let log = null;
+        const row = h('div', { class: `fst run ${s.ok ? 'pass' : 'fail'}`, onclick: () => {
+          row.classList.toggle('open');
+          if (!log) row.after(log = flowLog(s));
+          log.hidden = !row.classList.contains('open');
+        } }, h('span', { class: 'chev' }, icon('chevron')), icon(s.ok ? 'passed' : 'failed'), h('span', { class: 'nd' }, s.node), h('span', { class: 'cmd' }, s.command),
+          s.ok ? null : h('span', { class: 'bad' }, s.end), h('span', { class: 'dur' }, s.dur));
+        if (s.ok) return [row];
+        row.classList.add('open');
+        return [row, log = flowLog(s)];
+      });
+      if (f.live) rows.push([h('div', { class: 'fst live' }, h('span', { class: 'chev' }), h('span', { class: 'rd' }), h('span', { class: 'nd' }, f.live.node), h('span', { class: 'cmd' }, f.live.text), f.live.since ? h('span', { class: 'dur' }, since(f.live.since)) : null)]);
+      const x = f.halt;
+      const now = !x ? null : x.kind === 'node'
+        ? h('div', { class: 'fnow' }, h('div', { class: 'lbl' }, h('span', { class: 'dot' }), '지금 ', h('b', {}, x.node), ` · ${x.visit}번째`),
+          x.guide ? h('div', { class: 'guide' }, x.guide) : null, x.exits.length ? h('div', { class: 'exits' }, x.exits.map((e) => h('span', {}, e))) : null)
+        : x.kind === 'ended' ? h('div', { class: 'fnow' }, h('div', { class: 'lbl ok' }, icon('circleCheck'), `flow ${f.flow} 가 끝났습니다`))
+        : x.kind === 'stopped' ? h('div', { class: 'fnow' }, h('div', { class: 'lbl' }, icon('circleStop'), `flow ${f.flow} 를 ${x.node} 에서 중지했습니다`))
+        : h('div', { class: 'fnow' }, h('div', { class: 'lbl warn' }, icon('triangleAlert'), '멈춤'), h('div', { class: 'guide' }, blockedText(x.text)));
+      const bad = f.steps.find((s) => s.log && !s.ok);
+      const mark = bad ? h('span', { class: 'mk bad' }, `${bad.node} ${bad.end}`)
+        : !x ? (f.live ? h('span', { class: 'mk' }, h('span', { class: 'rd' })) : null)
+        : x.kind === 'stopped' ? h('span', { class: 'mk', title: '중지됨' }, icon('circleStop'))
+        : x.kind === 'other' ? h('span', { class: 'mk warn', title: '멈춤' }, icon('triangleAlert'))
+        : h('span', { class: 'mk ok', title: x.kind === 'ended' ? '끝남' : `${x.node} 에서 메인 차례` }, icon('circleCheck'));
+      // 에이전트가 받은 원문 — 머리 줄 오른쪽 <> 단추로만 (응답의 원문 보기와 같은 아이콘, 사용자 2026-11-29)
+      const raw = body ? h('pre', { class: 'raw' }, body) : null;
+      if (raw) raw.hidden = true;
+      const rawB = raw ? iconBtn('raw', '에이전트가 받은 글 보기', () => { raw.hidden = !raw.hidden; rawB.setAttribute('aria-pressed', !raw.hidden); }) : null;
+      rawB?.setAttribute('aria-pressed', false);
+      el.replaceChildren(...[
+        h('div', { class: 'fhd', onclick: (e) => { if (!e.target.closest('button')) el.classList.toggle('fold'); } },
+          icon('flow'), h('b', {}, `flow ${f.flow}`), h('span', { class: 'dim' }, f.exit ? `· ${f.from} 에서 ${f.exit} 이후` : '· 시작'), h('span', { class: 'at' }, at), mark, rawB),
+        rows.length ? h('div', { class: 'fsts' }, rows.flat()) : null, now, raw].filter(Boolean));
+    };
+    return el;
+  }
+  // 같은 flow 의 가장 최근 카드만 펼친다 — 새 카드가 생기면 그 flow 의 앞 카드를 접는다 (사용자 2026-11-29). 앞 페이지를 붙일 때는 loadOlder 가 맞춘다
+  function flowShow(c) {
+    const m = (main.flows ??= new Map()), prev = m.get(c._f.flow);
+    if (prev && prev !== c) prev.classList.add('fold');
+    m.set(c._f.flow, c);
+  }
+  // 명령 아래 flow 카드 (사용자 2026-11-29) — flow 를 움직인 명령(slcode flow start·next, FlowNext 도구)이 끝나면 그 도구 줄 바로 아래에 카드를 붙인다.
+  // 결과 글(src/flow.ts flowText 의 첫 줄, 꼴을 바꾸면 같이)로 알아본다: 이어 가는 중이면 열린 카드(main.flowOpen)로 두고 session.flow 의 view.trail 로 실시간으로 채우다가
+  // 결과 메시지가 오면 그 내용으로 굳힌다(mailCard). 곧바로 메인 노드에 닿은 start 는 처음부터 굳은 카드. stop 은 그 flow 의 마지막 카드에 남긴다. 거절·status 는 카드를 만들지 않는다
+  function flowOnTool(d, ev, at, live) {
+    if (!ev.ok || ev.parent) return;
+    const out = ev.summary ?? '', st = /\bslcode flow start (\S+)/.exec(d._tool?.input?.command ?? '');
+    if (st) main.flowName = st[1];
+    let m, f;
+    if ((m = /^flow (\S+) started at \[(\S+)\]\. slcode runs/.exec(out))) f = { flow: m[1], from: m[2], steps: [] };
+    else if ((m = /^\[(\S+)\] took (\S+)\. slcode runs the flow from here/.exec(out))) f = { flow: main.flowName ?? flowView?.flow ?? '', from: m[1], exit: m[2], steps: [] };
+    else if (st && (m = /^\[(\S+)\] main · visit /.exec(out))) {
+      f = parseFlowMail(`flow ${st[1]} started at [${m[1]}]\n${out}`);
+      // 도구 결과는 잘려 온다 — 방금 실행한 명령이면 안내·선은 view 에서 (기록을 다시 그릴 때는 잘린 글 그대로)
+      const v = flowView;
+      if (f && live && v?.flow === st[1] && v.node === m[1] && v.state === 'waiting') f.halt = { kind: 'node', node: v.node, visit: `${v.visits[v.node] ?? 0}/${v.maxVisits[v.node]}`, guide: v.guide, exits: v.exits.map((e) => `${e.name} → ${e.to}`) };
+    } else if ((m = /^flow (\S+) was stopped at \[(\S+)\]/.exec(out))) {
+      const c = main.flowOpen ?? main.flows?.get(m[1]);
+      if (c?._f.flow === m[1]) c._paint({ ...c._f, live: undefined, halt: { kind: 'stopped', node: m[2] } }, c._body);
+      main.flowOpen = null;
+      return;
+    }
+    if (!f) return;
+    const c = flowCard(new Date(at || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+    c._paint(f);
+    const box = h('div', { class: 'flowunder' }, c);
+    box.dataset.seq = curSeq; d.after(box);
+    flowShow(c);
+    main.flowOpen = f.halt ? null : c;
+    if (!f.halt) flowFill();
+  }
+  /** 열린 카드를 지금 view 로 — 지나온 단계와 도는 것. trail 이 없는 view(끊겼다 다시 열림 등)면 도는 줄만 지운다 */
+  function flowFill() {
+    const c = main.flowOpen, v = flowView;
+    if (!c || !v || v.flow !== c._f.flow) return;
+    if (!v.trail) { if (c._f.live) c._paint({ ...c._f, live: undefined }); return; }
+    const steps = v.trail.steps.map((s) => 'teammate' in s
+      ? { node: s.node, as: s.as, exit: s.exit, args: Object.entries(s.args), dur: fmtDur(s.ms) }
+      : { node: s.node, command: s.command, ok: s.code === 0, end: s.code !== null ? `exit ${s.code}` : `killed by ${s.signal ?? 'an error'}`, dur: fmtDur(s.ms), log: s.log, tail: [] });
+    const live = v.state === 'running' && v.run ? { node: v.node, text: '실행 중', since: v.run.startedAt }
+      : v.state === 'waiting' && v.kind === 'team' ? { node: v.node, text: v.teammate ? `팀원 ${v.teammate.as ?? ''} 작업 중` : '팀원 띄우는 중', since: v.teammate?.startedAt } : undefined;
+    c._paint({ flow: v.flow, from: v.trail.from, exit: v.trail.exit, steps, live });
   }
   function setState(state) {
     pill.className = `pill ${state}`; pill.textContent = STATE_LABEL[state] ?? state;
@@ -1031,7 +1184,8 @@ export function mountAgentFront(root, transport, opts = {}) {
         if (!ev.parent) setBusy('작업 중');
         if (d) { d.classList.remove('running'); d.classList.add(ev.ok ? 'ok' : 'err'); if (!ev.ok) d.querySelector(':scope > summary > .arg').after(h('span', { class: 'fail' }, failLabel(ev.summary)));
           // Antigravity 는 MCP 도구의 결과를 보내지 않는다 — 결과가 빈 성공은 결과 칸을 그리지 않는다 (ticket slcode-antigravity-vendor, 사용자 2026-11-29 B안)
-          if (ev.summary || !ev.ok || (info?.vendor ?? ready?.vendor) !== 'antigravity') d._detail.append(h('div', { class: 'res' }, h('div', { class: `lbl${ev.ok ? '' : ' err'}` }, ev.ok ? '결과' : '오류'), h('pre', {}, ev.summary || '—'))); }
+          if (ev.summary || !ev.ok || (info?.vendor ?? ready?.vendor) !== 'antigravity') d._detail.append(h('div', { class: 'res' }, h('div', { class: `lbl${ev.ok ? '' : ' err'}` }, ev.ok ? '결과' : '오류'), h('pre', {}, ev.summary || '—')));
+          flowOnTool(d, ev, e.at, live); }
         break;
       }
       case 'approval.requested': endText(); renderCard(ev); break;
@@ -1562,7 +1716,8 @@ export function mountAgentFront(root, transport, opts = {}) {
     return box;
   }
   function flowPop(v, sessions) {
-    const past = flowMore ? flowSteps(v.runs) : v.runs.length ? h('div', { class: 'fsteps fade' }, v.runs.slice(-3).map(runRow)) : null;
+    // 위쪽 그라데이션은 가려진 지난 실행이 있을 때만 — 셋 이하면 다 보이므로 흐리지 않는다 (사용자 2026-11-29)
+    const past = flowMore ? flowSteps(v.runs) : v.runs.length ? h('div', { class: `fsteps${v.runs.length > 3 ? ' fade' : ''}` }, v.runs.slice(-3).map(runRow)) : null;
     const more = v.runs.length > 3 ? h('button', { class: 'fmore', onclick: (e) => { e.stopPropagation(); flowMore = !flowMore; paintWk(); } }, flowMore ? '접기' : '자세히') : null;
     return [
       h('div', { class: 'fh' }, icon('flow'), h('b', {}, v.flow), v.description ? h('span', { class: 'dim' }, v.description) : null, h('span', { class: 'gap' }), flowFile(v.file, 'flk', '정의 보기')),
@@ -1573,8 +1728,9 @@ export function mountAgentFront(root, transport, opts = {}) {
 
   function paintFlow(v) {
     flowView = v;
-    const tick = flowLive()?.state === 'running';
-    if (tick && !flowTick) flowTick = setInterval(() => { for (const e of wk.querySelectorAll('[data-since]')) e.textContent = ago(+e.dataset.since); }, 1000);
+    flowFill();
+    const lv = flowLive(), tick = lv?.state === 'running' || !!lv?.teammate;
+    if (tick && !flowTick) flowTick = setInterval(() => { for (const e of [...wk.querySelectorAll('[data-since]'), ...feed.querySelectorAll('.fcard [data-since]')]) e.textContent = ago(+e.dataset.since); }, 1000);
     else if (!tick && flowTick) { clearInterval(flowTick); flowTick = null; }
     paintWk();
   }
@@ -1720,8 +1876,11 @@ export function mountAgentFront(root, transport, opts = {}) {
     const evs = backlog.slice(cut); backlog = backlog.slice(0, cut);
     const box = h('div'), saved = main, h0 = feed.scrollHeight;
     replaying = true; col = box; main = { col: null, textEl: null, textBuf: '', thinkEl: null, thinkBuf: '' };
-    try { for (const e of evs) if (!['session.state', 'session.ready', 'hook'].includes(e.ev.kind)) render(e); endText(); }
+    let boxed;
+    try { for (const e of evs) if (!['session.state', 'session.ready', 'hook'].includes(e.ev.kind)) render(e); endText(); boxed = main; }
     finally { replaying = false; col = liveCol; main = saved; }
+    // 앞 페이지의 flow 카드 — 뒤에 같은 flow 의 카드가 있으면 접는다 (같은 flow 의 가장 최근 카드만 펼친다)
+    for (const [name, c] of boxed?.flows ?? []) { if (saved.flows?.has(name)) c.classList.add('fold'); else (saved.flows ??= new Map()).set(name, c); }
     older.prepend(...box.children);
     jump(feed.scrollTop + feed.scrollHeight - h0); // 보던 자리 유지
     renderSide(); rearm(); prefetch();

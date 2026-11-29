@@ -133,14 +133,14 @@ export function teamTools(o: TeamToolsOptions) {
 }
 
 /** MCP 서버 slcode — 팀원 도구는 team 일 때만, background 도구(background.bgTools, ticket slcode-background-run-tool)는 모든 Claude 세션에 */
-/** FlowNext (ticket slcode-flow-core, 사용자 2026-11-28) — `slcode flow next` 를 부른다. Bash 도구는 10분에 끊겨 긴 스크립트 노드의 결과를 못 받는다.
- *  Esc 로 멈추면 CLI 만 끊기고 core 의 스크립트는 끝까지 돈다 */
+/** FlowNext (ticket slcode-flow-core, 사용자 2026-11-28) — `slcode flow next` 를 부른다. 곧 돌아오고 결과는 메시지로 온다 (사용자 결정 2026-11-29) */
 export function flowTools(o: TeamToolsOptions) {
   const next = tool(
     'FlowNext',
     'Take an exit of the current slcode flow node, the same as the shell command `slcode flow next <exit> [--<arg> <value>]`. '
-      + 'slcode runs the script nodes on that path itself (judged by their exit codes) and stops at the next agent node or the end. '
-      + 'Returns what ran, the new node\'s guide, and its exits. Omit exit when the node has only one.',
+      + 'It returns at once; slcode then runs the script nodes on that path itself (judged by their exit codes) and any teammate nodes, '
+      + 'and when the flow reaches your next node or the end, what ran and that node\'s guide and exits come to this session as a message. '
+      + 'End your turn after taking an exit. Omit exit when the node has only one.',
     {
       exit: z.string().optional().describe('The exit name, for example "commit"'),
       args: z.record(z.string(), z.string()).optional().describe('The arguments the exit takes, for example {"message": "fix: …"}'),

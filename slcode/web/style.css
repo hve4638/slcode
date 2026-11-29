@@ -140,7 +140,7 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
    입력 상자 윗변 모서리 아래(--solid)부터 배경색이라 상자 뒤로 들어간 글은 보이지 않는 곳에서 사라진다. 높이 --below·스크롤바 폭 --sbw·--solid 는 app.js 가 잰다. 피드는 그만큼 아래 여백을 두어 맨 아래 글이 가리지 않는다. 맨 아래로 버튼(sticky)도 그 여백 위에 뜬다 — sticky 는 스크롤 상자의 padding 안쪽을 기준으로 붙는다.
    빈 자리는 포인터를 통과시켜 그 위의 휠·클릭·선택이 뒤의 대화로 간다 */
 .acf .below { position: absolute; left: 0; right: var(--sbw, 0px); bottom: 0; z-index: 2; background: linear-gradient(to bottom, transparent var(--solid, 0px), var(--acf-bg) var(--solid, 0px)); pointer-events: none; }
-.acf .below > .kid-asks > *, .acf .below > .dock > *, .acf .below > .composer > :not(.wk), .acf .below .wk > * { pointer-events: auto; }
+.acf .below > .kid-asks > *, .acf .below > .dock > *, .acf .below > .composer > *, .acf .below > .queue, .acf .below > .busy, .acf .below > .wk > * { pointer-events: auto; }
 .acf .main > .feed { padding-bottom: calc(var(--below, 0px) + 8px); scroll-padding-bottom: var(--below, 0px); }
 
 /* 지난 요청 목록 (ticket slcode-prompt-outline) — 대화 열 왼쪽 여백. 자리·폭·높이(--h)와 감춤은 app.js outlineLayout 이 실제 여백으로 정한다 */
@@ -456,10 +456,10 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .card details.in > summary:hover { color: var(--acf-fg); }
 .acf .card details.in[open] > summary { margin-bottom: 6px; }
 .acf .composer { padding: 8px 16px 14px; }
-.acf .composer .queue { max-width: 780px; max-height: 30vh; overflow-y: auto; margin: 0 auto 8px; display: flex; flex-direction: column; gap: 6px; }
-.acf .composer .queue[hidden] { display: none; }
-.acf .composer .queue .bubble { cursor: pointer; }
-.acf .composer > .busy { max-width: 780px; margin: 0 auto 8px; }
+.acf .below > .queue { max-width: 780px; width: calc(100% - 32px); max-height: 30vh; overflow-y: auto; margin: 0 auto 8px; display: flex; flex-direction: column; gap: 6px; }
+.acf .below > .queue[hidden] { display: none; }
+.acf .below > .queue .bubble { cursor: pointer; }
+.acf .below > .busy { max-width: 780px; width: calc(100% - 32px); margin: 0 auto 8px; }
 .acf .composer .box { position: relative; max-width: 780px; margin: 0 auto; background: var(--acf-panel); border: 1px solid var(--acf-line); border-radius: 14px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; box-shadow: 0 1px 2px rgba(0,0,0,.04); }
 /* 아래 줄: 왼쪽 첨부·권한 모드, 오른쪽 모델·effort·보내기 (사용자 2026-10-13). 좁으면 모델 이름만 잘린다 — 권한 모드·effort 는 짧아서 그대로 */
 .acf .composer .row { display: flex; gap: 6px; align-items: center; min-width: 0; }
@@ -727,6 +727,60 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .mail .head .at { margin-left: auto; }
 .acf .mail .body { white-space: pre-wrap; word-break: break-word; }
 .acf .mail .acts { margin: 0; }
+.acf .mail.flowmail { opacity: 1; }
+/* flow 메시지 카드 (ticket slcode-flow-team-node, 사용자 2026-11-29 안 A) — 지나온 단계를 GitHub Actions 의 step 처럼 한 줄씩, 스크립트를 누르면 출력이 아래에 */
+.acf .fcard { border: 1px solid var(--acf-line); border-radius: 10px; background: var(--acf-panel); font-size: 13px; overflow: hidden; }
+.acf .fcard svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.acf .fcard .fhd { display: flex; align-items: center; gap: 7px; padding: 7px 12px; color: var(--acf-muted); }
+.acf .fcard .fhd b { color: var(--acf-fg); font-weight: 500; font-family: var(--acf-mono); font-size: 12.5px; }
+.acf .fcard .fhd .dim { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.acf .fcard .fhd .at { margin-left: auto; font-size: 12px; }
+.acf .fcard .fsts { border-top: 1px solid var(--acf-line); padding: 2px 0; }
+.acf .fcard .fst { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 0 12px; }
+.acf .fcard .fst.run { cursor: pointer; }
+.acf .fcard .fst.run:hover { background: var(--acf-soft); }
+.acf .fcard .fst .chev { width: 12px; display: inline-flex; color: var(--acf-muted); transform: rotate(-90deg); transition: transform .12s; }
+.acf .fcard .fst .chev svg { width: 12px; height: 12px; }
+.acf .fcard .fst.open .chev { transform: none; }
+.acf .fcard .fst.pass > svg { color: var(--acf-ok); }
+.acf .fcard .fst.fail > svg { color: var(--acf-err); }
+.acf .fcard .fst.mate > svg { color: var(--acf-muted); }
+.acf .fcard .fst .nd { font-family: var(--acf-mono); font-size: 12.5px; color: var(--acf-fg); }
+.acf .fcard .fst .cmd { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--acf-muted); font-family: var(--acf-mono); font-size: 12px; }
+.acf .fcard .fst.mate .cmd { font-family: inherit; }
+.acf .fcard .fst .bad { color: var(--acf-err); font-size: 12px; white-space: nowrap; }
+.acf .fcard .fst .dur { margin-left: auto; padding-left: 8px; color: var(--acf-muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.acf .fcard .why { padding: 0 12px 6px 54px; color: var(--acf-fg); white-space: pre-wrap; word-break: break-word; }
+.acf .fcard .flog { margin: 2px 0 4px; padding: 6px 0; max-height: 260px; overflow: auto; background: light-dark(#f6f8fa, #0d0d0f); font-family: var(--acf-mono); font-size: 12px; counter-reset: ln; scrollbar-width: thin; }
+.acf .fcard .flog[hidden] { display: none; }
+.acf .fcard .flog div { white-space: pre; padding-right: 12px; }
+.acf .fcard .flog div::before { counter-increment: ln; content: counter(ln); display: inline-block; width: 42px; padding-right: 12px; text-align: right; color: var(--acf-muted); opacity: .6; user-select: none; }
+.acf .fcard .fnow { border-top: 1px solid var(--acf-line); padding: 8px 12px; display: flex; flex-direction: column; gap: 6px; }
+.acf .fcard .fnow .lbl { display: flex; align-items: center; gap: 6px; color: var(--acf-muted); font-size: 12px; }
+.acf .fcard .fnow .lbl b { color: var(--acf-fg); font-family: var(--acf-mono); font-weight: 500; }
+.acf .fcard .fnow .lbl .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--acf-accent); margin: 0 3px; }
+.acf .fcard .fnow .lbl.ok svg { color: var(--acf-ok); }
+.acf .fcard .fnow .lbl.warn svg { color: var(--acf-warn); }
+.acf .fcard .fnow .guide { white-space: pre-wrap; word-break: break-word; }
+.acf .fcard .fnow .exits { display: flex; flex-wrap: wrap; gap: 6px; }
+.acf .fcard .fnow .exits span { font-family: var(--acf-mono); font-size: 12px; color: var(--acf-muted); border: 1px solid var(--acf-line); border-radius: 6px; padding: 0 6px; }
+.acf .fcard .fhd button.ico { width: 22px; height: 22px; margin: -3px -6px -3px 0; padding: 0; border: 0; background: transparent; color: var(--acf-muted); border-radius: 6px; display: grid; place-items: center; cursor: pointer; }
+.acf .fcard .fhd button.ico:hover, .acf .fcard .fhd button.ico[aria-pressed="true"] { background: var(--acf-soft); color: var(--acf-fg); }
+.acf .fcard .fhd button.ico svg { width: 13px; height: 13px; }
+.acf .fcard pre.raw { margin: 0; border-top: 1px solid var(--acf-line); padding: 8px 12px 10px; white-space: pre-wrap; word-break: break-word; color: var(--acf-muted); font-size: 12px; }
+.acf .fcard pre.raw[hidden] { display: none; }
+/* 명령 아래 flow 카드 (사용자 2026-11-29) — 도구 줄 바로 아래에 붙고 실시간으로 채워진다. 같은 flow 의 가장 최근 카드만 펼치고 앞의 것은 머리 한 줄로 접는다:
+   접힌 머리는 글 없이 맨 오른쪽 표시 하나(통과 체크·실패 빨간 글자·중지·멈춤·도는 점), <> 단추는 펼친 카드에만 */
+.acf .flowunder { margin-top: -8px; }
+.acf .fcard .fhd { cursor: pointer; }
+.acf .fcard .fhd:hover { background: var(--acf-soft); }
+.acf .fcard.fold > :not(.fhd), .acf .fcard.fold .fhd button.ico, .acf .fcard:not(.fold) .fhd .mk { display: none; }
+.acf .fcard .fhd .mk { display: inline-flex; align-items: center; flex: none; font-size: 12px; }
+.acf .fcard .fhd .mk.ok { color: var(--acf-ok); }
+.acf .fcard .fhd .mk.warn { color: var(--acf-warn); }
+.acf .fcard .fhd .mk.bad { color: var(--acf-err); font-family: var(--acf-mono); }
+.acf .fcard .rd { width: 12px; height: 12px; margin: 0 1px; border-radius: 50%; border: 1.5px solid var(--acf-accent); display: grid; place-items: center; flex: none; }
+.acf .fcard .rd::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--acf-accent); animation: acf-blink 1.2s ease-in-out infinite alternate; }
 
 /* 좁은 화면 (사용자 2026-09-30) — 820px 아래는 가운데 한 열만. 사이드바는 옆 칸 대신 본문 위에 겹쳐 연다(.peek, 기억하지 않음, 2026-10-13).
    기준은 #root 의 컨테이너 폭(container query, 2026-10-04) — 단독 웹이면 창 폭과 같고, superlite 카드 안이면 카드 폭이다 */
@@ -739,6 +793,7 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
   .acf > .hdr { padding-left: 12px; }
   .acf .feed { padding: 12px 10px 6px; }
   .acf .dock, .acf .composer { padding: 6px 10px calc(10px + env(safe-area-inset-bottom)); }
+  .acf .below > .queue, .acf .below > .busy, .acf .below > .wk { width: calc(100% - 20px); }
   .acf .user { max-width: 92%; }
   .acf .dock > .card { max-height: 70dvh; overflow-y: auto; }
   /* iOS 는 16px 미만 입력칸에 초점이 가면 화면을 확대한다 */
@@ -1287,7 +1342,7 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 @container (max-width: 520px) { .acf .hdr .insp .lb { display: none; } }
 
 /* 입력창 위 알약 (ticket slcode-sidebar-revamp, 사용자 2026-11-25 — Paseo 참고 후보 C). "세션 N ▾" 은 늘, "N 실행 중" 은 있을 때만. 목록은 알약 위로 연다 */
-.acf .composer > .wk { position: relative; max-width: 780px; margin: 0 auto 8px; display: flex; gap: 6px; min-width: 0; }
+.acf .below > .wk { position: relative; max-width: 780px; width: calc(100% - 32px); margin: 0 auto 8px; display: flex; gap: 6px; min-width: 0; }
 .acf .wk .pl { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 12px 0 10px; border-radius: 999px; border: 1px solid var(--acf-line); background: var(--acf-panel); color: var(--acf-muted); font-size: 13px; white-space: nowrap; }
 .acf .wk .pl:hover, .acf .wk .pl.open { background: var(--acf-soft); color: var(--acf-fg); }
 .acf .wk .pl .rd { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid currentColor; display: grid; place-items: center; }

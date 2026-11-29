@@ -19,13 +19,13 @@ import { AcpSession, acpRunnable, acpVendor } from './acp.js';
 import { CLAUDE_EFFORTS, PARAM_ENV, sessionEnvError, sessionParamsError, type AgentSession, type Command } from './base.js';
 import { EventLog, historyPage, outline, promptTurns, summarize, type SessionMeta, type SessionParent } from './eventLog.js';
 import { isLoopback, reachable, sockAlive, spawnCore } from './live.js';
-import { BUILD, PKG, VERSION, replacing, replacingMark } from './client.js';
+import { BUILD, PKG, VERSION, connectSession, replacing, replacingMark, type RpcClient } from './client.js';
 import { corePaths, ensureDir, readOrCreateToken, sessionDir } from './paths.js';
 import { formatMail, newMail, parseMails, sendMail, sessionMeta } from './mail.js';
 import { CLAUDE_PREFIX, peerDir, peerName, startPeer } from './claudePeer.js';
 import { ANSWERED, Children, teamOf, teamOptionsError } from './children.js';
 import { familyPrompt, SLCODE_PROMPT } from './prompt.js';
-import { listAgents } from './teamAgents.js';
+import { findAgent, listAgents, modelVendor } from './teamAgents.js';
 import { FLOW_NEXT_TOOL, TEAM_TOOL_NAMES, slcodeMcp } from './teamTools.js';
 import { Flow, FLOW_DIR } from './flow.js';
 import { Background, BG_DIR, BG_STOP_TOOL, endText } from './background.js';
@@ -125,6 +125,8 @@ export type CoreOptions = {
   team?: TeamOptions;
   /** 팀원의 에이전트 정의 (teamAgents.ts) — meta.agent 로 남긴다 */
   agent?: TeamAgent;
+  /** flow 의 팀원 노드를 맡긴다 — meta.flowNode 로 남긴다 (ticket slcode-flow-team-node) */
+  flowNode?: string;
   /** 팀원의 git worktree (worktree.ts, CLI 가 만든다) — meta.worktree 로 남긴다 */
   worktree?: Worktree;
   log?: (msg: string) => void;
@@ -180,7 +182,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       ...(opts.env && Object.keys(opts.env).length ? { env: opts.env } : {}),
       ...(opts.params && Object.keys(opts.params).length ? { params: opts.params } : {}),
       ...(opts.parent ? { parent: opts.parent } : {}),
-      ...(opts.team ? { team: opts.team } : {}), ...(opts.agent ? { agent: opts.agent } : {}), ...(opts.noTeam || opts.team?.noTeam ? { noTeam: true } : {}),
+      ...(opts.team ? { team: opts.team } : {}), ...(opts.agent ? { agent: opts.agent } : {}), ...(opts.flowNode ? { flowNode: opts.flowNode } : {}), ...(opts.noTeam || opts.team?.noTeam ? { noTeam: true } : {}),
       ...(opts.worktree ? { worktree: opts.worktree } : {}),
     };
     // 새 세션의 권한 모드는 생략하면 auto (사용자 2026-10-24) — 이미 있는 세션의 null(벤더 기본 = 승인 요청)은 건드리지 않는다
@@ -210,8 +212,37 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   const bgs: Background = new Background({ dir: path.join(logFile.dir, BG_DIR), env, log, onEnd: (t) => take(newMail({ from: `bg:${t.id}`, to: sid, kind: 'exited', body: endText(t) })),
     onChange: () => { if (!closed) broadcast('session.bg', { id: sid, tasks: bgs.list() }); } }); // 화면의 background 표시
   // flow (ticket slcode-flow-core, 사용자 결정 2026-11-28) — 스크립트 노드는 이 core 가 벤더 env·세션 폴더로 실행한다. 도는 동안은 교체를 미루고 끝나면 다시 본다
-  const flow = new Flow({ dir: path.join(logFile.dir, FLOW_DIR), cwd, stateDir: P.dir, env, log, onIdle: () => maybeRetire(),
-    onChange: (view) => { if (!closed) broadcast('session.flow', { id: sid, view }); } }); // 화면의 flow 알약 (ticket slcode-flow-status-line)
+  // 팀원 노드 (ticket slcode-flow-team-node, 사용자 결정 2026-11-28) — 노드에 들어갈 때마다 새 link 팀원. 메인이 닫히면 같이 닫히고(endWithLeader) 끝남 알림은 없다.
+  // next 뒤 지나온 길은 메시지(kind=flow, from flow:<이름>)로 이 세션에 — 바로 넣는다(fast) (사용자 결정 2026-11-29)
+  const flow = new Flow({
+    dir: path.join(logFile.dir, FLOW_DIR), cwd, stateDir: P.dir, env, log, onIdle: () => maybeRetire(),
+    team: {
+      start: (node, n, prompt) => {
+        const def = n.as ? findAgent(cwd, P.dir, n.as) : null;
+        if (n.as && !def) throw new Error(`no teammate definition '${n.as}' (.slcode/agents/${n.as}.md)`);
+        if (def?.mode !== undefined && !(PERMISSION_MODES as readonly string[]).includes(def.mode)) throw new Error(`agent ${def.name}: unknown mode '${def.mode}' (${def.file})`);
+        const m = n.model ?? def?.model, mv = m ? modelVendor(m) : null;
+        return spawnChild({
+          cwd, title: n.as ?? node, vendor: mv?.vendor, model: mv?.model, effort: def?.effort, mode: def?.mode, profile: def?.profile, prompt,
+          team: { endWithLeader: true }, ...(def ? { agent: { name: def.name, instructions: def.instructions } } : {}), flowNode: node,
+        });
+      },
+      close: (id) => children.call(id, 'session.close').then(() => {}),
+    },
+    tell: (from, text) => take(newMail({ from, to: sid, kind: 'flow', body: text })),
+    onChange: (view) => { if (!closed) broadcast('session.flow', { id: sid, view }); }, // 화면의 flow 알약 (ticket slcode-flow-status-line)
+  });
+  // flow 의 팀원 노드를 맡은 팀원 — slcode flow next·status 는 리더의 flow 로 넘긴다. 판정한 턴이 끝나 쉬면 닫는다 (사용자 결정 2026-11-28)
+  const flowLeader = parentId && logFile.meta.flowNode ? parentId : null;
+  let flowDecided = false;
+  async function toLeader<K extends 'session.flowNext' | 'session.flowStatus'>(method: K, params: Omit<Methods[K]['params'], 'id' | 'teammate'>): Promise<Methods[K]['result']> {
+    const m = sessionMeta(P.sessionsDir, flowLeader!);
+    let c: RpcClient<Methods>;
+    try { c = await connectSession(new EventLog(P.sessionsDir, m!).sockPath); }
+    catch { throw new CoreError(ERR.flowRefused, `the session that started you (${flowLeader}) is not running, so its flow cannot hear from you now`); }
+    try { return await c.request(method, { ...params, id: flowLeader!, teammate: sid } as Methods[K]['params']); } finally { c.close(); }
+  }
+  const notForTeammate = () => { if (flowLeader) throw new CoreError(ERR.flowRefused, `this session works on node [${logFile.meta.flowNode}] of the flow of session ${flowLeader}; only that session starts or stops flows. Decide with slcode flow next <exit>.`); };
   // inspect (ticket slcode-inspect-proxy·slcode-inspect-default-on) — 켜져 있으면 벤더를 띄우기 전에 proxy 를 세우고 벤더 env 의 ANTHROPIC_BASE_URL 을 그리로.
   // 기록은 세션 폴더 inspect/inspect.db. proxy 를 띄운 core 는 3일마다 상태 폴더의 꺼진 세션 raw 를 정리한다 (기록이 늘어나는 것은 proxy 가 떠 있을 때뿐)
   const inspectDir = path.join(logFile.dir, 'inspect');
@@ -779,15 +810,18 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     'session.bgList': (_c, p) => { mine(p?.id); return { tasks: bgs.list() }; },
     'session.bgTail': (_c, p) => { mine(p?.id); return bgs.tail(String(p.task ?? ''), Number(p.from) || 0, typeof p.before === 'number' ? p.before : undefined); },
     // ---- flow (ticket slcode-flow-core) — 거절은 flow_refused
-    'session.flowStart': (_c, p) => { mine(p?.id); if (typeof p.flow !== 'string' || !p.flow) throw new CoreError(ERR.badRequest, 'flow required'); return flow.start(p.flow); },
+    'session.flowStart': (_c, p) => { mine(p?.id); notForTeammate(); if (typeof p.flow !== 'string' || !p.flow) throw new CoreError(ERR.badRequest, 'flow required'); return flow.start(p.flow); },
     'session.flowNext': (_c, p) => {
       mine(p?.id);
       const args = p.args ?? {};
       if (typeof args !== 'object' || Array.isArray(args) || Object.values(args).some((v) => typeof v !== 'string')) throw new CoreError(ERR.badRequest, 'args must map names to text');
-      return flow.next(typeof p.exit === 'string' ? p.exit : undefined, args);
+      const exit = typeof p.exit === 'string' ? p.exit : undefined;
+      if (typeof p.teammate === 'string') return flow.next(exit, args, p.teammate); // 이 세션 flow 의 팀원이 넘긴 판정
+      if (!flowLeader) return flow.next(exit, args);
+      return toLeader('session.flowNext', { ...(exit !== undefined ? { exit } : {}), args }).then((r) => { if (r.decided !== undefined) flowDecided = true; return r; });
     },
-    'session.flowStatus': (_c, p) => { mine(p?.id); return flow.status(); },
-    'session.flowStop': (_c, p) => { mine(p?.id); return flow.stop(); },
+    'session.flowStatus': (_c, p) => { mine(p?.id); return typeof p.teammate === 'string' ? flow.status(p.teammate) : flowLeader ? toLeader('session.flowStatus', {}) : flow.status(); },
+    'session.flowStop': (_c, p) => { mine(p?.id); notForTeammate(); return flow.stop(); },
     'session.deliver': (_c, p) => {
       mine(p?.id);
       const m = p.mail;
@@ -829,27 +863,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       return peer.send(p.to, String(p.text ?? ''));
     },
     // ---- 팀원 세션 (ticket slcode-team-agent, 사용자 결정 2026-11-07~08)
-    'session.spawnChild': async (_c, p) => {
-      const s = mine(p?.id);
-      if (!canTeam) throw new CoreError(ERR.teamDisabled, `session ${sid} cannot start teammates (the new-session teammate setting was off, or it is a teammate started with noTeam)`);
-      if (typeof p.cwd !== 'string' || !path.isAbsolute(p.cwd)) throw new CoreError(ERR.badRequest, 'cwd must be an absolute folder');
-      if (p.vendor !== undefined && p.vendor !== 'claude' && p.vendor !== 'codex' && p.vendor !== 'antigravity') throw new CoreError(ERR.badRequest, 'vendor claude|codex|antigravity');
-      // 빠진 옵션은 teammate 프리셋 값 (사용자 2026-11-08: 모든 옵션은 선택, 없으면 teammate 프리셋)
-      const { cut: _cut, ...given } = p.team ?? {};
-      const options: TeamOptions = { ...TEAM_PRESETS.teammate, ...given };
-      { const why = teamOptionsError(options); if (why) throw new CoreError(ERR.badRequest, why); }
-      if (p.worktree !== undefined && (typeof p.worktree?.path !== 'string' || path.resolve(p.worktree.path) !== path.resolve(p.cwd))) throw new CoreError(ERR.badRequest, 'worktree.path must be the cwd');
-      // 주지 않은 벤더·모델·effort·권한 모드는 리더를 따른다 — 모델·effort 는 벤더가 같을 때만 (사용자 결정 5-1·3)
-      // custom 세션의 팀원은 벤더를 주지 않으면 리더의 프로바이더도 따른다 (ticket slcode-custom-provider)
-      const vendor = p.vendor ?? logFile.meta.vendor;
-      const same = vendor === logFile.meta.vendor;
-      const id = await children.spawn({
-        cwd: p.cwd, vendor, ...(p.vendor === undefined && logFile.meta.provider ? { provider: logFile.meta.provider } : {}), title: p.title, model: p.model ?? (same ? s.model ?? undefined : undefined), effort: p.effort ?? (same ? s.effort ?? undefined : undefined),
-        permissionMode: p.mode ?? logFile.meta.permissionMode ?? undefined, profile: p.profile, env: p.env, params: p.params, prompt: p.prompt, raw: opts.raw, team: options, ...(p.agent ? { agent: p.agent } : {}), ...(p.worktree ? { worktree: p.worktree } : {}),
-        ...(logFile.meta.inspect ? { inspect: true } : {}),
-      });
-      return { id };
-    },
+    'session.spawnChild': async (_c, p) => { mine(p?.id); return { id: await spawnChild(p) }; },
     'session.childCall': async (_c, p) => {
       mine(p?.id);
       if (!['session.send', 'session.interrupt', 'session.approve', 'session.close'].includes(p.method)) throw new CoreError(ERR.badRequest, `${p.method} is not a teammate instruction`);
@@ -904,6 +918,26 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     tellParent('unlocked', 'The user cut this teammate loose. It no longer takes your instructions, reports its turns or passes its questions to you. You can still exchange messages with it (slcode mail).');
   }
   /** 리더에게 메시지 — 리더가 꺼졌으면 그만 */
+  /** 팀원 띄우기 — session.spawnChild 와 flow 의 팀원 노드(flowNode)가 같이 쓴다 */
+  async function spawnChild(p: Omit<Methods['session.spawnChild']['params'], 'id'> & { flowNode?: string }): Promise<string> {
+    if (!canTeam) throw new CoreError(ERR.teamDisabled, `session ${sid} cannot start teammates (the new-session teammate setting was off, or it is a teammate started with noTeam)`);
+    if (typeof p.cwd !== 'string' || !path.isAbsolute(p.cwd)) throw new CoreError(ERR.badRequest, 'cwd must be an absolute folder');
+    if (p.vendor !== undefined && p.vendor !== 'claude' && p.vendor !== 'codex' && p.vendor !== 'antigravity') throw new CoreError(ERR.badRequest, 'vendor claude|codex|antigravity');
+    // 빠진 옵션은 teammate 프리셋 값 (사용자 2026-11-08: 모든 옵션은 선택, 없으면 teammate 프리셋)
+    const { cut: _cut, ...given } = p.team ?? {};
+    const options: TeamOptions = { ...TEAM_PRESETS.teammate, ...given };
+    { const why = teamOptionsError(options); if (why) throw new CoreError(ERR.badRequest, why); }
+    if (p.worktree !== undefined && (typeof p.worktree?.path !== 'string' || path.resolve(p.worktree.path) !== path.resolve(p.cwd))) throw new CoreError(ERR.badRequest, 'worktree.path must be the cwd');
+    // 주지 않은 벤더·모델·effort·권한 모드는 리더를 따른다 — 모델·effort 는 벤더가 같을 때만 (사용자 결정 5-1·3)
+    // custom 세션의 팀원은 벤더를 주지 않으면 리더의 프로바이더도 따른다 (ticket slcode-custom-provider)
+    const vendor = p.vendor ?? logFile.meta.vendor;
+    const same = vendor === logFile.meta.vendor;
+    return children.spawn({
+      cwd: p.cwd, vendor, ...(p.vendor === undefined && logFile.meta.provider ? { provider: logFile.meta.provider } : {}), title: p.title, model: p.model ?? (same ? session.model ?? undefined : undefined), effort: p.effort ?? (same ? session.effort ?? undefined : undefined),
+      permissionMode: p.mode ?? logFile.meta.permissionMode ?? undefined, profile: p.profile, env: p.env, params: p.params, prompt: p.prompt, raw: opts.raw, team: options, ...(p.agent ? { agent: p.agent } : {}), ...(p.worktree ? { worktree: p.worktree } : {}), ...(p.flowNode ? { flowNode: p.flowNode } : {}),
+      ...(logFile.meta.inspect ? { inspect: true } : {}),
+    });
+  }
   function tellParent(kind: string, body: string, re?: string | null): Promise<void> {
     if (!parentId) return Promise.resolve();
     return sendMail(P.sessionsDir, parentId, { from: sid, kind, body, ...(re ? { re } : {}) }).then(() => {}, (e) => log(`could not tell the leader (${kind}): ${(e as Error).message}`));
@@ -977,7 +1011,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     if (parentId) reportToParent(e);
     if (parentId && e.ev.kind === 'turn.start') { turnRef = nextRef; nextRef = null; }
     if (parentId && e.ev.kind === 'turn.end') answered = true;
-    if (e.ev.kind === 'session.state' && e.ev.state === 'idle') maybeEndWithAnswer();
+    if (e.ev.kind === 'session.state' && e.ev.state === 'idle') { maybeEndWithAnswer(); maybeEndDecided(); }
     if (e.ev.kind === 'session.exit') { broadcast('session.closed', { id: sid, reason: e.ev.reason }); const r = `session exited: ${e.ev.reason}`; if (closeFn) void closeFn(r); else earlyExit = r; }
     if (e.ev.kind === 'task') { if (e.ev.phase === 'ended') bg.delete(e.ev.taskId); else if (e.ev.background) bg.add(e.ev.taskId); }
     if (retire) setImmediate(maybeRetire); // idle 에서 밀린 메시지가 턴으로 들어갔는지 본 뒤에
@@ -1013,6 +1047,15 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       const calm = session.state === 'idle' && !pending.length && !waiting.length && !draining && !session.pendingApprovals().length;
       if (calm && team()?.endWithAnswer) void close(ANSWERED);
     }));
+  }
+
+  /** flow 팀원 노드의 판정을 낸 팀원 — 그 턴이 끝나 할 일 없이 쉬면 닫는다 (ticket slcode-flow-team-node, 사용자 결정 2026-11-28) */
+  function maybeEndDecided() {
+    if (!flowDecided || closed) return;
+    setImmediate(() => {
+      const calm = session.state === 'idle' && !pending.length && !waiting.length && !draining && !session.pendingApprovals().length;
+      if (calm && !closed) void close('decided');
+    });
   }
 
   // ---- 소유권 — 소유자가 없는 동안은 유예 시계가 돈다 (기동 직후, 소유자가 close 없이 끊긴 뒤)
