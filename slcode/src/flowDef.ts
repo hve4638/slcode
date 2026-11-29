@@ -1,6 +1,7 @@
 // flow 정의 형식 (ticket slcode-flow-core, 사용자 결정 2026-11-28) — FLOW.yaml 의 칸 이름·짧은 꼴·검사 규칙은 이 모듈에만 둔다.
 // 형식은 잠정이다(사용자 2026-11-28: 굳히지 말고 언제든 고칠 수 있게). 바꿀 때는 이 모듈과 flow.flowText 의 안내 꼴만 고친다.
 // 찾는 곳은 폴더에서 위로 올라가며 .slcode/flows/<이름>/FLOW.yaml, 그다음 상태 폴더의 flows/ — 같은 이름은 가까운 것이 이긴다 (teamAgents 와 같은 규칙).
+// 등록하지 않은 파일은 경로로 시작한다 (ticket slcode-flow-stack, 사용자 결정 2026-11-29 — 에이전트가 즉석에서 짠 flow).
 import fs from 'node:fs';
 import path from 'node:path';
 import { parse } from 'yaml';
@@ -141,4 +142,17 @@ export function findFlow(cwd: string, dir: string, name: string): string | null 
     if (fs.existsSync(file)) return file;
   }
   return null;
+}
+
+/** start 의 인자가 경로인가 — 플로우명에는 / 가 없다 */
+export const isFlowPath = (arg: string) => arg.includes('/') || /\.ya?ml$/i.test(arg);
+
+/** 경로(절대)의 flow — 폴더면 그 안의 FLOW.yaml. 이름은 FLOW.yaml 이면 폴더 이름, 아니면 확장자를 뺀 파일 이름 */
+export function flowAt(p: string): { name: string; file: string } {
+  let file = p;
+  try { if (fs.statSync(p).isDirectory()) file = path.join(p, FLOW_FILE); } catch { throw new Error(`no flow file ${p}`); }
+  if (!fs.existsSync(file)) throw new Error(`no ${FLOW_FILE} in ${p}`);
+  const name = path.basename(file) === FLOW_FILE ? path.basename(path.dirname(file)) : path.basename(file).replace(/\.ya?ml$/i, '');
+  if (!FLOW_NAME.test(name)) throw new Error(`${file}: '${name}' is not a usable flow name (letters, digits, . _ -; up to 64); rename the ${path.basename(file) === FLOW_FILE ? 'folder' : 'file'}`);
+  return { name, file };
 }

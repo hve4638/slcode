@@ -1398,6 +1398,10 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .wk .fpop .fstep .dur { color: var(--acf-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .acf .wk .fpop .fsteps.fade { mask-image: linear-gradient(to bottom, transparent, #000 100%); -webkit-mask-image: linear-gradient(to bottom, transparent, #000 100%); }
 .acf .wk .fpop .fsteps.all { max-height: 130px; overflow-y: auto; scrollbar-width: thin; }
+/* flow 스택 (ticket slcode-flow-stack, 사용자 2026-11-29 후보 B) — 바깥 flow 는 앞에 흐린 글자 `a › ` */
+.acf .wk .fout, .acf .fcard .fhd .fout { color: var(--acf-muted); opacity: .75; }
+.acf .wk .fpop .fh .fout { font-size: 12px; }
+.acf .fcard .fnow.fback .lbl svg { width: 13px; height: 13px; }
 .acf .wk .fpop .fsteps.all.cut { mask-image: linear-gradient(to bottom, transparent, #000 40px); -webkit-mask-image: linear-gradient(to bottom, transparent, #000 40px); }
 .acf .wk .fpop .fmore { height: 26px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--acf-muted); font-size: 12px; cursor: pointer; }
 .acf .wk .fpop .fmore:hover { background: var(--acf-soft); color: var(--acf-fg); }

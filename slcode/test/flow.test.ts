@@ -1,5 +1,5 @@
 // flow (ticket slcode-flow-core, 사용자 결정 2026-11-28) — 정의 검사, 상태 기계(선 고르기·스크립트 실행·방문 상한·중단·stop), 세션 안의 slcode flow.
-// 팀원 노드(ticket slcode-flow-team-node)는 가짜 team 으로 단위, 가짜 codex 팀원이 턴 안에서 slcode flow next 를 치는 통합으로.
+// 팀원 노드(ticket slcode-flow-team-node)는 가짜 team 으로 단위, 가짜 codex 팀원이 턴 안에서 slcode flow select 를 치는 통합으로.
 // 단위는 parseFlow·Flow 를 바로, 통합은 실제 cli.ts 와 가짜 codex 리더 (core 는 dist/coreMain.js — 빌드한 뒤에 돈다)
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -7,8 +7,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, execFile } from 'node:child_process';
-import { parseFlow, listFlows, findFlow } from '../src/flowDef.ts';
-import { Flow, flowText, parseNextArgs, type FlowTeam } from '../src/flow.ts';
+import { parseFlow, listFlows, findFlow, flowAt, isFlowPath } from '../src/flowDef.ts';
+import { Flow, flowText, parseSelectArgs, type FlowTeam } from '../src/flow.ts';
 import { connectSession } from '../src/client.ts';
 import { sockAlive } from '../src/live.ts';
 import { EventLog } from '../src/eventLog.ts';
@@ -57,10 +57,10 @@ function project(def = SHIP, name = 'ship') {
   const make = (o: { team?: FlowTeam; onChange?: (v: FlowView | null) => void } = {}) =>
     new Flow({ dir: path.join(session, 'flow'), cwd: work, stateDir: path.join(session, 'state'), env: process.env, log: () => {}, team: o.team ?? noTeam, tell: (from, text) => { told.push({ from, text }); }, onChange: o.onChange });
   const ran = () => { try { return fs.readFileSync(path.join(work, 'ran'), 'utf8').trim().split('\n'); } catch { return []; } };
-  /** 메인의 next — 곧 돌아온 답(r)과, 메인에게 할 일이 생겨 온 메시지 (사용자 결정 2026-11-29: next 는 언제나 바로 돌아온다) */
-  const step = async (f: Flow, exit: string | undefined, args?: Record<string, string>) => {
+  /** 메인의 select(맨 위 flow 의 선) — 곧 돌아온 답(r)과, 메인에게 할 일이 생겨 온 메시지 (사용자 결정 2026-11-29: select 는 언제나 바로 돌아온다) */
+  const step = async (f: Flow, exit: string, args?: Record<string, string>) => {
     const n = told.length;
-    const r = await f.next(exit, args);
+    const r = await f.select(f.status().view!.flow, exit, args);
     const m = await until(() => told[n]);
     return { r, text: m.text, from: m.from, view: f.status().view! };
   };
@@ -139,26 +139,43 @@ test('listFlows·findFlow: 폴더에서 위로, 그다음 상태 폴더 — 가�
   assert.equal(findFlow(sub, state, '../ship'), null);
 });
 
-test('parseNextArgs: 선 하나와 --이름 값 · --이름=값', () => {
-  assert.deepEqual(parseNextArgs([]), { exit: undefined, args: {} });
-  assert.deepEqual(parseNextArgs(['commit', '--message', 'fix: a b', '--x=-1']), { exit: 'commit', args: { message: 'fix: a b', x: '-1' } });
-  assert.throws(() => parseNextArgs(['a', 'b']), /one exit/);
-  assert.throws(() => parseNextArgs(['a', '--m']), /--m needs a value/);
-  assert.throws(() => parseNextArgs(['--m', '1', '--m', '2']), /twice/);
+test('parseSelectArgs: <flow>:<선> 하나와 --이름 값 · --이름=값 — 선은 늘 flow 이름을 앞에 (ticket slcode-flow-stack)', () => {
+  assert.deepEqual(parseSelectArgs(['ship:commit', '--message', 'fix: a b', '--x=-1']), { flow: 'ship', exit: 'commit', args: { message: 'fix: a b', x: '-1' } });
+  assert.throws(() => parseSelectArgs([]), /needs <flow>:<exit>/);
+  assert.throws(() => parseSelectArgs(['commit']), /'commit' is not <flow>:<exit>/);
+  assert.throws(() => parseSelectArgs([':commit']), /not <flow>:<exit>/);
+  assert.throws(() => parseSelectArgs(['ship:']), /not <flow>:<exit>/);
+  assert.throws(() => parseSelectArgs(['a:b', 'c:d']), /one <flow>:<exit>/);
+  assert.throws(() => parseSelectArgs(['a:b', '--m']), /--m needs a value/);
+  assert.throws(() => parseSelectArgs(['a:b', '--m', '1', '--m', '2']), /twice/);
 });
 
-test('Flow: 선을 고르면 곧 돌아오고, 그 길의 스크립트를 실행해 다음 에이전트 노드에서 멈추면 지나온 길을 메인에게 메시지로. 선이 여럿이면 생략을 거절, 인자는 ARG_<이름>, 실패하면 ok 쪽은 돌지 않는다', async () => {
+test('isFlowPath·flowAt: / 가 있거나 .yaml 이면 경로 — 이름은 FLOW.yaml 의 폴더, 아니면 확장자를 뺀 파일 (ticket slcode-flow-stack)', () => {
+  assert.deepEqual(['ship', './ship', '/a/b', 'x.yaml', 'x.YML', 'ship.v2'].map(isFlowPath), [false, true, true, true, true, false]);
+  const d = tmp('slcode-flow-p-');
+  fs.mkdirSync(path.join(d, 'fix-loop')); fs.writeFileSync(path.join(d, 'fix-loop', 'FLOW.yaml'), 'start: a\nnodes:\n  a: { end: true }\n');
+  fs.writeFileSync(path.join(d, 'quick.yaml'), 'start: a\nnodes:\n  a: { end: true }\n');
+  fs.writeFileSync(path.join(d, 'bad name.yaml'), '');
+  assert.deepEqual(flowAt(path.join(d, 'fix-loop')), { name: 'fix-loop', file: path.join(d, 'fix-loop', 'FLOW.yaml') });
+  assert.deepEqual(flowAt(path.join(d, 'fix-loop', 'FLOW.yaml')), { name: 'fix-loop', file: path.join(d, 'fix-loop', 'FLOW.yaml') });
+  assert.deepEqual(flowAt(path.join(d, 'quick.yaml')), { name: 'quick', file: path.join(d, 'quick.yaml') });
+  assert.throws(() => flowAt(path.join(d, 'none.yaml')), /no flow file/);
+  assert.throws(() => flowAt(d), /no FLOW\.yaml in/);
+  assert.throws(() => flowAt(path.join(d, 'bad name.yaml')), /'bad name' is not a usable flow name/);
+});
+
+test('Flow: 선을 고르면 곧 돌아오고, 그 길의 스크립트를 실행해 다음 에이전트 노드에서 멈추면 지나온 길을 메인에게 메시지로. 맨 위가 아닌 flow 의 선은 거절, 인자는 ARG_<이름>, 실패하면 ok 쪽은 돌지 않는다', async () => {
   const { work, session, make, ran, step } = project();
   const f = make();
   const s = await f.start('ship');
   assert.equal(s.wait, undefined, '처음이 에이전트 노드면 그 안내를 곧 준다');
   assert.equal(s.view.node, 'work'); assert.equal(s.view.state, 'waiting');
-  assert.match(flowText(s), /^\[work\] main · visit 1\/20\n변경을 만든다\.\nExits:\n {2}slcode flow next commit --message <text> {3}→ lint: lint 뒤 커밋\n {2}slcode flow next merge {21}→ test\n {2}slcode flow next finish {20}→ done$/);
-  await assert.rejects(f.start('ship'), refused(/in progress at \[work\]/));
-  await assert.rejects(f.next(undefined), refused(/has 3 exits, so pick one:\n {2}slcode flow next commit --message <text>/));
-  await assert.rejects(f.next('push'), refused(/no exit 'push'/));
-  await assert.rejects(f.next('commit'), refused(/exit commit needs --message <text>\. Run: slcode flow next commit --message <text>/));
-  await assert.rejects(f.next('merge', { force: '1' }), refused(/exit merge takes no --force/));
+  assert.match(flowText(s), /^\[work\] main · visit 1\/20\n변경을 만든다\.\nExits:\n {2}slcode flow select ship:commit --message <text> {3}→ lint: lint 뒤 커밋\n {2}slcode flow select ship:merge {21}→ test\n {2}slcode flow select ship:finish {20}→ done$/);
+  await assert.rejects(f.start('ship'), refused(/flow ship is already in progress in this session \(at \[work\]\); a flow cannot start on top of itself\./));
+  await assert.rejects(f.select('other', 'commit'), refused(/^no flow other in this session; the current flow is ship\. Exits of \[work\] of ship:\n {2}slcode flow select ship:commit/));
+  await assert.rejects(f.select('ship', 'push'), refused(/no exit 'push'/));
+  await assert.rejects(f.select('ship', 'commit'), refused(/exit commit needs --message <text>\. Run: slcode flow select ship:commit --message <text>/));
+  await assert.rejects(f.select('ship', 'merge', { force: '1' }), refused(/exit merge takes no --force/));
   assert.deepEqual(ran(), [], '거절은 아무것도 실행하지 않는다');
 
   const c = await step(f, 'commit', { message: "it's done" });
@@ -177,7 +194,9 @@ test('Flow: 선을 고르면 곧 돌아오고, 그 길의 스크립트를 실행
   assert.ok(!ran().includes('merge'));
   assert.match(m.text, /^flow ship: \[work\] took merge\n\[test\] echo test >> ran; echo "2 failed" ; \[ ! -e TEST \] → exit 1 in \d+s \(output: .*0003-test\.log\)\n {2}2 failed\n\[work\] main · visit 3\/20\n변경을 만든다\.\n/, '실패한 스크립트는 출력 끝을 붙이고, 같은 말인 notice 는 뺀다');
 
-  const st = JSON.parse(fs.readFileSync(path.join(session, 'flow', 'state.json'), 'utf8'));
+  const disk = JSON.parse(fs.readFileSync(path.join(session, 'flow', 'state.json'), 'utf8'));
+  assert.equal(disk.seq, 3); assert.equal(disk.stack.length, 1);
+  const [st] = disk.stack;
   assert.equal(st.flow, 'ship'); assert.equal(st.node, 'work'); assert.equal(st.state, 'waiting'); assert.equal(st.def.start, 'work');
   assert.deepEqual(st.visits, { work: 3, lint: 1, 'commit-do': 1, test: 1 });
   assert.equal(st.trail, undefined, '보낸 길은 비운다');
@@ -185,13 +204,13 @@ test('Flow: 선을 고르면 곧 돌아오고, 그 길의 스크립트를 실행
   const d = await step(f, 'finish');
   assert.equal(d.view.state, 'ended');
   assert.equal(d.text, 'flow ship: [work] took finish\n[done] flow ship ended.');
-  await assert.rejects(f.next('finish'), refused(/has ended/));
+  await assert.rejects(f.select('ship', 'finish'), refused(/has ended/));
   const again = await f.start('ship');
   assert.equal(again.view.visits.work, 1, '끝난 flow 뒤에는 새로 시작한다');
   assert.ok(!fs.existsSync(path.join(session, 'flow', '0001-lint.log')), 'start 가 지난 출력을 비운다');
 });
 
-test('Flow: 방문 상한에 닿으면 들어가지 않고 blocked — 메인에게 알리고, next 는 거절하고 stop 만 받는다', async () => {
+test('Flow: 방문 상한에 닿으면 들어가지 않고 blocked — 메인에게 알리고, select 는 거절하고 stop 만 받는다', async () => {
   const { work, make, ran, step } = project(SHIP.replace('lint:      { run:', 'lint:      { max-visits: 2, run:'));
   fs.writeFileSync(path.join(work, 'LINT'), '');
   const f = make();
@@ -203,8 +222,8 @@ test('Flow: 방문 상한에 닿으면 들어가지 않고 blocked — 메인에
   assert.equal(r.view.notice, 'lint reached its visit limit (2), so the flow did not enter it.');
   assert.match(r.text, /^flow ship: \[work\] took commit --message "c"\n\[work\] blocked: lint reached its visit limit \(2\).* Tell the user; only slcode flow stop ends this flow\.$/);
   assert.deepEqual(ran(), ['lint', 'lint']);
-  await assert.rejects(f.next('commit', { message: 'd' }), refused(/blocked at \[work\]/));
-  await assert.rejects(f.start('ship'), refused(/in progress/));
+  await assert.rejects(f.select('ship', 'commit', { message: 'd' }), refused(/blocked at \[work\]/));
+  await assert.rejects(f.start('ship'), refused(/^flow ship is blocked at \[work\]: .* only slcode flow stop ends this flow\.$/), '막힌 flow 위에는 쌓지 않는다');
   const s = await f.stop();
   assert.equal(s.view!.state, 'stopped');
   assert.equal(flowText({ view: s.view }), 'flow ship was stopped at [work].');
@@ -241,7 +260,7 @@ test('Flow: 상태를 저장할 때마다 onChange 에 view — 도는 스크립
   assert.deepEqual(seen.map((v) => v!.trail && [v!.trail.from, v!.trail.exit, ...v!.trail.steps.map((s) => s.node)]), [['work', 'commit'], ['work', 'commit', 'lint'], ['work', 'commit', 'lint', 'commit-do']], '지나온 길은 도는 동안 view.trail 에, 멈춘 순간의 방송에는 전체');
   assert.equal(c.view.trail, undefined, '메인에게 보낸 뒤의 view 에는 없다');
   assert.deepEqual(c.view.runs.map((x) => [x.seq, x.node, x.code]), [[1, 'test', 1], [2, 'lint', 0], [3, 'commit-do', 0]]);
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(session, 'flow', 'state.json'), 'utf8')).runs, c.view.runs, '디스크에도');
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(session, 'flow', 'state.json'), 'utf8')).stack[0].runs, c.view.runs, '디스크에도');
   // 다시 띄운 Flow 도 같은 기록을 보인다. 중단 처리 없는 기동은 방송하지 않는다
   const again: unknown[] = [];
   assert.deepEqual(make({ onChange: (v) => again.push(v) }).status().view!.runs, c.view.runs);
@@ -251,20 +270,20 @@ test('Flow: 상태를 저장할 때마다 onChange 에 view — 도는 스크립
   assert.deepEqual(seen.map((v) => v!.state), ['stopped']);
 });
 
-test('Flow: core 가 스크립트를 돌리다 죽었으면 다시 돌리지 않고 next 를 친 에이전트 노드로 돌아가 알린다', async () => {
+test('Flow: core 가 스크립트를 돌리다 죽었으면 다시 돌리지 않고 select 를 친 에이전트 노드로 돌아가 알린다', async () => {
   const { session, make, ran } = project();
   const f = make();
   await f.start('ship');
-  const st = JSON.parse(fs.readFileSync(path.join(session, 'flow', 'state.json'), 'utf8'));
+  const saved = JSON.parse(fs.readFileSync(path.join(session, 'flow', 'state.json'), 'utf8')), st = saved.stack[0];
   // commit-do 가 도는 중에 죽은 꼴
   Object.assign(st, { node: 'commit-do', state: 'running', running: { node: 'commit-do', from: 'work', seq: 2, pid: 0, startedAt: Date.now() }, trail: { from: 'work', exit: 'commit', args: { message: 'a' }, steps: [] } });
-  fs.writeFileSync(path.join(session, 'flow', 'state.json'), JSON.stringify(st));
+  fs.writeFileSync(path.join(session, 'flow', 'state.json'), JSON.stringify({ ...saved, seq: 2 }));
   const g = make();
   const v = g.status().view!;
   assert.equal(v.node, 'work'); assert.equal(v.state, 'waiting');
   assert.match(v.notice!, /^commit-do was interrupted \(slcode stopped while it ran\) and was not run again; it may or may not have finished\. Its output is in .*0002-commit-do\.log\.$/);
   assert.deepEqual(ran(), []);
-  const disk = JSON.parse(fs.readFileSync(path.join(session, 'flow', 'state.json'), 'utf8'));
+  const [disk] = JSON.parse(fs.readFileSync(path.join(session, 'flow', 'state.json'), 'utf8')).stack;
   assert.equal(disk.state, 'waiting', '디스크에도');
   assert.equal(disk.trail, undefined, '끊긴 길은 버린다');
   assert.equal(g.status().flows[0].name, 'ship');
@@ -284,8 +303,8 @@ nodes:
   assert.equal(s0.wait, true);
   assert.equal(flowText(s0), 'flow slow started at [wait]. slcode runs the flow from here, and the result comes to this session as a message. End your turn now.');
   await until(() => f.running);
-  const pid = JSON.parse(fs.readFileSync(path.join((f as unknown as { o: { dir: string } }).o.dir, 'state.json'), 'utf8')).running.pid;
-  await assert.rejects(f.next(undefined), refused(/\[wait\] is still running/));
+  const pid = JSON.parse(fs.readFileSync(path.join((f as unknown as { o: { dir: string } }).o.dir, 'state.json'), 'utf8')).stack[0].running.pid;
+  await assert.rejects(f.select('slow', 'done'), refused(/\[wait\] is still running/));
   const t0 = Date.now();
   const s = await f.stop();
   assert.ok(Date.now() - t0 < 4000, 'SIGTERM 으로 바로 꺼진다');
@@ -299,6 +318,81 @@ nodes:
   assert.equal(f.running, false);
 });
 
+// ---- 스택 (ticket slcode-flow-stack, 사용자 결정 2026-11-29)
+const ORCH = `description: 오래 도는 오케스트레이션
+start: delegate
+nodes:
+  delegate: { agent: main, guide: 다음 ticket 을 맡긴다., exits: { ok: delegate, done: wrap } }
+  wrap: { end: true }
+`;
+const HOTFIX = `start: build
+nodes:
+  build: { agent: main, guide: 판을 만든다., exits: { ok: test } }
+  test: { run: 'echo hotfix-test >> ran', on: { ok: done, fail: build } }
+  done: { end: true }
+`;
+test('Flow: 스택 — 메인 노드에서 기다릴 때의 start 는 위에 쌓이고, 맨 위가 끝나면 빠지고 바깥이 그 노드에서 이어진다. 바깥 flow 이름의 선은 거절한다', async () => {
+  const { work, session, make, told, step, ran } = project(ORCH, 'orch');
+  const hot = path.join(work, 'tmp-flows', 'hotfix.yaml');
+  fs.mkdirSync(path.dirname(hot)); fs.writeFileSync(hot, HOTFIX);
+  const seen: (FlowView | null)[] = [];
+  const f = make({ onChange: (v) => seen.push(v) });
+  assert.deepEqual((await f.start('orch')).view.outer, []);
+  const h = await f.start(hot);
+  assert.equal(h.view.flow, 'hotfix'); assert.equal(h.view.file, hot);
+  assert.deepEqual(h.view.outer, [{ flow: 'orch', node: 'delegate' }]);
+  assert.match(flowText(h), /^\[build\] main · visit 1\/10\n판을 만든다\.\nExits:\n {2}slcode flow select hotfix:ok {3}→ test\nWhen hotfix ends or is stopped, flow orch resumes at \[delegate\]\.$/);
+  const disk = JSON.parse(fs.readFileSync(path.join(session, 'flow', 'state.json'), 'utf8'));
+  assert.deepEqual(disk.stack.map((x: { flow: string; node: string }) => [x.flow, x.node]), [['orch', 'delegate'], ['hotfix', 'build']]);
+  await assert.rejects(f.start('orch'), refused(/flow orch is already in progress in this session \(at \[delegate\]\)/));
+  // 바깥 flow 에 대고 친 선 — 맨 위에도 ok 가 있지만 타지 않는다
+  await assert.rejects(f.select('orch', 'ok'), refused(/^flow orch waits at \[delegate\] under flow hotfix; it resumes when hotfix ends or is stopped\. Exits of \[build\] of hotfix:\n {2}slcode flow select hotfix:ok/));
+  assert.equal(f.status().view!.flow, 'hotfix');
+  seen.length = 0;
+  const r = await step(f, 'ok');
+  assert.equal(r.from, 'flow:hotfix');
+  assert.match(r.text, /^flow hotfix: \[build\] took ok\n\[test\] echo hotfix-test >> ran → exit 0 in \d+s \(output: .*0001-test\.log\)\n\[done\] flow hotfix ended\.\nBack in flow orch at \[delegate\]\.\n\[delegate\] main · visit 1\/10\n다음 ticket 을 맡긴다\.\nExits:\n {2}slcode flow select orch:ok {5}→ delegate\n {2}slcode flow select orch:done {3}→ wrap$/);
+  assert.deepEqual(seen.map((v) => [v!.flow, v!.state, v!.outer.length]), [['hotfix', 'running', 1], ['hotfix', 'ended', 1], ['orch', 'waiting', 0]], '빠지는 flow 의 마지막 view, 그다음 바깥');
+  assert.deepEqual(seen[1]!.trail?.steps.map((x) => x.node), ['test']);
+  assert.equal(r.view.flow, 'orch'); assert.deepEqual(r.view.outer, []);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(session, 'flow', 'state.json'), 'utf8')).stack.map((x: { flow: string }) => x.flow), ['orch']);
+  assert.ok(fs.existsSync(path.join(session, 'flow', '0001-test.log')), '빠진 flow 의 출력은 남는다 — 메시지의 경로가 열린다');
+  // 다시 쌓고 stop — 메시지 없이 stop 결과의 resumed 로 돌아온다
+  await f.start(hot);
+  const n = told.length;
+  seen.length = 0;
+  const s = await f.stop();
+  assert.equal(s.view!.state, 'stopped'); assert.equal(s.resumed!.flow, 'orch');
+  assert.match(flowText(s), /^flow hotfix was stopped at \[build\]\.\nBack in flow orch at \[delegate\]\.\n\[delegate\] main · visit 1\/10\n/);
+  assert.deepEqual(seen.map((v) => [v!.flow, v!.state]), [['hotfix', 'stopped'], ['orch', 'waiting']]);
+  assert.equal(told.length, n, 'stop 은 메시지를 보내지 않는다');
+  // 맨 아래는 끝나도 남고, 진행 중인 것이 없을 때의 start 가 비운다
+  await step(f, 'done');
+  assert.equal(f.status().view!.state, 'ended');
+  await f.start(hot);
+  assert.deepEqual(f.status().view!.outer, []);
+  assert.ok(!fs.existsSync(path.join(session, 'flow', '0001-test.log')));
+  assert.deepEqual(ran(), ['hotfix-test']);
+});
+
+test('Flow: 스택 — 맨 위가 스크립트 실행 중이거나 팀원을 기다리면 쌓기를 거절한다', { timeout: 20000 }, async () => {
+  const { work, make } = project(`start: wait\nnodes:\n  wait: { run: 'sleep 30 & wait', on: { ok: work, fail: work } }\n  work: { agent: main, exits: { done: end } }\n  end: { end: true }\n`, 'slow');
+  fs.mkdirSync(path.join(work, '.slcode', 'flows', 'review')); fs.writeFileSync(path.join(work, '.slcode', 'flows', 'review', 'FLOW.yaml'), REVIEW);
+  reviewerDef(work);
+  const f = make({ team: { start: async () => 't1', close: async () => {} } });
+  await f.start('slow');
+  await until(() => f.running);
+  await assert.rejects(f.start('review'), refused(/^flow slow is running \[wait\]\. Another flow can start on top only while slow waits at a main node; its result comes as a message\.$/));
+  await f.stop();
+  await f.start('review');
+  await f.select('review', 'next');
+  await until(() => f.status().view?.node === 'commit-msg' && f.status().view!.state === 'waiting');
+  await f.select('review', 'ok');
+  await until(() => f.status().view?.teammate);
+  await assert.rejects(f.start('slow'), refused(/^flow review waits for teammate reviewer \(t1\) at \[inspect\]\. Another flow can start on top only/));
+  await f.stop();
+});
+
 // ---- 통합: 가짜 codex 리더 + 세션 안의 slcode flow
 const baseEnv = (dir: string, extra: Record<string, string | undefined> = {}) => ({ ...process.env, SLCODE_DIR: dir, SLCODE_OWNER_GRACE_SECS: '1', SLCODE_CODEX_BIN: `${process.execPath} ${FAKE}`, FAKE_CODEX_MAIL_DONE: '1', SLCODE_SESSION_ID: undefined, SLCODE_PARENT_ID: undefined, SUPERLITE_SOCK: undefined, ...extra });
 function cli(dir: string, me: string | undefined, args: string[], cwd?: string): Promise<{ code: number; out: string; err: string }> {
@@ -306,7 +400,7 @@ function cli(dir: string, me: string | undefined, args: string[], cwd?: string):
     (e, out, err) => resolve({ code: e ? ((e as { code?: number }).code ?? 1) : 0, out, err })));
 }
 
-test('slcode flow: 세션 안에서 start·next·status·stop — next 는 곧 돌아오고 결과는 메시지 턴(kind=flow)으로. 거절과 틀린 인자는 종료 코드 2, 스크립트는 세션 폴더·세션 env 로 돈다', { timeout: 60000 }, async (t) => {
+test('slcode flow: 세션 안에서 start·select·status·stop — select 는 곧 돌아오고 결과는 메시지 턴(kind=flow)으로. 거절과 틀린 인자는 종료 코드 2, 스크립트는 세션 폴더·세션 env 로 돈다', { timeout: 60000 }, async (t) => {
   const dir = tmp('slcode-flowi-');
   const { work } = project(SHIP.replace("echo \"commit $ARG_message\" >> ran", 'echo "commit $ARG_message $SLCODE_SESSION_ID $PWD" >> ran'));
   const child = spawn(process.execPath, ['--import', TSX, CLI, 'new', work, '--no-web', '--vendor', 'codex', '--mode', 'default'], { env: baseEnv(dir), stdio: ['ignore', 'pipe', 'ignore'] });
@@ -331,11 +425,11 @@ test('slcode flow: 세션 안에서 start·next·status·stop — next 는 곧 �
   const s = await cli(dir, id, ['flow', 'start', 'ship']);
   assert.equal(s.code, 0, s.err);
   assert.match(s.out, /^\[work\] main · visit 1\/20\n/);
-  const none = await cli(dir, id, ['flow', 'next']);
+  const none = await cli(dir, id, ['flow', 'select', 'commit']);
   assert.equal(none.code, 2);
-  assert.match(none.err, /has 3 exits, so pick one/);
-  assert.equal((await cli(dir, id, ['flow', 'next', 'commit', '--message'])).code, 2, '값 없는 인자');
-  const c = await cli(dir, id, ['flow', 'next', 'commit', '--message', 'fix: a']);
+  assert.match(none.err, /'commit' is not <flow>:<exit>/);
+  assert.equal((await cli(dir, id, ['flow', 'select', 'ship:commit', '--message'])).code, 2, '값 없는 인자');
+  const c = await cli(dir, id, ['flow', 'select', 'ship:commit', '--message', 'fix: a']);
   assert.equal(c.code, 0, c.err);
   assert.equal(c.out, '[work] took commit. slcode runs the flow from here, and the result comes to this session as a message. End your turn now.\n');
   const told = await until(() => mailTurns(dir, id, 'flow')[0]);
@@ -348,19 +442,30 @@ test('slcode flow: 세션 안에서 start·next·status·stop — next 는 곧 �
   assert.deepEqual(flowEvents.map((v) => v!.trail?.steps.map((s) => s.node)), [undefined, [], ['lint'], ['lint', 'commit-do']], '지나온 길은 session.flow 의 view.trail 로 — 화면이 명령 아래 카드를 채운다');
   const st = await cli(dir, id, ['flow', 'status']);
   assert.match(st.out, /^\[work\] main · visit 2\/20\n.*\nExits:\n/s);
-  // FlowNext 도구 — 같은 CLI 를 부른다. 거절은 isError
-  const [next] = flowTools({ cli: path.resolve(import.meta.dirname, '..', 'dist', 'cli.js'), env: baseEnv(dir, { SLCODE_SESSION_ID: id }) as NodeJS.ProcessEnv, cwd: work });
-  const bad = await next.handler({}, {});
-  assert.equal(bad.isError, true); assert.match(bad.content[0].text, /has 3 exits/);
-  const ok = await next.handler({ exit: 'commit', args: { message: 'by tool' } }, {});
+  // FlowSelect 도구 — 같은 CLI 를 부른다. 거절은 isError
+  const [select] = flowTools({ cli: path.resolve(import.meta.dirname, '..', 'dist', 'cli.js'), env: baseEnv(dir, { SLCODE_SESSION_ID: id }) as NodeJS.ProcessEnv, cwd: work });
+  const bad = await select.handler({ exit: 'ship:push' }, {});
+  assert.equal(bad.isError, true); assert.match(bad.content[0].text, /no exit 'push'/);
+  const ok = await select.handler({ exit: 'ship:commit', args: { message: 'by tool' } }, {});
   assert.equal(ok.isError, undefined); assert.match(ok.content[0].text, /^\[work\] took commit\. slcode runs the flow from here/);
   assert.match(await until(() => mailTurns(dir, id, 'flow')[1]), /\[commit-do\] .* → exit 0 in \d+s .*\n\[work\] main · visit 3\/20\n/);
   assert.match(fs.readFileSync(path.join(work, 'ran'), 'utf8'), /commit by tool /);
   const stop = await cli(dir, id, ['flow', 'stop']);
   assert.equal(stop.out.trim(), 'flow ship was stopped at [work].');
   await until(() => flowEvents.at(-1)?.state === 'stopped');
-  assert.match((await cli(dir, id, ['flow', 'next', 'merge'])).err, /been stopped/);
-  assert.match((await cli(dir, id, ['flow', 'bogus'])).err, /flow start <flow> \| next/);
+  assert.match((await cli(dir, id, ['flow', 'select', 'ship:merge'])).err, /been stopped/);
+  assert.match((await cli(dir, id, ['flow', 'bogus'])).err, /flow start <flow \| path> \| select <flow>:<exit>/);
+  assert.equal((await cli(dir, id, ['flow', 'next', 'ship:merge'])).code, 2, 'next 는 없다');
+  // 스택과 경로 (ticket slcode-flow-stack) — 상대 경로는 친 셸의 폴더 기준, stop 은 바깥으로 돌아온 글을 출력에
+  fs.writeFileSync(path.join(work, 'hot.yaml'), HOTFIX);
+  assert.equal((await cli(dir, id, ['flow', 'start', 'ship'])).code, 0);
+  const pushed = await cli(dir, id, ['flow', 'start', './hot.yaml'], work);
+  assert.equal(pushed.code, 0, pushed.err);
+  assert.match(pushed.out, /^\[build\] main · .*\nWhen hot ends or is stopped, flow ship resumes at \[work\]\.\n$/s);
+  assert.equal((await cli(dir, id, ['flow', 'select', 'ship:merge'])).code, 2, '바깥 flow 의 선');
+  const back = await cli(dir, id, ['flow', 'stop']);
+  assert.match(back.out, /^flow hot was stopped at \[build\]\.\nBack in flow ship at \[work\]\.\n\[work\] main · visit 1\/20\n/);
+  await until(() => flowEvents.at(-1)?.flow === 'ship' && flowEvents.at(-1)?.state === 'waiting');
 });
 
 test('slcode flow: 스크립트가 도는 동안 세션을 닫으면 그 그룹을 끄고, 다시 열면 그 노드를 다시 돌리지 않고 에이전트 노드에서 알린다', { timeout: 60000 }, async (t) => {
@@ -380,12 +485,12 @@ test('slcode flow: 스크립트가 도는 동안 세션을 닫으면 그 그룹�
   const closeSession = async () => { if (await sockAlive(log.sockPath)) { const c = await connectSession(log.sockPath); await c.request('session.close', { id }).catch(() => {}); c.close(); } };
   t.after(closeSession);
   assert.equal((await cli(dir, id, ['flow', 'start', 'ship'])).code, 0);
-  assert.equal((await cli(dir, id, ['flow', 'next', 'merge'])).code, 0, '끝나지 않는 test 노드 — next 는 곧 돌아온다');
-  const pid = await until(() => { try { return JSON.parse(fs.readFileSync(state, 'utf8')).running?.pid; } catch { return 0; } });
+  assert.equal((await cli(dir, id, ['flow', 'select', 'ship:merge'])).code, 0, '끝나지 않는 test 노드 — select 는 곧 돌아온다');
+  const pid = await until(() => { try { return JSON.parse(fs.readFileSync(state, 'utf8')).stack[0].running?.pid; } catch { return 0; } });
   process.kill(-pid, 0);
   await closeSession();
   await until(() => { try { process.kill(-pid, 0); return false; } catch { return true; } });
-  assert.equal(JSON.parse(fs.readFileSync(state, 'utf8')).state, 'running', '닫기는 상태를 그대로 둔다');
+  assert.equal(JSON.parse(fs.readFileSync(state, 'utf8')).stack[0].state, 'running', '닫기는 상태를 그대로 둔다');
   assert.deepEqual(mailTurns(dir, id, 'flow'), [], '닫혀서 끊긴 길은 메시지로 보내지 않는다');
   await open(['resume', id]);
   const st = await cli(dir, id, ['flow', 'status']);
@@ -409,9 +514,9 @@ test('Flow: 팀원 노드 — 들어갈 때마다 새 팀원, 닿을 때는 메�
   const started: { node: string; as?: string; prompt: string }[] = [], seen: (FlowView | null)[] = [];
   const f = make({ team: { start: async (node, n, prompt) => { started.push({ node, as: n.as, prompt }); return `t${started.length}`; }, close: async () => {} }, onChange: (v) => seen.push(v) });
   await f.start('review');
-  assert.equal((await step(f, undefined)).view.node, 'commit-msg');
+  assert.equal((await step(f, 'next')).view.node, 'commit-msg');
   seen.length = 0;
-  const r = await f.next('ok');
+  const r = await f.select('review', 'ok');
   assert.equal(flowText(r), '[commit-msg] took ok. slcode runs the flow from here, and the result comes to this session as a message. End your turn now.');
   const v = await until(() => f.status().view?.teammate && f.status().view!);
   // 화면 방송 (ticket slcode-flow-status-line) — 들어갈 때 팀원 없이 한 번(띄우는 중), 띄운 뒤 팀원과 함께 한 번
@@ -419,17 +524,18 @@ test('Flow: 팀원 노드 — 들어갈 때마다 새 팀원, 닿을 때는 메�
   assert.equal(v.kind, 'team'); assert.equal(v.state, 'waiting');
   assert.deepEqual({ ...v.teammate, startedAt: 0 }, { id: 't1', as: 'reviewer', startedAt: 0 });
   assert.ok(v.teammate!.startedAt > 0);
-  // 지나온 길은 view.trail 에 — 화면이 next 명령 아래 카드를 채운다 (사용자 2026-11-29)
+  // 지나온 길은 view.trail 에 — 화면이 select 명령 아래 카드를 채운다 (사용자 2026-11-29)
   assert.deepEqual([v.trail?.from, v.trail?.exit, v.trail?.steps.map((s) => s.node)], ['commit-msg', 'ok', []]);
   assert.equal(told.length, 1, '팀원 노드에 닿을 때는 메인을 깨우지 않는다');
-  assert.match(flowText({ view: v }), /^\[inspect\] teammate reviewer \(t1\) is working on it and decides with slcode flow next\. The result comes to this session as a message, so end your turn and wait\. To talk to it: slcode mail t1 <text>\.$/);
+  assert.match(flowText({ view: v }), /^\[inspect\] teammate reviewer \(t1\) is working on it and decides with slcode flow select\. The result comes to this session as a message, so end your turn and wait\. To talk to it: slcode mail t1 <text>\.$/);
   assert.equal(started[0].node, 'inspect'); assert.equal(started[0].as, 'reviewer');
-  assert.match(started[0].prompt, /^You work on node \[inspect\] of the slcode flow review for the session that started you\.\n변경을 점검한다\.\n.*closes after the turn.*\nExits:\n {2}slcode flow next ok {21}→ done\n {2}slcode flow next redo --reason <text> {3}→ implement$/s);
+  assert.match(started[0].prompt, /^You work on node \[inspect\] of the slcode flow review for the session that started you\.\n변경을 점검한다\.\n.*closes after the turn.*\nExits:\n {2}slcode flow select review:ok {21}→ done\n {2}slcode flow select review:redo --reason <text> {3}→ implement$/s);
   assert.match(flowText({ view: v }, 't1'), /^\[inspect\] teammate · visit 1\/10\n변경을 점검한다\.\nExits:\n/, '맡은 팀원은 guide·선을 본다');
-  await assert.rejects(f.next('ok'), refused(/^\[inspect\] waits for teammate reviewer \(t1\); .*slcode mail t1 <text>/));
-  await assert.rejects(f.next('ok', {}, 't9'), refused(/no longer works on a node of flow review/));
-  await assert.rejects(f.next('redo', {}, 't1'), refused(/exit redo needs --reason <text>/));
-  const d = await f.next('redo', { reason: 'null 검사가 빠졌다' }, 't1');
+  await assert.rejects(f.select('review', 'ok'), refused(/^\[inspect\] waits for teammate reviewer \(t1\); .*slcode mail t1 <text>/));
+  await assert.rejects(f.select('review', 'ok', {}, 't9'), refused(/no longer works on a node of flow review/));
+  await assert.rejects(f.select('review', 'redo', {}, 't1'), refused(/exit redo needs --reason <text>/));
+  await assert.rejects(f.select('ship', 'ok', {}, 't1'), refused(/^no flow ship in this session; the current flow is review\. flow review is at \[inspect\] \(waiting\)\.$/), '팀원도 flow 이름을 맞춰야 한다');
+  const d = await f.select('review', 'redo', { reason: 'null 검사가 빠졌다' }, 't1');
   assert.equal(d.decided, 'redo'); assert.equal(d.wait, undefined);
   assert.match(flowText(d), /^\[inspect\] took redo\. The flow goes on in the session that started you; your part is done/);
   await until(() => told.length === 2);
@@ -437,13 +543,13 @@ test('Flow: 팀원 노드 — 들어갈 때마다 새 팀원, 닿을 때는 메�
   assert.deepEqual([seen.at(-1)?.node, seen.at(-1)?.teammate, seen.at(-1)?.trail?.steps.map((s) => s.node)], ['implement', undefined, ['inspect']], '판정 뒤 화면도 메인 노드로, 멈춘 순간의 방송에 지나온 길');
   assert.equal(f.status().view?.trail, undefined, '보낸 길은 비운다');
   assert.match(told[1].text, /^flow review: \[commit-msg\] took ok\n\[inspect\] teammate reviewer \(t1\) took redo --reason "null 검사가 빠졌다" in \d+s\n\[implement\] main · visit 2\/10\n이슈를 구현한다\.\n/);
-  await assert.rejects(f.next('ok', {}, 't1'), refused(/no longer works/), '판정한 팀원은 다시 못 한다');
+  await assert.rejects(f.select('review', 'ok', {}, 't1'), refused(/no longer works/), '판정한 팀원은 다시 못 한다');
   // 두 번째 점검 — 새 팀원
-  await step(f, undefined);
-  await f.next('ok');
+  await step(f, 'next');
+  await f.select('review', 'ok');
   await until(() => f.status().view?.teammate?.id === 't2');
   assert.equal(started.length, 2);
-  assert.equal((await f.next('ok', {}, 't2')).decided, 'ok');
+  assert.equal((await f.select('review', 'ok', {}, 't2')).decided, 'ok');
   await until(() => told.length === 4);
   assert.match(told[3].text, /^flow review: \[commit-msg\] took ok\n\[inspect\] teammate reviewer \(t2\) took ok in \d+s\n\[done\] flow review ended\.$/);
   assert.equal(f.status().view?.state, 'ended');
@@ -457,15 +563,15 @@ test('Flow: 팀원 노드 — stop 은 지금 팀원을 닫는다. 팀원을 띄
   const f = make({ team: { start: async () => { if (fail) throw new Error('no teammates here'); return 't1'; }, close: async (id) => { closed.push(id); } } });
   await assert.rejects(f.start('review'), refused(/node inspect: no teammate definition 'reviewer'/));
   reviewerDef(work);
-  await f.start('review'); await step(f, undefined); await f.next('ok');
+  await f.start('review'); await step(f, 'next'); await f.select('review', 'ok');
   await until(() => f.status().view?.teammate);
   assert.deepEqual(f.status('t1').flows, [], '팀원에게는 flow 목록을 주지 않는다');
   assert.equal(f.status().flows.length, 1);
   assert.equal((await f.stop()).view?.state, 'stopped');
   assert.deepEqual(closed, ['t1']);
-  await assert.rejects(f.next('ok', {}, 't1'), refused(/no longer works/));
+  await assert.rejects(f.select('review', 'ok', {}, 't1'), refused(/no longer works/));
   fail = true;
-  await f.start('review'); await step(f, undefined);
+  await f.start('review'); await step(f, 'next');
   const b = await step(f, 'ok');
   assert.equal(b.view.state, 'blocked'); assert.equal(b.view.node, 'inspect');
   assert.match(b.text, /^flow review: \[commit-msg\] took ok\n\[inspect\] blocked: could not start the teammate of inspect: no teammates here Tell the user/);
@@ -476,12 +582,12 @@ const metaOf = (dir: string, id: string) => EventLog.open(corePaths(dir).session
 const eventsOf = (dir: string, id: string) => EventLog.open(corePaths(dir).sessionsDir, id)!.all;
 const mailTurns = (dir: string, id: string, kind: string) => eventsOf(dir, id).filter((e) => e.ev.kind === 'turn.start' && e.ev.origin === 'mail' && e.ev.text.includes(`kind="${kind}"`)).map((e) => (e.ev as { text: string }).text);
 
-test('slcode flow: 팀원 노드 — 예시 1 의 두 점검을 차례로. 팀원이 턴 안에서 slcode flow next 로 판정하면 메인에게 결과 메시지가 가고 팀원은 그 턴 뒤 닫힌다', { timeout: 90000 }, async (t) => {
+test('slcode flow: 팀원 노드 — 예시 1 의 두 점검을 차례로. 팀원이 턴 안에서 slcode flow select 로 판정하면 메인에게 결과 메시지가 가고 팀원은 그 턴 뒤 닫힌다', { timeout: 90000 }, async (t) => {
   const dir = tmp('slcode-flowi-');
   const { work } = project(REVIEW, 'review');
   reviewerDef(work);
   // 가짜 팀원은 VERDICT 파일이 있으면 그 판정을 친다 — 없으면 판정 없이 턴을 끝낸다
-  const extra = { FAKE_CODEX_FLOW_CMD: `if [ -e VERDICT ]; then eval "${process.execPath} ${DIST_CLI} flow next $(cat VERDICT)"; else echo no verdict yet; fi` };
+  const extra = { FAKE_CODEX_FLOW_CMD: `if [ -e VERDICT ]; then eval "${process.execPath} ${DIST_CLI} flow select $(cat VERDICT)"; else echo no verdict yet; fi` };
   const env = baseEnv(dir, extra);
   const child = spawn(process.execPath, ['--import', TSX, CLI, 'new', work, '--no-web', '--vendor', 'codex', '--mode', 'default'], { env, stdio: ['ignore', 'pipe', 'ignore'] });
   child.stdout!.setEncoding('utf8');
@@ -498,9 +604,9 @@ test('slcode flow: 팀원 노드 — 예시 1 의 두 점검을 차례로. 팀�
   /** 팀원 노드를 맡은 팀원 — 메인의 status 에서 */
   const mate = (not?: string) => until(async () => { const k = (await run(id, ['flow', 'status'])).out.match(/^\[inspect\] teammate reviewer \((\w+)\) is working on it/)?.[1]; return k !== not && k; });
   assert.equal((await run(id, ['flow', 'start', 'review'])).code, 0);
-  assert.match((await run(id, ['flow', 'next'])).out, /^\[implement\] took next\. slcode runs the flow/);
+  assert.match((await run(id, ['flow', 'select', 'review:next'])).out, /^\[implement\] took next\. slcode runs the flow/);
   assert.match(await until(() => mailTurns(dir, id, 'flow')[0]), /\nflow review: \[implement\] took next\n\[lint\] .* → exit 0 in \d+s .*\n\[commit-msg\] main · visit 1\/10\n/);
-  const go = await run(id, ['flow', 'next', 'ok']);
+  const go = await run(id, ['flow', 'select', 'review:ok']);
   assert.equal(go.code, 0, go.err);
   const kid = await mate();
   const km = metaOf(dir, kid);
@@ -511,15 +617,15 @@ test('slcode flow: 팀원 노드 — 예시 1 의 두 점검을 차례로. 팀�
   const kidSock = new EventLog(corePaths(dir).sessionsDir, km).sockPath;
   assert.equal(await sockAlive(kidSock), true, '판정 없이 끝난 팀원은 닫지 않는다');
   assert.equal(mailTurns(dir, id, 'flow').length, 1, '팀원 노드에 닿을 때는 메인을 깨우지 않는다');
-  const wait = await run(id, ['flow', 'next', 'ok']);
+  const wait = await run(id, ['flow', 'select', 'review:ok']);
   assert.equal(wait.code, 2); assert.match(wait.err, new RegExp(`waits for teammate reviewer \\(${kid}\\)`));
   const ks = await run(kid, ['flow', 'status']);
-  assert.match(ks.out, /^\[inspect\] teammate · visit 1\/10\n변경을 점검한다\.\nExits:\n {2}slcode flow next ok /, ks.err);
+  assert.match(ks.out, /^\[inspect\] teammate · visit 1\/10\n변경을 점검한다\.\nExits:\n {2}slcode flow select review:ok /, ks.err);
   const kstart = await run(kid, ['flow', 'start', 'review']);
   assert.equal(kstart.code, 2); assert.match(kstart.err, /only that session starts or stops flows/);
   assert.equal((await run(kid, ['flow', 'stop'])).code, 2);
-  // 판정하게 한다 — 그 턴 안에서 slcode flow next redo, 턴이 끝나면 닫힌다
-  fs.writeFileSync(path.join(work, 'VERDICT'), 'redo --reason null-check-missing');
+  // 판정하게 한다 — 그 턴 안에서 slcode flow select review:redo, 턴이 끝나면 닫힌다
+  fs.writeFileSync(path.join(work, 'VERDICT'), 'review:redo --reason null-check-missing');
   assert.equal((await run(id, ['mail', kid, 'Decide now: take an exit.'])).code, 0);
   const told = await until(() => mailTurns(dir, id, 'flow')[1]);
   assert.match(told, /from="flow:review"/);
@@ -527,10 +633,10 @@ test('slcode flow: 팀원 노드 — 예시 1 의 두 점검을 차례로. 팀�
   await until(async () => !(await sockAlive(kidSock)));
   assert.match((await run(id, ['flow', 'status'])).out, /^\[implement\] main · visit 2\/10\n/);
   // 두 번째 점검 — 새 팀원이 첫 턴에 ok
-  fs.writeFileSync(path.join(work, 'VERDICT'), 'ok');
-  await run(id, ['flow', 'next']);
+  fs.writeFileSync(path.join(work, 'VERDICT'), 'review:ok');
+  await run(id, ['flow', 'select', 'review:next']);
   await until(() => mailTurns(dir, id, 'flow')[2]);
-  await run(id, ['flow', 'next', 'ok']);
+  await run(id, ['flow', 'select', 'review:ok']);
   const told2 = await until(() => mailTurns(dir, id, 'flow')[3]);
   const kid2 = told2.match(/\[inspect\] teammate reviewer \((\w+)\) took ok in \d+s\n\[done\] flow review ended\./)?.[1];
   assert.ok(kid2 && kid2 !== kid, told2);

@@ -413,18 +413,19 @@ export type Methods = {
    *  화면의 출력 창이 열린 동안 부른다 (ticket slcode-sidebar-revamp, 사용자 2026-11-25) */
   'session.bgTail': { params: { id: string; task: string; from?: number; before?: number }; result: { start: number; end: number; text: string } };
   // ---- flow (ticket slcode-flow-core, 사용자 결정 2026-11-28 — 형식은 잠정) — 세션 안의 `slcode flow` 가 자기 세션 소켓으로 부른다. 스크립트 노드는 이 core 가 실행한다.
-  //      거절(진행 중 flow 가 있는데 start, waiting 이 아닌데 next, 선·인자 틀림)은 flow_refused — 글에 칠 수 있는 명령을 넣는다
-  /** FLOW.yaml 을 찾아 검사하고 시작 노드에 들어간다 — 시작 노드가 스크립트면 next 처럼 이어 실행한다 */
-  /** 처음 노드가 에이전트 노드면 그 view, 스크립트·팀원 노드면 곧 wait 로 답하고 next 처럼 이어 간다 */
+  //      스택 (ticket slcode-flow-stack, 사용자 결정 2026-11-29): 맨 위가 메인 노드에서 기다릴 때의 start 는 그 위에 쌓고, select·status·stop 은 맨 위에만.
+  //      거절(맨 위가 메인 노드에서 기다리지 않는데 start, 같은 이름이 쌓였는데 start, 맨 위가 아닌 flow 의 선, waiting 이 아닌데 select, 선·인자 틀림)은 flow_refused — 글에 칠 수 있는 명령을 넣는다
+  /** flow 는 이름 또는 절대 경로 — FLOW.yaml 을 찾아 검사하고 시작 노드에 들어간다.
+   *  처음 노드가 에이전트 노드면 그 view, 스크립트·팀원 노드면 곧 wait 로 답하고 select 처럼 이어 간다 */
   'session.flowStart': { params: { id: string; flow: string }; result: { view: FlowView; wait?: boolean } };
-  /** 선을 받으면 곧 decided(고른 선)로 답하고, 그 선을 따라 스크립트 노드를 실행하며 에이전트 노드·팀원 노드·끝에서 멈춘다. 선이 하나면 exit 를 생략할 수 있다.
-   *  메인의 next 는 wait — 지나온 길은 메인에게 할 일이 생길 때(에이전트 노드·끝·막힘) 메시지(kind=flow, from flow:<이름>)로 간다 (사용자 결정 2026-11-29).
+  /** 선을 받으면 곧 decided(고른 선)로 답하고, 그 선을 따라 스크립트 노드를 실행하며 에이전트 노드·팀원 노드·끝에서 멈춘다. flow 는 그 선이 속한 flow — 맨 위가 아니면 거절한다.
+   *  메인의 select 는 wait — 지나온 길은 메인에게 할 일이 생길 때(에이전트 노드·끝·막힘) 메시지(kind=flow, from flow:<이름>)로 간다 (사용자 결정 2026-11-29).
    *  teammate 는 팀원 노드를 맡은 팀원의 판정 (ticket slcode-flow-core·slcode-flow-team-node) — 팀원 core 가 리더 core 에 넘길 때 붙인다 */
-  'session.flowNext': { params: { id: string; exit?: string; args?: Record<string, string>; teammate?: string }; result: { view: FlowView; decided?: string; wait?: boolean } };
+  'session.flowSelect': { params: { id: string; flow: string; exit: string; args?: Record<string, string>; teammate?: string }; result: { view: FlowView; decided?: string; wait?: boolean } };
   /** 지금 flow(없으면 null — 끝난 flow 도 다음 start 까지 보인다)와 이 세션에서 쓸 수 있는 flow 목록. teammate 면 목록 없이 */
   'session.flowStatus': { params: { id: string; teammate?: string }; result: { view: FlowView | null; flows: FlowEntry[] } };
-  /** 진행 중인 flow 를 끝낸다 — 도는 스크립트가 있으면 끈다 */
-  'session.flowStop': { params: { id: string }; result: { view: FlowView | null } };
+  /** 맨 위 flow 를 끝낸다 — 도는 스크립트가 있으면 끈다. resumed 는 그 아래에서 이어진 바깥 flow (ticket slcode-flow-stack) */
+  'session.flowStop': { params: { id: string }; result: { view: FlowView | null; resumed?: FlowView } };
   // ---- 팀원 세션 (ticket slcode-team-agent, 사용자 결정 2026-11-07~08) — 리더 core 가 팀원 core 를 띄우고, link 팀원은 소유한다
   /** 리더 세션 안의 `slcode team new` 가 부른다 — 팀원을 띄우고(link 면 소유하고) id 를 돌려준다. vendor·model·effort·mode 는 주지 않으면 리더를 따른다(모델·effort 는 벤더가 같을 때만).
    *  team 은 관여 옵션 — 빠진 키는 teammate 프리셋 값. 이 세션이 팀원을 만들지 못하면(meta.noTeam) team_disabled. */
@@ -534,11 +535,13 @@ export type BgTask = { id: string; command: string; description: string; cwd: st
 /** 지금 flow 의 모양 — node 는 멈춘 노드(running 이면 도는 노드), exits 는 그 노드의 나가는 선 (ticket slcode-flow-core, 형식 잠정).
  *  run 은 state running 일 때 도는 스크립트, runs 는 이 flow 에서 끝난 스크립트 노드 — 화면의 flow 알약 목록 (ticket slcode-flow-status-line).
  *  teammate 는 팀원 노드를 맡은 지금 팀원 (ticket slcode-flow-team-node) — 띄우는 중이거나 띄우지 못했으면 없다.
- *  trail 은 메인의 start·next 뒤 지금까지 지나온 길 — 화면이 그 명령 아래 카드를 실시간으로 채운다. 메인에게 메시지로 보내면 비운다 (사용자 2026-11-29) */
+ *  trail 은 메인의 start·select 뒤 지금까지 지나온 길 — 화면이 그 명령 아래 카드를 실시간으로 채운다. 메인에게 메시지로 보내면 비운다 (사용자 2026-11-29) */
 export type FlowView = {
   flow: string; description: string; file: string; node: string; kind: 'agent' | 'team' | 'script' | 'end'; state: 'waiting' | 'running' | 'blocked' | 'ended' | 'stopped';
   guide: string; notice?: string; exits: { name: string; to: string; args: string[]; guide?: string }[];
-  visits: Record<string, number>; maxVisits: Record<string, number>; teammate?: { id: string; as?: string; startedAt: number };
+  visits: Record<string, number>; maxVisits: Record<string, number>;
+  /** 이 flow 아래에 쌓인 바깥 flow 들, 가까운 것부터 — 혼자면 빈 목록 (ticket slcode-flow-stack) */
+  outer: { flow: string; node: string }[]; teammate?: { id: string; as?: string; startedAt: number };
   run?: { command: string; seq: number; startedAt: number; log: string }; runs: FlowRun[]; trail?: FlowTrail;
 };
 /** 끝난 스크립트 노드 한 번 — code 는 시그널로 끝나면 null, log 는 전체 출력 파일 (ticket slcode-flow-status-line) */

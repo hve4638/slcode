@@ -28,7 +28,8 @@ import { providerMethod, PROVIDER_METHODS, type ProviderMethod } from './provide
 import { findAgent, listAgents, modelVendor, type AgentDef } from './teamAgents.js';
 import { createWorktree, removeWorktree, worktreeLoss, type Loss } from './worktree.js';
 import { summarize } from './activity.js';
-import { flowText, parseNextArgs } from './flow.js';
+import { flowText, parseSelectArgs } from './flow.js';
+import { isFlowPath } from './flowDef.js';
 import type { Worktree } from './worktree.js';
 import { CoreError, ERR, FILES, PERMISSION_MODES, TEAM_PRESETS, type ApprovalRequest, type BgTask, type LoggedEvent, type Methods, type SessionInfo, type Vendor } from './protocol.js';
 
@@ -131,13 +132,14 @@ background 실행 (세션 안의 에이전트가 친다 — Claude 세션은 같
                                  Esc(중지)에는 살고 세션을 닫으면 꺼진다. 스스로 끝나면 이 세션이 <slcode-message from="bg:<id>" kind="exited"> 를 받는다
 * bg stop <id>                   프로세스 그룹에 SIGTERM, 5초 안에 끝나지 않으면 SIGKILL. 끝난 꼴을 출력한다 (메시지는 오지 않는다)
 * bg list                        이 세션의 작업 — id·상태·시작 시각·설명·명령·출력 파일
-flow 절차 (세션 안의 에이전트가 친다 — Claude 세션은 같은 일을 하는 FlowNext 도구도 있다)
-* flow start <flow>              절차 .slcode/flows/<flow>/FLOW.yaml(폴더에서 위로, 그다음 상태 폴더의 flows/)를 시작한다 — 세션당 하나
-* flow next [<선>] [--<인자> <값>]...
-                                 지금 에이전트 노드의 선을 고른다. 그 길의 스크립트 노드를 core 가 실행하고 다음 에이전트 노드나 끝에서 멈춰
-                                 안내와 나가는 선을 출력한다. 선이 하나면 생략, 거절(선·인자 틀림, 방문 상한)은 종료 코드 2
-* flow status                    지금 노드·방문 수·나가는 선 (flow 가 없으면 쓸 수 있는 flow 목록)
-* flow stop                      진행 중인 flow 를 끝낸다 (도는 스크립트는 끈다)
+flow 절차 (세션 안의 에이전트가 친다 — Claude 세션은 같은 일을 하는 FlowSelect 도구도 있다)
+* flow start <flow | 경로>       절차 .slcode/flows/<flow>/FLOW.yaml(폴더에서 위로, 그다음 상태 폴더의 flows/) 또는 그 경로의 FLOW.yaml·.yaml 을 시작한다.
+                                 진행 중인 flow 가 메인 노드에서 기다리면 그 위에 쌓이고, 끝나거나 멈추면 아래 flow 가 그 노드에서 이어진다
+* flow select <flow>:<선> [--<인자> <값>]...
+                                 맨 위 flow 의 지금 에이전트 노드에서 선을 고른다. 곧 돌아오고, 그 길의 스크립트 노드를 core 가 실행해
+                                 다음 에이전트 노드나 끝에서 멈추면 결과가 메시지로 온다. 거절(맨 위가 아닌 flow, 선·인자 틀림)은 종료 코드 2
+* flow status                    맨 위 flow 의 노드·방문 수·나가는 선 (flow 가 없으면 쓸 수 있는 flow 목록)
+* flow stop                      맨 위 flow 를 끝낸다 (도는 스크립트는 끈다)
 에이전트 플러그인 (Claude·Codex 세션에 싣는다. 바꾼 설정은 새 세션부터, 떠 있는 세션은 사이드바의 다시 싣기로 — Codex 는 skill 만)
   plugin add <folder|github url> slcode-plugin.json(애드온은 slcode-addon.json)이 있는 원본 폴더를 설치한다. 같은 내용이면 아무것도 하지 않는다
                                  https://github.com/<owner>/<repo>[/tree/<브랜치·태그>[/<하위 폴더>]] 는 git 으로 받아 설치한다
@@ -327,20 +329,21 @@ async function bg(rest: string[]) {
     } else usage('bg run|stop|list');
   } finally { client.close(); }
 }
-/** `slcode flow start|next|status|stop` (ticket slcode-flow-core, 사용자 결정 2026-11-28) — 자기 세션 core 의 session.flow*. 거절(flow_refused)·틀린 인자는 종료 코드 2.
+/** `slcode flow start|select|status|stop` (ticket slcode-flow-core, 사용자 결정 2026-11-28; select·경로는 ticket slcode-flow-stack 2026-11-29) — 자기 세션 core 의 session.flow*. 거절(flow_refused)·틀린 인자는 종료 코드 2.
  *  글에는 자기 세션 id 를 준다 — 팀원 노드를 맡은 팀원은 그 노드의 guide·선을 본다 (ticket slcode-flow-team-node) */
 async function flowCmd(argv: string[]) {
   const sid = inSession();
   const [sub, ...args] = argv;
-  if (sub === 'start' && (args.length !== 1 || args[0].startsWith('-'))) usage('flow start <flow>');
+  if (sub === 'start' && (args.length !== 1 || args[0].startsWith('-'))) usage('flow start <flow | path>');
   if ((sub === 'status' || sub === 'stop') && args.length) usage(`flow ${sub} takes no arguments`);
-  let next: ReturnType<typeof parseNextArgs> | null = null;
-  if (sub === 'next') try { next = parseNextArgs(args); } catch (e) { usage(`flow next: ${(e as Error).message}`); }
-  if (!['start', 'next', 'status', 'stop'].includes(sub)) usage('flow start <flow> | next [<exit>] [--<arg> <value>]... | status | stop');
+  let sel: ReturnType<typeof parseSelectArgs> | null = null;
+  if (sub === 'select') try { sel = parseSelectArgs(args); } catch (e) { usage(`flow select: ${(e as Error).message}`); }
+  if (!['start', 'select', 'status', 'stop'].includes(sub)) usage('flow start <flow | path> | select <flow>:<exit> [--<arg> <value>]... | status | stop');
   const { client } = await liveClient(sid);
   try {
-    if (sub === 'start') console.log(flowText(await client.request('session.flowStart', { id: sid, flow: args[0] }), sid));
-    else if (sub === 'next') console.log(flowText(await client.request('session.flowNext', { id: sid, ...(next!.exit !== undefined ? { exit: next!.exit } : {}), args: next!.args }), sid));
+    // 경로는 이 셸의 폴더 기준 — core 의 폴더(세션 폴더)와 다를 수 있다
+    if (sub === 'start') console.log(flowText(await client.request('session.flowStart', { id: sid, flow: isFlowPath(args[0]) ? path.resolve(args[0]) : args[0] }), sid));
+    else if (sub === 'select') console.log(flowText(await client.request('session.flowSelect', { id: sid, ...sel! }), sid));
     else if (sub === 'stop') console.log(flowText(await client.request('session.flowStop', { id: sid })) || 'no flow is running.');
     else {
       const { view, flows } = await client.request('session.flowStatus', { id: sid });

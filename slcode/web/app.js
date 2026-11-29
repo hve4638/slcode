@@ -952,6 +952,7 @@ export function mountAgentFront(root, transport, opts = {}) {
       const open = main.flowOpen;
       if (open && open._f.flow === f.flow) { open._paint(f, m.body); main.flowOpen = null; }
       const c = flowCard(when(m.at)); c._paint(f, m.body); flowShow(c);
+      if (f.back) flowBack(f.back, c);
       return c;
     };
     return h('div', { class: `mail${parts.every((p) => p.f) ? ' flowmail' : ''}` }, ...parts.map(({ m, f }) => f ? arrived(f, m) : h('div', { class: 'envelope' },
@@ -965,7 +966,12 @@ export function mountAgentFront(root, transport, opts = {}) {
   const FLOW_HEAD = /^flow (\S+)(?:: \[(\S+)\] took (\S+)(.*)| started at \[(\S+)\])$/;
   const FLOW_RUN = /^\[(\S+)\] (.*) → (exit (-?\d+)|killed by .*) in (\d+s|\d+m \d+s) \(output: (.*)\)$/;
   const FLOW_MATE = /^\[(\S+)\] teammate (?:(\S+) )?\((\S+)\) took (\S+)(.*) in (\d+s|\d+m \d+s)$/;
-  const FLOW_EXIT = /^\s+slcode flow next (\S+).*?\s+→ ([^:\s]+)/;
+  const FLOW_EXIT = /^\s+slcode flow select [^:\s]+:(\S+).*?\s+→ ([^:\s]+)/;
+  // 스택 (ticket slcode-flow-stack) — 맨 위가 끝나 바깥 flow 로 돌아온 줄, 바깥이 기다린다는 꼬리 줄
+  const FLOW_BACK = /^Back in flow (\S+) at \[(\S+)\]\.$/;
+  const FLOW_OUTER = /^When \S+ ends or is stopped, flow \S+ resumes at \[\S+\]\.$/;
+  /** start 의 인자에서 flow 이름 — src/flowDef.ts flowAt 과 같은 규칙(FLOW.yaml 이면 폴더, 아니면 확장자를 뺀 파일) */
+  const flowNameOf = (a) => { if (!a.includes('/') && !/\.ya?ml$/i.test(a)) return a; const p = a.replace(/\/+$/, '').split('/'); const b = p.at(-1); return b === 'FLOW.yaml' ? p.at(-2) : b.replace(/\.ya?ml$/i, ''); };
   const flowArgs = (s) => [...s.matchAll(/ --([\w-]+) ("(?:[^"\\]|\\.)*")/g)].map((m) => { try { return [m[1], JSON.parse(m[2])]; } catch { return [m[1], m[2]]; } });
   function parseFlowMail(body) {
     const lines = body.split('\n'), head = FLOW_HEAD.exec(lines[0]);
@@ -979,15 +985,21 @@ export function mountAgentFront(root, transport, opts = {}) {
       else if (l.startsWith('  ') && steps.at(-1)?.tail) steps.at(-1).tail.push(l.slice(2));
       else break;
     }
-    const rest = lines.slice(i), now = /^\[(\S+)\] (main|teammate) · visit (\d+)\/(\d+)$/.exec(rest[0] ?? '');
-    let halt;
+    const rest = lines.slice(i), b = rest.findIndex((l) => FLOW_BACK.test(l));
+    // 맨 위가 끝나 돌아온 바깥 flow — 그 노드의 안내와 선 (ticket slcode-flow-stack)
+    const back = b < 0 ? undefined : (() => { const m = FLOW_BACK.exec(rest[b]); return { flow: m[1], node: m[2], halt: flowHalt(rest.slice(b + 1)) }; })();
+    return { flow: head[1], from: head[2] ?? head[5], exit: head[3], steps, halt: flowHalt(b < 0 ? rest : rest.slice(0, b)), back };
+  }
+  /** 멈춘 곳 — src/flow.ts flowText 의 꼴. 바깥 flow 가 기다린다는 꼬리 줄은 뺀다 */
+  function flowHalt(lines) {
+    const rest = lines.filter((l) => !FLOW_OUTER.test(l)), now = /^\[(\S+)\] (main|teammate) · visit (\d+)\/(\d+)$/.exec(rest[0] ?? '');
     if (now) {
       const x = rest.indexOf('Exits:');
-      halt = { kind: 'node', node: now[1], visit: `${now[3]}/${now[4]}`, guide: rest.slice(1, x < 0 ? undefined : x).join('\n'),
+      return { kind: 'node', node: now[1], visit: `${now[3]}/${now[4]}`, guide: rest.slice(1, x < 0 ? undefined : x).join('\n'),
         exits: x < 0 ? [] : rest.slice(x + 1).map((l) => FLOW_EXIT.exec(l)).filter(Boolean).map((m) => `${m[1]} → ${m[2]}`) };
-    } else if (/^\[\S+\] flow \S+ ended\.$/.test(rest[0] ?? '')) halt = { kind: 'ended' };
-    else halt = { kind: 'other', text: rest.join('\n').replace(/^\[\S+\] blocked: /, '') };
-    return { flow: head[1], from: head[2] ?? head[5], exit: head[3], steps, halt };
+    }
+    if (/^\[\S+\] flow \S+ ended\.$/.test(rest[0] ?? '')) return { kind: 'ended' };
+    return { kind: 'other', text: rest.join('\n').replace(/^\[\S+\] blocked: /, '') };
   }
   /** 스크립트 출력 — 처음 펼칠 때 파일을 읽는다. 못 읽으면(카드 화면 등) 메시지에 실린 출력 끝 */
   function flowLog(s) {
@@ -1036,6 +1048,12 @@ export function mountAgentFront(root, transport, opts = {}) {
         : x.kind === 'ended' ? h('div', { class: 'fnow' }, h('div', { class: 'lbl ok' }, icon('circleCheck'), `flow ${f.flow} 가 끝났습니다`))
         : x.kind === 'stopped' ? h('div', { class: 'fnow' }, h('div', { class: 'lbl' }, icon('circleStop'), `flow ${f.flow} 를 ${x.node} 에서 중지했습니다`))
         : h('div', { class: 'fnow' }, h('div', { class: 'lbl warn' }, icon('triangleAlert'), '멈춤'), h('div', { class: 'guide' }, blockedText(x.text)));
+      // 맨 위가 끝나거나 멈춰 돌아온 바깥 flow — 이 카드 안에 그 노드의 안내와 선 (ticket slcode-flow-stack, 사용자 2026-11-29 후보 B)
+      const bk = f.back;
+      const backEl = !bk ? null : h('div', { class: 'fnow fback' }, h('div', { class: 'lbl' }, icon('flow'), h('b', {}, bk.flow), ' 의 ', h('b', {}, bk.node), ' 로 돌아왔습니다',
+          bk.halt.kind === 'node' ? ` · ${bk.halt.visit}번째` : ''),
+        bk.halt.kind === 'node' && bk.halt.guide ? h('div', { class: 'guide' }, bk.halt.guide) : null,
+        bk.halt.kind === 'node' && bk.halt.exits.length ? h('div', { class: 'exits' }, bk.halt.exits.map((e) => h('span', {}, e))) : null);
       const bad = f.steps.find((s) => s.log && !s.ok);
       const mark = bad ? h('span', { class: 'mk bad' }, `${bad.node} ${bad.end}`)
         : !x ? (f.live ? h('span', { class: 'mk' }, h('span', { class: 'rd' })) : null)
@@ -1049,10 +1067,18 @@ export function mountAgentFront(root, transport, opts = {}) {
       rawB?.setAttribute('aria-pressed', false);
       el.replaceChildren(...[
         h('div', { class: 'fhd', onclick: (e) => { if (!e.target.closest('button')) el.classList.toggle('fold'); } },
-          icon('flow'), h('b', {}, `flow ${f.flow}`), h('span', { class: 'dim' }, f.exit ? `· ${f.from} 에서 ${f.exit} 이후` : '· 시작'), h('span', { class: 'at' }, at), mark, rawB),
-        rows.length ? h('div', { class: 'fsts' }, rows.flat()) : null, now, raw].filter(Boolean));
+          icon('flow'), f.back ? h('span', { class: 'fout' }, `${f.back.flow} ›`) : null, h('b', {}, `flow ${f.flow}`),
+          h('span', { class: 'dim' }, f.exit ? `· ${f.from} 에서 ${f.exit} 이후` : '· 시작'), h('span', { class: 'at' }, at), mark, rawB),
+        rows.length ? h('div', { class: 'fsts' }, rows.flat()) : null, now, backEl, raw].filter(Boolean));
     };
     return el;
+  }
+  /** 돌아온 바깥 flow 는 맨 위 flow 의 카드 c 안에 보인다 (ticket slcode-flow-stack) — 바깥 flow 의 앞 카드를 접는다.
+   *  c 는 맨 위 flow 의 것으로 남긴다 — 다음 바깥 flow 카드가 c 를 접지 않게 */
+  function flowBack(b, c) {
+    const m = (main.flows ??= new Map()), prev = m.get(b.flow);
+    if (prev && prev !== c) prev.classList.add('fold');
+    m.delete(b.flow);
   }
   // 같은 flow 의 가장 최근 카드만 펼친다 — 새 카드가 생기면 그 flow 의 앞 카드를 접는다 (사용자 2026-11-29). 앞 페이지를 붙일 때는 loadOlder 가 맞춘다
   function flowShow(c) {
@@ -1060,16 +1086,18 @@ export function mountAgentFront(root, transport, opts = {}) {
     if (prev && prev !== c) prev.classList.add('fold');
     m.set(c._f.flow, c);
   }
-  // 명령 아래 flow 카드 (사용자 2026-11-29) — flow 를 움직인 명령(slcode flow start·next, FlowNext 도구)이 끝나면 그 도구 줄 바로 아래에 카드를 붙인다.
+  // 명령 아래 flow 카드 (사용자 2026-11-29) — flow 를 움직인 명령(slcode flow start·select, FlowSelect 도구)이 끝나면 그 도구 줄 바로 아래에 카드를 붙인다.
   // 결과 글(src/flow.ts flowText 의 첫 줄, 꼴을 바꾸면 같이)로 알아본다: 이어 가는 중이면 열린 카드(main.flowOpen)로 두고 session.flow 의 view.trail 로 실시간으로 채우다가
   // 결과 메시지가 오면 그 내용으로 굳힌다(mailCard). 곧바로 메인 노드에 닿은 start 는 처음부터 굳은 카드. stop 은 그 flow 의 마지막 카드에 남긴다. 거절·status 는 카드를 만들지 않는다
   function flowOnTool(d, ev, at, live) {
     if (!ev.ok || ev.parent) return;
-    const out = ev.summary ?? '', st = /\bslcode flow start (\S+)/.exec(d._tool?.input?.command ?? '');
-    if (st) main.flowName = st[1];
+    const out = ev.summary ?? '', cmd = d._tool?.input?.command ?? '', st0 = /\bslcode flow start (\S+)/.exec(cmd);
+    const st = st0 && [st0[0], flowNameOf(st0[1].replace(/^['"]|['"]$/g, ''))];
+    // 선은 <flow>:<선> — 셸 명령이나 FlowSelect 도구의 exit 에서 flow 이름 (ticket slcode-flow-stack)
+    const sel = /\bslcode flow select ([^:\s'"]+):/.exec(cmd)?.[1] ?? (typeof d._tool?.input?.exit === 'string' ? d._tool.input.exit.split(':')[0] : null);
     let m, f;
     if ((m = /^flow (\S+) started at \[(\S+)\]\. slcode runs/.exec(out))) f = { flow: m[1], from: m[2], steps: [] };
-    else if ((m = /^\[(\S+)\] took (\S+)\. slcode runs the flow from here/.exec(out))) f = { flow: main.flowName ?? flowView?.flow ?? '', from: m[1], exit: m[2], steps: [] };
+    else if ((m = /^\[(\S+)\] took (\S+)\. slcode runs the flow from here/.exec(out))) f = { flow: sel ?? flowView?.flow ?? '', from: m[1], exit: m[2], steps: [] };
     else if (st && (m = /^\[(\S+)\] main · visit /.exec(out))) {
       f = parseFlowMail(`flow ${st[1]} started at [${m[1]}]\n${out}`);
       // 도구 결과는 잘려 온다 — 방금 실행한 명령이면 안내·선은 view 에서 (기록을 다시 그릴 때는 잘린 글 그대로)
@@ -1077,8 +1105,12 @@ export function mountAgentFront(root, transport, opts = {}) {
       if (f && live && v?.flow === st[1] && v.node === m[1] && v.state === 'waiting') f.halt = { kind: 'node', node: v.node, visit: `${v.visits[v.node] ?? 0}/${v.maxVisits[v.node]}`, guide: v.guide, exits: v.exits.map((e) => `${e.name} → ${e.to}`) };
     } else if ((m = /^flow (\S+) was stopped at \[(\S+)\]/.exec(out))) {
       const c = main.flowOpen ?? main.flows?.get(m[1]);
-      if (c?._f.flow === m[1]) c._paint({ ...c._f, live: undefined, halt: { kind: 'stopped', node: m[2] } }, c._body);
+      // 맨 위를 멈춰 바깥 flow 로 돌아왔다 — 그 노드의 안내는 stop 출력에 (ticket slcode-flow-stack)
+      const lines = out.split('\n'), b = lines.findIndex((l) => FLOW_BACK.test(l)), bm = b < 0 ? null : FLOW_BACK.exec(lines[b]);
+      const back = bm ? { flow: bm[1], node: bm[2], halt: flowHalt(lines.slice(b + 1)) } : undefined;
+      if (c?._f.flow === m[1]) c._paint({ ...c._f, live: undefined, halt: { kind: 'stopped', node: m[2] }, back }, c._body);
       main.flowOpen = null;
+      if (back) flowBack(back, c);
       return;
     }
     if (!f) return;
@@ -1680,12 +1712,15 @@ export function mountAgentFront(root, transport, opts = {}) {
   const since = (ms) => h('span', { 'data-since': String(ms) }, ago(ms)); // 도는 스크립트의 지난 시간 — 1초마다 글자만 바꾼다
   const runEnd = (r) => (r.code !== null ? `exit ${r.code}` : `killed${r.signal ? ` ${r.signal}` : ''}`);
   function flowChip(v) {
-    if (v.state === 'running') return [h('span', { class: 'rd' }), h('span', {}, `${v.flow} · ${v.node} 실행 중 · `, since(v.run?.startedAt ?? Date.now()))];
-    if (v.state === 'blocked') return [icon('flow'), `${v.flow} · ${v.node} 멈춤`];
+    const pre = flowCrumb(v, ' › ');
+    if (v.state === 'running') return [h('span', { class: 'rd' }), h('span', {}, pre, `${v.flow} · ${v.node} 실행 중 · `, since(v.run?.startedAt ?? Date.now()))];
+    if (v.state === 'blocked') return [icon('flow'), h('span', {}, pre, `${v.flow} · ${v.node} 멈춤`)];
     const last = v.runs.at(-1);
-    return [icon('flow'), h('span', {}, `${v.flow} · ${v.node}${v.teammate?.as ? ` · 팀원 ${v.teammate.as}` : ''} ${v.visits[v.node] ?? 0}/${v.maxVisits[v.node]}`,
+    return [icon('flow'), h('span', {}, pre, `${v.flow} · ${v.node}${v.teammate?.as ? ` · 팀원 ${v.teammate.as}` : ''} ${v.visits[v.node] ?? 0}/${v.maxVisits[v.node]}`,
       last && last.code !== 0 ? h('span', { class: 'bad' }, ` · ${last.node} ${runEnd(last)}`) : null)];
   }
+  /** 바깥 flow 들 — 맨 아래부터 `a › b › ` 를 흐린 글자로 (ticket slcode-flow-stack, 사용자 2026-11-29 후보 B) */
+  const flowCrumb = (v, end) => (v.outer?.length ? h('span', { class: 'fout' }, `${v.outer.map((x) => x.flow).reverse().join(' › ')}${end}`) : null);
   const flowFile = (p, cls, ...kids) => { const l = fileLink(p); return h('a', { class: cls, href: l.href, 'data-open': l.open, target: '_blank', rel: 'noopener', title: p }, ...kids); };
   /** 스크립트 한 번 — 누르면 그 로그 */
   const logRow = (p, title, sub) => flowFile(p, 'r', h('span', { class: 'ic' }, h('span', { class: 'term' }, icon('term'))), h('span', { class: 't' }, title), h('span', { class: 's' }, sub));
@@ -1720,7 +1755,7 @@ export function mountAgentFront(root, transport, opts = {}) {
     const past = flowMore ? flowSteps(v.runs) : v.runs.length ? h('div', { class: `fsteps${v.runs.length > 3 ? ' fade' : ''}` }, v.runs.slice(-3).map(runRow)) : null;
     const more = v.runs.length > 3 ? h('button', { class: 'fmore', onclick: (e) => { e.stopPropagation(); flowMore = !flowMore; paintWk(); } }, flowMore ? '접기' : '자세히') : null;
     return [
-      h('div', { class: 'fh' }, icon('flow'), h('b', {}, v.flow), v.description ? h('span', { class: 'dim' }, v.description) : null, h('span', { class: 'gap' }), flowFile(v.file, 'flk', '정의 보기')),
+      h('div', { class: 'fh' }, icon('flow'), flowCrumb(v, ' ›'), h('b', {}, v.flow), v.description ? h('span', { class: 'dim' }, v.description) : null, h('span', { class: 'gap' }), flowFile(v.file, 'flk', '정의 보기')),
       past,
       flowNow(v, sessions),
       more ? h('div', { class: 'ffoot' }, more) : null];

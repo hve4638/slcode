@@ -58,7 +58,7 @@ export type SessionMeta = {
   team?: TeamOptions;
   /** `slcode team new --agent` 로 띄운 팀원의 에이전트 정의 (ticket slcode-team-agent, 사용자 2026-11-09) — 띄운 때의 사본. 지시문 familyPrompt 가 본문을 싣는다 */
   agent?: TeamAgent;
-  /** flow 의 팀원 노드를 맡은 팀원 (ticket slcode-flow-team-node) — 맡은 노드 이름. 이 세션의 slcode flow next·status 는 리더의 flow 를 다룬다 */
+  /** flow 의 팀원 노드를 맡은 팀원 (ticket slcode-flow-team-node) — 맡은 노드 이름. 이 세션의 slcode flow select·status 는 리더의 flow 를 다룬다 */
   flowNode?: string;
   /** `slcode team new --worktree` 로 띄운 팀원의 git worktree (ticket slcode-team-worktree, 사용자 2026-11-11) — cwd 가 그 폴더다. removedAt 은 clean-worktree·리더 닫힘 정리가 지운 시각 */
   worktree?: Worktree;
