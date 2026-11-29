@@ -18,6 +18,6 @@ export fn forkClaude(id, cwd, upTo) -> String {
   role: Agent SDK forkSession({dir: cwd}) 으로 Claude 세션을 갈라 새 세션 id — 원본은 그대로, uuid 는 새로 매겨지고 file-history 는 따라오지 않는다 (사용자 2026-10-07: 기록 파일 복사 대신 벤더 복제 기능). upTo 면 그 메시지 uuid 까지만(upToMessageId — slcode fork 의 복제 지점)
 }
 export fn vendorResumeCommand(vendor, cwd, id) -> String {
-  role: `cd '<폴더>' && claude --resume <id>` 또는 `codex resume <id>` 한 줄 (폴더는 홑따옴표)
+  role: `cd '<폴더>' && claude --resume <id>`, `codex resume <id>` 또는 `agy --conversation <id>`(antigravity) 한 줄 (폴더는 홑따옴표). antigravity 기록은 찾지 않는다 — import·bundle 은 claude·codex 만
 }
 type VendorSession

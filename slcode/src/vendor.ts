@@ -64,7 +64,7 @@ export function claudeSessionExists(id: string, env: NodeJS.ProcessEnv): boolean
 
 /** 벤더 세션 id 로 기록 파일을 찾는다. vendor 를 주면 그쪽만 */
 export function findVendorSession(id: string, vendor?: Vendor): VendorSession | null {
-  if (!/^[A-Za-z0-9-]+$/.test(id)) return null; // 경로 조각이 될 수 없는 id
+  if (!/^[A-Za-z0-9-]+$/.test(id) || vendor === 'antigravity') return null; // 경로 조각이 될 수 없는 id, 기록을 읽지 않는 벤더(antigravity)
   return (vendor !== 'codex' ? findClaude(id) : null) ?? (vendor !== 'claude' ? findCodex(id) : null);
 }
 
@@ -74,8 +74,8 @@ export async function forkClaude(id: string, cwd: string, upTo?: string): Promis
   return (await forkSession(id, { dir: cwd, ...(upTo ? { upToMessageId: upTo } : {}) })).sessionId;
 }
 
-/** 벤더 하네스에서 이어 갈 명령 한 줄 — `slcode export` */
+/** 벤더 하네스에서 이어 갈 명령 한 줄 — `slcode export`. antigravity 는 agy 의 conversation id = ACP sessionId */
 export function vendorResumeCommand(vendor: Vendor, cwd: string, id: string): string {
   const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
-  return `cd ${q(cwd)} && ${vendor === 'codex' ? 'codex resume' : 'claude --resume'} ${id}`;
+  return `cd ${q(cwd)} && ${vendor === 'codex' ? 'codex resume' : vendor === 'antigravity' ? 'agy --conversation' : 'claude --resume'} ${id}`;
 }

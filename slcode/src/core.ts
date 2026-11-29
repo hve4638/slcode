@@ -15,6 +15,7 @@ import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { ClaudeSession } from './session.js';
 import { CodexSession, codexRunnable } from './codex.js';
+import { AcpSession, acpRunnable, acpVendor } from './acp.js';
 import { CLAUDE_EFFORTS, PARAM_ENV, sessionEnvError, sessionParamsError, type AgentSession, type Command } from './base.js';
 import { EventLog, historyPage, outline, promptTurns, summarize, type SessionMeta, type SessionParent } from './eventLog.js';
 import { isLoopback, reachable, sockAlive, spawnCore } from './live.js';
@@ -43,7 +44,7 @@ import { claudeConnection, claudeThinking, codexProviderArgs, codexProviderEnv, 
 import { agentPaths, currentBuilds, loadSessionPlugins, reloadSessionPlugins, unlinkSessionPlugins, type Loaded, type SessionPlugins } from 'slcode-plugin/agentPlugins';
 import { HookRunner, type LoadedCommand } from 'slcode-plugin/hookRunner';
 import { commandTable, completeInput, fullName, resolveCommand } from './pluginCommands.js';
-import { CoreError, ERR, FILES, PERMISSION_MODES, PROTOCOL_VERSION, TEAM_PRESETS, type AgentCommandEvent, type AgentHookEvent, type ApprovalRequest, type Attachment, type LoggedEvent, type Mail, type QueueItem, type MethodName, type TeamOptions, type TeamAgent, type Methods, type RequestFrame, type SessionInfo, type CoreEventBody, type PreviewBlock } from './protocol.js';
+import { CoreError, ERR, FILES, PERMISSION_MODES, PROTOCOL_VERSION, TEAM_PRESETS, type AgentCommandEvent, type AgentHookEvent, type ApprovalRequest, type Attachment, type LoggedEvent, type Mail, type QueueItem, type MethodName, type TeamOptions, type TeamAgent, type Methods, type RequestFrame, type SessionInfo, type CoreEventBody, type PreviewBlock, type Vendor } from './protocol.js';
 import { parentBranch, type Worktree } from './worktree.js';
 
 /** 벤더 자식(claude CLI·codex)에 넘기지 않을 env — 워커 Claude 세션 안에서 띄우면 그 세션의 표식(CLAUDECODE·CLAUDE_CODE_SESSION_ID·
@@ -105,7 +106,7 @@ export type CoreOptions = {
   /** 새 세션의 첫 프롬프트 — 세션을 만들자마자 넣는다. 벤더 준비 전이라도 첫 턴으로 돈다 (ticket slcode-new-effort-prompt) */
   prompt?: string;
   /** 새 세션의 벤더 — 기본 claude. 이어받는 세션은 meta.vendor 를 따른다 */
-  vendor?: 'claude' | 'codex';
+  vendor?: Vendor;
   /** 새 세션의 custom provider id (ticket slcode-custom-provider) — meta.provider 로 남긴다. vendor 는 그 프로바이더의 엔진이어야 한다 */
   provider?: string;
   /** 새 세션의 시작 프로필 이름 (ticket slcode-session-profile) — meta.profile 로 남긴다. 없으면 default. 이어받는 세션은 meta 를 따른다 */
@@ -224,6 +225,10 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   // codex (ticket slcode-inspect-codex) — proxy 주소는 app-server 인자(-c openai_base_url)로. 사용자가 정한 openai_base_url 은 app-server 가 뜬 뒤
   // config/read 로 알게 되므로(onConfig) 그 전에 proxy 에 온 요청은 기다렸다가 넘긴다
   const codex = logFile.meta.vendor === 'codex';
+  // ACP 벤더 (acp.ts, ticket slcode-antigravity-vendor) — inspect·custom provider·에이전트 플러그인·Claude 로드 설정·system prompt 판·js 훅은 Claude·Codex 만이라 켜지 않는다
+  const acp = acpVendor(logFile.meta.vendor);
+  const claude = !codex && !acp;
+  if (acp && logFile.meta.inspect) logFile.updateMeta({ inspect: false });
   let gotBase: (base: string | null) => void = () => {};
   const userBase = new Promise<string | null>((r) => (gotBase = r));
   let watching = false; // codex 감시 — proxy 를 세웠고 아직 성공한 턴이 없다
@@ -267,7 +272,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   };
   // 에이전트 플러그인 (ticket slcode-agent-plugin, Codex 는 slcode-agent-plugin-codex) — 기동 때의 설정(기본 설정 < 세션 값)으로 그 하네스의 빌드를 만들어 세션 폴더에 링크를 건다.
   // 싣지 못해도 세션은 뜬다 — 사유는 세션이 생긴 뒤 기록에 남긴다
-  const harness = codex ? 'codex' : 'claude';
+  const harness = codex ? 'codex' : 'claude'; // acp 는 싣지 않는다 — 아래 loadSessionPlugins 를 건너뛴다
   // 시작 프로필 (ticket slcode-session-profile) — meta 의 이름으로 띄울 때마다 지금 값을 읽는다. 지운 프로필이면 default.
   // 실을 플러그인과 그 값(기본 설정 < 프로필 < 세션)은 두 하네스 모두, Claude 쪽 로드 설정(사용자·프로젝트 설정·CLAUDE.md·내장 skill)은 Claude 만
   const prof = sessionProfile(logFile.meta.profile, P.dir);
@@ -276,27 +281,27 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   let agent: SessionPlugins | null = null, agentFailed: string | null = null;
   // 링크는 옛 폴더의 세션이어도 이 상태 폴더 쪽에 둔다 — 빌드 정리(gcBuilds)가 상태 폴더의 sessions 만 훑어, 옛 폴더의 링크로는 쓰는 빌드를 지키지 못한다 (옛 폴더 호환, 1.0.0 에서 지운다: ticket slcode-remove-legacy-state-dir)
   const linksDir = sessionDir(P.sessionsDir, cwd, logFile.meta.id);
-  try { agent = loadSessionPlugins(linksDir, env, logFile.meta.agentPlugins ?? {}, P.dir, harness, prof.profile, params); } catch (e) { agentFailed = (e as Error).message; }
-  const load = codex ? undefined : claudeLoad(prof.profile.claude, cwd, env, (agent?.loaded ?? []).map((l, i) => ({ name: l.name, path: agent!.plugins[i].path })));
+  if (!acp) try { agent = loadSessionPlugins(linksDir, env, logFile.meta.agentPlugins ?? {}, P.dir, harness, prof.profile, params); } catch (e) { agentFailed = (e as Error).message; }
+  const load = !claude ? undefined : claudeLoad(prof.profile.claude, cwd, env, (agent?.loaded ?? []).map((l, i) => ({ name: l.name, path: agent!.plugins[i].path })));
   let agentLoaded: Loaded[] = agent?.loaded ?? [];
   // system prompt (ticket slcode-prompt-library, 사용자 2026-11-19) — 세션에 적힌 판의 저장 원본에 그 판의 설정을 입혀 보낸다. Claude Code 를 다시 돌리지 않는다:
   // 모델별 문단은 가져올 때 고른 모델의 것이다. 판이 없거나 원본이 없으면 벤더 기본으로 띄우고 사유를 남긴다. 적힌 것이 없으면 벤더 기본 — SDK 에 덮어쓰지 않는다
   let prompt: string[] | undefined, promptFailed: string | null = null;
-  if (!codex && logFile.meta.prompt) {
+  if (claude && logFile.meta.prompt) {
     const vEnv = { ...env, ...agent?.env, ...load?.env };
     const r = sessionPrompt(P.dir, logFile.meta.prompt, { configDir: path.resolve(vEnv.CLAUDE_CONFIG_DIR || path.join(vEnv.HOME || os.homedir(), '.claude')), cwd: path.resolve(cwd), home: vEnv.HOME || os.homedir() });
     if ('why' in r) promptFailed = r.why; else prompt = promptOption(r.blocks);
   }
   // js/ts 훅 (ticket slcode-agent-plugin-hooks) — Claude 만. 플러그인을 하나라도 실었으면 디스패처를 건다(다시 싣기로 훅이 생겨도 받게). 세션이 생기기 전의 기록은 모았다가 낸다
   let hookQueue: (AgentHookEvent | AgentCommandEvent)[] | null = [];
-  const hooks = !codex && agentLoaded.length
+  const hooks = claude && agentLoaded.length
     ? new HookRunner({ sessionDir: logFile.dir, buildDir: agentPaths(P.dir).build, sessionId: logFile.meta.id, params, emit: (ev) => { if (hookQueue) hookQueue.push(ev); else (session as ClaudeSession).emitHook(ev); } })
     : null;
   hooks?.load(agentLoaded);
   // 기록된 Claude 대화가 없으면 resume 하지 않고 새 대화로 (ticket slcode-resume-empty-claude, 사용자 결정 2026-11-08) — 0.5.8 까지는 첫 프롬프트 전의 id 를 남겼고(빈 세션),
   // claude 가 오래된 기록을 지우기도 한다. --resume 하면 "No conversation found" 로 세션이 닫힌다. 지난 턴이 있던 세션이면 세션이 생긴 뒤 알린다
   let lostVendor: string | null = null;
-  if (!codex && logFile.meta.vendorSessionId && !claudeSessionExists(logFile.meta.vendorSessionId, { ...env, ...agent?.env, ...load?.env })) {
+  if (claude && logFile.meta.vendorSessionId && !claudeSessionExists(logFile.meta.vendorSessionId, { ...env, ...agent?.env, ...load?.env })) {
     if (logFile.since(0).some((e) => e.ev.kind === 'turn.end')) lostVendor = logFile.meta.vendorSessionId;
     logFile.updateMeta({ vendorSessionId: null });
   }
@@ -316,9 +321,16 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   if (inspectFailed) { firstArgs = await vendorArgs(); firstConn = await connection(); } // meta.inspect 를 끈 뒤라 proxy 없이
   // worktree 의 가른 브랜치 (git config slcodeparent) — 지시문의 사실 (ticket slcode-team-worktree-self)
   const wtNow = logFile.meta.worktree, wtParent = wtNow && !wtNow.removedAt ? parentBranch(wtNow) : null;
-  // 팀 지시 — Codex 는 팀원 도구가 없다 (tools false)
-  const family = familyPrompt({ team: canTeam, leader: parentId, options: team(), tools: !codex && canTeam, agent: logFile.meta.agent, agents: canTeam ? listAgents(cwd, P.dir) : [], worktree: logFile.meta.worktree, parentBranch: wtParent });
-  const session: AgentSession = codex
+  // 팀 지시 — Codex 는 팀원 도구가 없다 (tools false). ACP 세션은 stdio MCP 서버(mcpMain)로 같은 도구를 받는다
+  const family = familyPrompt({ team: canTeam, leader: parentId, options: team(), tools: !codex && canTeam, agent: logFile.meta.agent, agents: canTeam ? listAgents(cwd, P.dir) : [], worktree: logFile.meta.worktree, parentBranch: wtParent, ...(acp ? { subagentTool: 'mcp_slcode_Subagent' } : {}) });
+  // ACP 세션의 slcode 도구 — 에이전트가 이 판의 dist/mcpMain.js 를 stdio MCP 서버로 띄운다. 도구 이름은 mcp_slcode_<도구> (agy 1.5.16 실측).
+  // Claude 가 묻지 않는 것(팀원 도구·BackgroundStop·FlowNext)은 모드와 상관없이 허락한다 — BackgroundRun 은 Bash 처럼 모드대로
+  const acpAllow = [...(canTeam ? TEAM_TOOL_NAMES : []), BG_STOP_TOOL, FLOW_NEXT_TOOL].map((n) => n.replace(/^mcp__slcode__/, 'mcp_slcode_'));
+  const session: AgentSession = acp
+    ? new AcpSession({ log: logFile, vendor: acp, env, permissionMode: opts.permissionMode ?? logFile.meta.permissionMode, raw: opts.raw, family, autoAllow: acpAllow,
+      mcpServers: [{ name: 'slcode', command: process.execPath, args: [path.join(PKG, 'dist', 'mcpMain.js'), JSON.stringify({ cli: path.join(PKG, 'dist', 'cli.js'), cwd, team: canTeam })],
+        env: Object.entries(env).filter((e): e is [string, string] => typeof e[1] === 'string').map(([name, value]) => ({ name, value })) }] })
+    : codex
     ? new CodexSession({ log: logFile, env: codexEnv(), permissionMode: opts.permissionMode ?? logFile.meta.permissionMode, raw: opts.raw, args: firstArgs, onConfig: (base) => gotBase(base), skillRoots: agent?.codex.roots ?? [], instructions: agent?.append ?? '', family })
     : new ClaudeSession({
       log: logFile, env: firstEnv, resume: logFile.meta.vendorSessionId, permissionMode: opts.permissionMode ?? logFile.meta.permissionMode, raw: opts.raw, ...(agent ? { agent } : {}),
@@ -344,6 +356,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   if (inspectFailed) session.notice(`inspect 를 켜지 않았습니다: ${inspectFailed}`);
   if (promptFailed) session.notice(`벤더 기본 system prompt 로 띄웠습니다: ${promptFailed}`);
   if (prof.missing) session.notice(`프로필 ${prof.missing} 이 없어 default 로 띄웠습니다`);
+  if (acp && prof.name !== DEFAULT_PROFILE) session.notice(`${acp.label} 세션은 프로필(${prof.name})을 따르지 않습니다 — 에이전트 플러그인·Claude 설정은 Claude·Codex 세션에만 실립니다`);
   if (codex && prof.name !== DEFAULT_PROFILE) session.notice(`Codex 세션은 프로필(${prof.name})의 플러그인 선택만 따릅니다 — 사용자 설정·AGENTS.md·skill 은 그대로 실립니다`);
   if (agentFailed) session.notice(`에이전트 플러그인을 싣지 못했습니다: ${agentFailed}`);
   for (const n of agent?.notes ?? []) session.notice(`에이전트 플러그인을 싣지 못했습니다 — ${n}`);
@@ -373,6 +386,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   async function setInspect(on: boolean) {
     const s = session as ClaudeSession | CodexSession;
     if (on === !!logFile.meta.inspect) return;
+    if (acp) throw new CoreError(ERR.badRequest, `inspect is not supported for ${acp.vendor} sessions`);
     if (s.state !== 'idle' && s.state !== 'starting') throw new CoreError(ERR.badRequest, 'inspect can be switched only while idle');
     if (switching) throw new CoreError(ERR.badRequest, 'inspect is already being switched');
     switching = true;
@@ -549,7 +563,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     },
     'session.setVendor': async (_c, p) => {
       const s = mine(p?.id);
-      if (p.vendor !== 'claude' && p.vendor !== 'codex') throw new CoreError(ERR.badRequest, 'vendor claude|codex');
+      if (p.vendor !== 'claude' && p.vendor !== 'codex' && p.vendor !== 'antigravity') throw new CoreError(ERR.badRequest, 'vendor claude|codex|antigravity');
       // custom provider (ticket slcode-custom-provider) — 프로바이더를 고르면 그 엔진·모델로. 같은 프로바이더 안의 모델은 core 를 다시 띄우지 않는다
       const prov = p.provider ? getProvider(P.dir, p.provider) : null;
       if (p.provider && !prov) throw new CoreError(ERR.badRequest, `no provider ${p.provider}`);
@@ -564,6 +578,8 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       check();
       // 설치돼 있지 않은 codex 로 바꾸면 새 core 의 벤더 기동이 실패해 세션이 닫힌다 — 띄워 보고 못 뜨면 그대로 둔다
       if (p.vendor === 'codex') { const why = await codexRunnable(env); if (why) throw new CoreError(ERR.badRequest, `codex is not available: ${why}`); }
+      const nextAcp = acpVendor(p.vendor);
+      if (nextAcp) { const why = await acpRunnable(nextAcp, env); if (why) throw new CoreError(ERR.badRequest, `${nextAcp.bin} is not available: ${why}`); }
       check(); // 띄워 보는 사이 턴이 들어왔을 수 있다
       // 벤더 세션·모델·effort 는 옛 벤더의 것이다 — 새 벤더 기본으로 (undefined 는 meta 파일에서 빠진다)
       logFile.updateMeta({ vendor: p.vendor, provider: prov?.id, vendorSessionId: null, model, effort: undefined });
@@ -641,13 +657,14 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     },
     'session.plugins': (_c, p) => {
       mine(p?.id);
+      if (acp) return { profile: prof.name, plugins: [], added: [], pending: false };
       const cur = currentBuilds(logFile.meta.agentPlugins ?? {}, P.dir, harness, profileNow(), params, env);
       return { profile: prof.name, plugins: agentLoaded.map((l) => ({ name: l.name, version: l.version, build: l.build, values: l.values, current: cur[l.name] ?? null })), added: Object.keys(cur).filter((n) => !agentLoaded.some((l) => l.name === n)), pending: reloadWanted };
     },
     // 이 세션의 system prompt (ticket slcode-prompt-library) — 새 판 알림·바꾸기는 사이드바. 세션은 스스로 따라가지 않는다(사용자 2026-11-17·18)
     'session.systemPrompt': (_c, p) => {
       mine(p?.id);
-      if (codex) throw new CoreError(ERR.badRequest, 'system prompt is for Claude sessions');
+      if (!claude) throw new CoreError(ERR.badRequest, 'system prompt is for Claude sessions');
       const cur = logFile.meta.prompt ?? null;
       return { current: cur, latest: cur ? latestVersion(P.dir, cur.name) : null, failed: promptFailed, prompts: promptNames(P.dir).map((name) => ({ name, latest: latestVersion(P.dir, name) ?? 0 })) };
     },
@@ -660,13 +677,18 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
         ...(prompt ?? []).filter((t) => t !== SYSTEM_PROMPT_DYNAMIC_BOUNDARY).map((text) => ({ source: 'prompt' as const, text })),
       ];
       const tag = (b: PreviewBlock): PreviewBlock => (b.source === 'prompt' && cur ? { ...b, name: cur.name, version: cur.version } : b);
+      // ACP — 격리한 에이전트를 공식 게이트웨이 설정으로 가짜 게이트웨이에 한 번 돌려 받는다 (acp.captureAcp, 사용자 2026-11-29 B안). 첫 메시지 글이 context
+      if (s instanceof AcpSession) {
+        try { const { system, context } = await s.systemPreview(); return { blocks: labelSystem(system, ours).map(tag), context }; }
+        catch (e) { throw new CoreError(ERR.badRequest, (e as Error).message); }
+      }
       if (s instanceof CodexSession) return { blocks: [{ source: 'vendor', text: null }, ...ours.filter((o) => o.source !== 'prompt' && o.text.trim()).map((o) => ({ source: o.source, text: o.text.trim() }))], context: [] };
       try { const { system, context } = await (s as ClaudeSession).systemPreview(); return { blocks: labelSystem(system, ours).map(tag), context }; }
       catch (e) { throw new CoreError(ERR.badRequest, (e as Error).message); }
     },
     'session.sources': async (_c, p) => {
       const s = mine(p?.id);
-      if (codex) return { supported: false, hooks: [], skills: [], agents: [], memory: [], styles: [] };
+      if (!claude) return { supported: false, hooks: [], skills: [], agents: [], memory: [], styles: [] };
       const ready = [...s.log.all].reverse().find((e) => e.ev.kind === 'session.ready')?.ev as Extract<CoreEventBody, { kind: 'session.ready' }> | undefined;
       const vEnv = { ...env, ...agent?.env, ...load?.env };
       const src: LoadSources = {
@@ -687,7 +709,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     // 바꾸면 세션에 적고 core 를 다시 띄운다(같은 대화를 resume). 턴 중이면 끝난 뒤에 — core.retire 와 같은 길
     'session.setSystemPrompt': (conn, p) => {
       mine(p?.id);
-      if (codex) throw new CoreError(ERR.badRequest, 'system prompt is for Claude sessions');
+      if (!claude) throw new CoreError(ERR.badRequest, 'system prompt is for Claude sessions');
       if (p?.name !== null && typeof p?.name !== 'string') throw new CoreError(ERR.badRequest, 'name must be a prompt name or null');
       const next = p.name === null ? undefined : promptRefOf(p.name, P.dir);
       if (p.name !== null && !next) throw new CoreError(ERR.badRequest, `no system prompt ${p.name}`);
@@ -703,6 +725,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     },
     'session.reloadPlugins': async (_c, p) => {
       const s = mine(p?.id);
+      if (acp) throw new CoreError(ERR.badRequest, `agent plugins are not loaded in ${acp.vendor} sessions`);
       // 다음 턴 전에 — 턴 중이면 그 턴이 끝난 idle 에서
       if (s.state === 'idle' || s.state === 'starting') { await reloadPlugins(); return { deferred: false }; }
       reloadWanted = true;
@@ -810,7 +833,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       const s = mine(p?.id);
       if (!canTeam) throw new CoreError(ERR.teamDisabled, `session ${sid} cannot start teammates (the new-session teammate setting was off, or it is a teammate started with noTeam)`);
       if (typeof p.cwd !== 'string' || !path.isAbsolute(p.cwd)) throw new CoreError(ERR.badRequest, 'cwd must be an absolute folder');
-      if (p.vendor !== undefined && p.vendor !== 'claude' && p.vendor !== 'codex') throw new CoreError(ERR.badRequest, 'vendor claude|codex');
+      if (p.vendor !== undefined && p.vendor !== 'claude' && p.vendor !== 'codex' && p.vendor !== 'antigravity') throw new CoreError(ERR.badRequest, 'vendor claude|codex|antigravity');
       // 빠진 옵션은 teammate 프리셋 값 (사용자 2026-11-08: 모든 옵션은 선택, 없으면 teammate 프리셋)
       const { cut: _cut, ...given } = p.team ?? {};
       const options: TeamOptions = { ...TEAM_PRESETS.teammate, ...given };

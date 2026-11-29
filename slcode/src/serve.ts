@@ -23,7 +23,7 @@ import { BUILD, connectSession, connectSock, diskBuild, PKG, VERSION, type RpcCl
 import { corePaths, readOrCreateToken } from './paths.js';
 import { closedSessions, familySessions, isLoopback, spawnCore } from './live.js';
 import { readSettings, watchSettings, writeSettings } from './settings.js';
-import { CoreError, ERR, FILES, type SessionInfo, type SettingsKind, type SettingsPatch, type UpdateCheck } from './protocol.js';
+import { CoreError, ERR, FILES, type SessionInfo, type SettingsKind, type SettingsPatch, type UpdateCheck, type Vendor } from './protocol.js';
 import { inspectBlocked } from './inspect.js';
 import { forkSession } from './fork.js';
 import { exportBundle } from './bundle.js';
@@ -66,7 +66,7 @@ export type ServeOptions = {
   effort?: string;
   prompt?: string;
   /** 새 세션의 벤더 — 기본 claude. 이어받는 세션은 meta.vendor 를 따른다 */
-  vendor?: 'claude' | 'codex';
+  vendor?: Vendor;
   /** 새 세션의 시작 프로필 — core 로 넘긴다 (CoreOptions) */
   profile?: string;
   /** 새 세션의 env — core 로 넘긴다 (CoreOptions.env, ticket slcode-new-session-env) */

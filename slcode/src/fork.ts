@@ -16,6 +16,7 @@ export async function forkSession(sessionsDir: string, id: string, opts: { seq?:
   const src = EventLog.open(sessionsDir, id);
   if (!src) throw new CoreError(ERR.badRequest, `no session ${id}`);
   const m = src.meta;
+  if (m.vendor === 'antigravity') throw new CoreError(ERR.badRequest, 'fork is not supported for antigravity sessions');
   // 복제 지점 — 턴 끝(turn.end)이나 가져온 표지(session.imported) 중 벤더 지점(uuid)이 있는 것. 되돌려 버린 턴은 벤더 쪽에도 없다
   const evs = unrewound(src.all);
   const marks = evs.filter((e) => (e.ev.kind === 'turn.end' || e.ev.kind === 'session.imported') && e.ev.uuid);

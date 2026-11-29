@@ -13,7 +13,7 @@ const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 /** 권한 모드 — slcode/src/protocol.ts PERMISSION_MODES 와 같다 */
 const PERMISSION_MODES = ['default', 'auto', 'bypassPermissions'];
 /** model 의 공급자 앞머리 → 벤더 (`<공급자>:<모델>`, 사용자 2026-10-24 정식 형식) — slcode/src/cli.ts PROVIDERS 와 같다 */
-const PROVIDERS = { anthropic: 'claude', openai: 'codex' };
+const PROVIDERS = { anthropic: 'claude', openai: 'codex', antigravity: 'antigravity' };
 /** slcode.new --env → NAME=VALUE 목록 (ticket slcode-new-session-env) — slcode/src/base.ts sessionEnv 와 같은 규칙. superlite 동사 인자는 같은 option 을
  *  여러 번 주면 마지막 값만 남겨 한 값에 줄바꿈으로 여러 쌍을 받는다. 배열(option 반복을 모으는 superlite)도 받는다. 카드를 열기 전에 거절한다 */
 function sessionEnv(v) {
@@ -314,8 +314,8 @@ export function activate(api) {
       vendor = provider; model = model.slice(colon + 1);
       if (!model) throw new Error('--model <provider>:<model> needs a model name');
     }
-    // effort 이름 오타는 카드를 열기 전에 거절 — slcode CLI 의 checkNew 와 같은 목록 (Codex 는 모델마다 열려 있어 보지 않는다)
-    if (a.effort !== undefined && vendor !== 'codex' && !CLAUDE_EFFORTS.includes(a.effort)) throw new Error(`unknown effort '${a.effort}' for claude (${CLAUDE_EFFORTS.join('|')})`);
+    // effort 이름 오타는 카드를 열기 전에 거절 — slcode CLI 의 checkNew 와 같은 목록 (Codex·Antigravity 는 모델마다 열려 있어 보지 않는다)
+    if (a.effort !== undefined && vendor !== 'codex' && vendor !== 'antigravity' && !CLAUDE_EFFORTS.includes(a.effort)) throw new Error(`unknown effort '${a.effort}' for claude (${CLAUDE_EFFORTS.join('|')})`);
     if (a.mode !== undefined && !PERMISSION_MODES.includes(a.mode)) throw new Error(`unknown mode '${a.mode}' (${PERMISSION_MODES.join('|')})`);
     const env = sessionEnv(a.env);
     const params = sessionParams(a.param);

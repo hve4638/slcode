@@ -30,7 +30,7 @@ import { createWorktree, removeWorktree, worktreeLoss, type Loss } from './workt
 import { summarize } from './activity.js';
 import { flowText, parseNextArgs } from './flow.js';
 import type { Worktree } from './worktree.js';
-import { CoreError, ERR, FILES, PERMISSION_MODES, TEAM_PRESETS, type ApprovalRequest, type BgTask, type LoggedEvent, type Methods, type SessionInfo } from './protocol.js';
+import { CoreError, ERR, FILES, PERMISSION_MODES, TEAM_PRESETS, type ApprovalRequest, type BgTask, type LoggedEvent, type Methods, type SessionInfo, type Vendor } from './protocol.js';
 
 type Flags = { port?: string; host?: string; stdio?: boolean; vendor?: string; mode?: string; title?: string; model?: string; effort?: string; profile?: string; env?: string[]; param?: string[]; since?: string; tail?: string; turn?: string; dir?: string; raw?: boolean; 'no-inspect'?: boolean; all?: boolean; force?: boolean; json?: boolean; remember?: boolean; from?: string; unset?: string[]; re?: string; timeout?: string; answer?: string; 'no-web'?: boolean; web?: boolean; takeover?: boolean; version?: boolean; help?: boolean; 'from-start'?: boolean; to?: string[]; remove?: boolean; name?: string; options?: string; subagent?: boolean; teammate?: boolean; detached?: boolean; lazy?: boolean; wait?: boolean; agent?: string; cwd?: string; worktree?: string; self?: boolean; key?: string };
 
@@ -43,12 +43,12 @@ const HELP = `usage: slcode [옵션] | slcode <동사> ...   (<s>·<to> 는 세�
   new·resume·continue 는 superlite 터미널 안이면 그 터미널의 deck 에 카드로 연다. superlite 밖이거나 --web 이면 세션(core)을
   띄우고 이 프로세스가 웹을 연다 (Ctrl-C 로 닫는다). 이미 살아 있는 세션이면 그 카드로 가거나 웹 주소를 출력한다.
   --host H·--port N 은 웹으로 열 때 쓴다. --no-web 과는 함께 쓸 수 없고, superlite 안에서는 --web 과 함께 쓴다
-  new [folder] [--web] [--host H] [--port N] [--no-web] [--raw] [--no-inspect] [--mode M] [--title T] [--vendor claude|codex] [--model M] [--effort E] [--profile P] [--env NAME=VALUE ...] [--param|-P NAME=VALUE ...] [--stdio] [-- <첫 프롬프트>]
+  new [folder] [--web] [--host H] [--port N] [--no-web] [--raw] [--no-inspect] [--mode M] [--title T] [--vendor claude|codex|antigravity] [--model M] [--effort E] [--profile P] [--env NAME=VALUE ...] [--param|-P NAME=VALUE ...] [--stdio] [-- <첫 프롬프트>]
                                  새 세션 — 폴더는 꼭 적는다 (지금 폴더는 slcode new .). 바로 대화 화면으로 간다
                                  --profile: 시작 프로필 (생략 시 default, slcode profile list). 세션은 그 이름을 기억해 resume 때도 따른다.
                                  첫 메시지 전에는 대화 화면 가운데에서 바꿀 수 있다
                                  --model·--effort: 새 세션의 모델·effort (생략 시 벤더 기본). Claude effort 는 low|medium|high|xhigh|max.
-                                 --model anthropic:<모델>·openai:<모델> 은 벤더도 고른다 (claude·codex, --vendor 생략 가능)
+                                 --model anthropic:<모델>·openai:<모델>·antigravity:<모델> 은 벤더도 고른다 (claude·codex·antigravity, --vendor 생략 가능)
                                  --mode: 권한 모드 default|auto|bypassPermissions (화면의 승인 요청·자동 승인·전체 액세스), 생략 시 auto
                                  모델에 없는 effort 는 세션에 경고를 남기고 벤더 기본으로 돈다
                                  -- 뒤의 단어들은 첫 프롬프트 — 세션이 뜨자마자 첫 턴으로 들어간다 (예: slcode new -- "$(cat plan.md)")
@@ -239,7 +239,7 @@ if (words[0] === 'team' && flags.agent !== undefined) {
 }
 // --model <공급자>:<모델> 이면 공급자로 벤더를 고른다 (정식 형식, 사용자 2026-10-24 — slcode 에 모델 목록이 없어 모델 이름만으로는 벤더를 모른다).
 // 다른 앞머리·앞머리 없음은 이름 전체가 모델 (Bedrock id 의 ':0' 등). 플러그인 main.js 의 PROVIDERS 와 같다
-const PROVIDERS: Record<string, 'claude' | 'codex'> = { anthropic: 'claude', openai: 'codex' };
+const PROVIDERS: Record<string, Vendor> = { anthropic: 'claude', openai: 'codex', antigravity: 'antigravity' };
 const colon = flags.model?.indexOf(':') ?? -1;
 const provider = colon > 0 && Object.hasOwn(PROVIDERS, flags.model!.slice(0, colon)) ? PROVIDERS[flags.model!.slice(0, colon)] : undefined;
 if (provider) {
@@ -250,6 +250,7 @@ if (provider) {
   // team new 는 앞머리 없는 모델 이름으로도 벤더를 고른다 (사용자 2026-11-08: 모호하지 않으면 모델만). 모르는 이름은 리더의 벤더 (core)
   if (/^(claude-|opus|sonnet|haiku|fable)/i.test(flags.model)) flags.vendor = 'claude';
   else if (/^(gpt-|o\d|codex)/i.test(flags.model)) flags.vendor = 'codex';
+  else if (/^gemini-/i.test(flags.model)) flags.vendor = 'antigravity'; // Gemini 는 Antigravity(agy) 로만 돈다 (ticket slcode-antigravity-vendor)
 }
 // 권한 모드는 셋만 — 메뉴에서 뺀 acceptEdits·plan 도 거절한다 (ticket slcode-permission-modes-three, 사용자 결정 2026-10-23)
 if (flags.mode !== undefined && !(PERMISSION_MODES as readonly string[]).includes(flags.mode)) usage(`unknown mode '${flags.mode}' (${PERMISSION_MODES.join('|')})`);
@@ -390,7 +391,7 @@ async function teamNew(args: string[]): Promise<void> {
   let id: string;
   try {
     ({ id } = await client.request('session.spawnChild', {
-      id: me, cwd, title: flags.name, vendor: flags.vendor as 'claude' | 'codex' | undefined, model: flags.model, effort: flags.effort, mode: flags.mode, profile: flags.profile,
+      id: me, cwd, title: flags.name, vendor: flags.vendor as Vendor | undefined, model: flags.model, effort: flags.effort, mode: flags.mode, profile: flags.profile,
       env: newEnv(), params: newParams(), prompt: flags.wait ? undefined : prompt, team: team as never, ...(def ? { agent: { name: def.name, instructions: def.instructions } } : {}),
       ...(wt ? { worktree: wt } : {}),
     }));
@@ -547,6 +548,7 @@ async function inspectOf(resume: string | undefined): Promise<boolean | undefine
   if (flags['no-inspect']) return false;
   if (resume || !readSettings(P.dir, flags.stdio ? 'superlite' : 'web').inspect) return undefined;
   const { inspectBlocked } = await import('./inspect.js');
+  if (flags.vendor === 'antigravity') return undefined; // inspect 는 Claude·Codex 만 (core 도 끈다)
   const blocked = flags.vendor === 'codex' ? null : inspectBlocked(path.join(P.dir, FILES.inspectBlocked));
   if (blocked) err(`warning: not recording with inspect — it is blocked for this Claude Code (Agent SDK ${blocked})`);
   return !blocked;
@@ -563,10 +565,10 @@ async function serve(opts: { cwd: string; resume?: string }) {
     const inspect = await inspectOf(opts.resume), noTeam = noTeamOf(opts.resume);
     const [{ runEntry }, { serveSession }] = await Promise.all([import('./entry.js'), import('./serve.js')]);
     const h = entry ? await runEntry({
-      dir: flags.dir, ...opts, title: flags.title, raw: flags.raw, inspect, noTeam, permissionMode: flags.mode, model: flags.model, effort: flags.effort, profile: flags.profile, env: newEnv(), params: newParams(), prompt: firstPrompt, vendor: flags.vendor === 'codex' ? 'codex' : 'claude',
+      dir: flags.dir, ...opts, title: flags.title, raw: flags.raw, inspect, noTeam, permissionMode: flags.mode, model: flags.model, effort: flags.effort, profile: flags.profile, env: newEnv(), params: newParams(), prompt: firstPrompt, vendor: flags.vendor === 'codex' || flags.vendor === 'antigravity' ? flags.vendor : 'claude',
       host: flags.host, port: flags.port ? Number(flags.port) : undefined, log: err,
     }) : await serveSession({
-      dir: flags.dir, ...opts, title: flags.title, raw: flags.raw, inspect, noTeam, permissionMode: flags.mode, model: flags.model, effort: flags.effort, profile: flags.profile, env: newEnv(), params: newParams(), prompt: firstPrompt, vendor: flags.vendor === 'codex' ? 'codex' : 'claude',
+      dir: flags.dir, ...opts, title: flags.title, raw: flags.raw, inspect, noTeam, permissionMode: flags.mode, model: flags.model, effort: flags.effort, profile: flags.profile, env: newEnv(), params: newParams(), prompt: firstPrompt, vendor: flags.vendor === 'codex' || flags.vendor === 'antigravity' ? flags.vendor : 'claude',
       fromStart: flags['from-start'], web: !flags['no-web'], host: flags.host, port: flags.port ? Number(flags.port) : undefined, stdio: flags.stdio, log: err,
       // superlite 서비스(serviceStart web)면 데몬이 정한 웹 소켓 주소 (ticket plugin-service-web)
       webSock: flags.stdio ? process.env.SUPERLITE_SERVICE_WEB || undefined : undefined,
@@ -683,7 +685,8 @@ async function checkNew(): Promise<void> {
   if (flags.profile !== undefined && !getProfile(flags.profile, P.dir)) usage(`no profile '${flags.profile}' (${listProfiles(P.dir).map((r) => r.name).join('|')})`);
   try { newEnv(); newParams(); } catch (e) { usage((e as Error).message); }
   if (flags.effort === undefined) return;
-  if (!flags.effort || (flags.vendor !== 'codex' && !CLAUDE_EFFORTS.includes(flags.effort))) {
+  // Codex·Antigravity 는 effort 이름이 모델마다 열려 있다 — 모델에 없는 값은 벤더가 뜬 뒤 알리고 벤더 기본으로
+  if (!flags.effort || (flags.vendor !== 'codex' && flags.vendor !== 'antigravity' && !CLAUDE_EFFORTS.includes(flags.effort))) {
     usage(`unknown effort '${flags.effort}' for ${flags.vendor === 'codex' ? 'codex' : 'claude'}${flags.vendor === 'codex' ? '' : ` (${CLAUDE_EFFORTS.join('|')})`}`);
   }
 }

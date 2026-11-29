@@ -34,7 +34,7 @@ export const FILES = {
   providers: 'providers.json',
 } as const;
 
-export type Vendor = 'claude' | 'codex';
+export type Vendor = 'claude' | 'codex' | 'antigravity';
 
 /** 권한 모드 — 화면 이름 승인 요청·자동 승인·전체 액세스. acceptEdits·plan 은 뺐다: 옛 세션은 core 가 resume 때 auto 로 고쳐 쓴다 (ticket slcode-permission-modes-three) */
 export const PERMISSION_MODES = ['default', 'auto', 'bypassPermissions'] as const;

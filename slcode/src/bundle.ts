@@ -32,6 +32,7 @@ function walk(dir: string, base: string): string[] {
 
 export function exportBundle(log: EventLog, stateDir: string, file: string): Exported {
   const m = log.meta;
+  if (m.vendor === 'antigravity') throw new Error('session files are not supported for antigravity sessions');
   let vendor: Bundle['vendor'] = null;
   if (m.vendorSessionId) {
     const found = findVendorSession(m.vendorSessionId, m.vendor);

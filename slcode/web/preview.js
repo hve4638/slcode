@@ -114,6 +114,7 @@ export function previewDialog(h, rpc, get) {
   }
   // 첫 메시지 줄의 출처 — output style 은 이름 앞의 플러그인, MCP 안내는 그 서버의 출처, 나머지는 Claude Code 가 쓴 글
   function ctxTag(g, x) {
+    if (g.vendor === 'antigravity') return 'Antigravity'; // agy 가 첫 메시지를 감싸는 글 (ticket slcode-antigravity-vendor)
     if (x.server) { const m = g.mcp.find((y) => y.name === x.server); return m ? mcpTag(g, m) : ORIGIN.other; }
     const style = /^Output Style: (.+)$/.exec(x.nm)?.[1];
     if (!style) return ORIGIN.builtin;
@@ -128,8 +129,8 @@ export function previewDialog(h, rpc, get) {
   /** 지시문 — system prompt 조각, 그 뒤 첫 메시지에 Claude Code 가 붙인 글 */
   function promptItems(g) {
     const { vendor } = g;
-    const label = (b) => ({ vendor: vendor === 'codex' ? 'Codex 기본' : 'Claude Code 기본', prompt: `프로필 프롬프트 ${b.name ?? ''}${b.version ? ` v${b.version}` : ''}`, slcode: 'slcode 지시', team: '팀 지시', plugin: '에이전트 플러그인 지시문' }[b.source] ?? b.source);
-    const tag = (b) => ({ vendor: vendor === 'codex' ? 'Codex' : 'Claude Code', prompt: '프로필', slcode: 'slcode', team: 'slcode', plugin: '에이전트 플러그인' }[b.source]);
+    const label = (b) => ({ vendor: vendor === 'codex' ? 'Codex 기본' : vendor === 'antigravity' ? 'Antigravity 기본' : 'Claude Code 기본', prompt: `프로필 프롬프트 ${b.name ?? ''}${b.version ? ` v${b.version}` : ''}`, slcode: 'slcode 지시', team: '팀 지시', plugin: '에이전트 플러그인 지시문' }[b.source] ?? b.source);
+    const tag = (b) => ({ vendor: vendor === 'codex' ? 'Codex' : vendor === 'antigravity' ? 'Antigravity' : 'Claude Code', prompt: '프로필', slcode: 'slcode', team: 'slcode', plugin: '에이전트 플러그인' }[b.source]);
     // 벤더 글은 잇닿은 것을 한 줄로 — 과금 표지·정체성 한 줄·정적·동적 블록은 누구 세션이든 같다
     const merge = (blocks) => blocks.reduce((a, b) => { const l = a.at(-1); if (l?.source === 'vendor' && b.source === 'vendor' && l.text != null && b.text != null) l.text += `\n\n${b.text}`; else a.push({ ...b }); return a; }, []);
     // 조각 하나를 맨 윗단 머리글(# …, 코드 울타리 안은 빼고)마다 한 줄로 — 첫 머리글 앞의 글은 머리글이 있으면 '첫머리', 없으면 조각 이름
@@ -153,15 +154,15 @@ export function previewDialog(h, rpc, get) {
       // 프로필 프롬프트를 쓰는 세션이면 그 첫 줄의 정보에 새 판 적용·바꾸기(app.js 의 조각) — 무엇을 쓰는지는 꼬리표가 보인다, 벤더 기본이면 두지 않는다 (사용자 2026-11-26)
       return [...bs.flatMap((b, i) => split(b).map((x, j) => it(b.source === 'prompt' && j === 0 ? 'sp' : `b${i}.${j}`, x.nm, tag(b), () => [
         b.source === 'prompt' && j === 0 ? g.parts.prompt() : null,
-        x.text == null ? empty('Codex 가 넣는 기본 지시문은 볼 수 없습니다') : pre(x.text)], { side: x.text == null ? null : kchars(x.text.length), text: x.text }))),
-        ...(ctx.length ? [{ sec: '첫 메시지' }, ...ctx] : [])];
-    }, vendor === 'codex' ? '불러오는 중…' : '불러오는 중… Claude Code 를 한 번 돌려 받습니다 (요금 없음)')];
+        x.text == null ? empty(`${vendor === 'antigravity' ? 'Antigravity' : 'Codex'} 가 넣는 기본 지시문은 볼 수 없습니다`) : pre(x.text)], { side: x.text == null ? null : kchars(x.text.length), text: x.text }))),
+        ...(ctx.length ? [{ sec: '첫 메시지', ...(vendor === 'antigravity' ? { note: '첫 사용자 메시지를 agy 가 감싸는 글' } : {}) }, ...ctx] : [])];
+    }, vendor === 'codex' ? '불러오는 중…' : vendor === 'antigravity' ? '불러오는 중… agy 를 격리 폴더에서 가짜 게이트웨이로 한 번 돌려 받습니다 (요금 없음, 내 ~/.gemini 설정은 빠짐)' : '불러오는 중… Claude Code 를 한 번 돌려 받습니다 (요금 없음)')];
     return out;
   }
 
   /** AGENTS.md — Claude Code 가 첫 메시지에 원문 그대로 붙이는 지시 파일(CLAUDE.md, @ 로 부른 파일), 붙는 순서대로 */
   function memoryItems(g) {
-    if (g.vendor === 'codex') return [empty('Codex 세션은 지시 파일 목록을 보이지 않습니다')];
+    if (g.vendor === 'codex' || g.vendor === 'antigravity') return [empty(`${g.vendor === 'codex' ? 'Codex' : 'Antigravity'} 세션은 지시 파일 목록을 보이지 않습니다`)];
     return wait(src, (s) => (!s.memory.length ? [empty(g.ready ? '없음' : '첫 턴 뒤')]
       : s.memory.map((m) => it(`m${m.path}`, m.path.split('/').pop(), tagOf(m.source), () => [kv([['위치', h('code', {}, m.path)], ['출처', tagOf(m.source)]]), fileBody(m.path)],
         { side: home(dirOf(m.path)), text: () => files.get(m.path)?.text }))));
@@ -258,7 +259,7 @@ export function previewDialog(h, rpc, get) {
     for (const x of rows.length ? shown : []) {
       if (x.sec) grp = x.sec;
       if (grp !== curGrp || (!stack && x !== cur)) continue;
-      if (x.sec) { out.push(h('div', { class: 'gh' }, h('b', {}, x.sec), h('span', {}, GROUP_NOTE[x.sec] ?? ''))); box = null; }
+      if (x.sec) { out.push(h('div', { class: 'gh' }, h('b', {}, x.sec), h('span', {}, x.note ?? GROUP_NOTE[x.sec] ?? ''))); box = null; }
       else if (x.k != null) {
         if (!box) out.push(box = h('div', { class: 'grp' }));
         const text = typeof x.text === 'function' ? x.text() : x.text;

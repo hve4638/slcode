@@ -691,6 +691,7 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .side .top .row .v { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .acf .side .top .row > svg.lg { stroke: none; fill: #D97757; }
 .acf .side .top .row > svg.lg.codex { fill: var(--acf-muted); }
+.acf .side .top .row > svg.lg.antigravity { fill: var(--acf-muted); }
 .acf .side .top .row button.ico { margin-left: auto; width: 20px; height: 20px; flex: none; padding: 0; border: 0; background: transparent; color: var(--acf-muted); border-radius: 6px; display: grid; place-items: center; opacity: 0; }
 .acf .side .top .row:hover button.ico, .acf .side .top .row button.ico:focus-visible { opacity: 1; }
 .acf .side .top .row button.ico:hover { background: var(--acf-soft); color: var(--acf-fg); }
@@ -1376,6 +1377,7 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .vi .lg { width: 16px; height: 16px; }
 .acf .lg.claude { fill: #D97757; }
 .acf .lg.codex { fill: var(--acf-fg); }
+.acf .lg.antigravity { fill: #4f8df5; }
 .acf .r.off .vi .lg { opacity: .45; }
 .acf .vi .bd { position: absolute; right: -3px; bottom: -3px; width: 7px; height: 7px; border-radius: 50%; border: 2px solid var(--acf-panel); box-sizing: content-box; }
 .acf .vi .bd.work { background: var(--acf-accent); animation: acf-blink 1.2s ease-in-out infinite; }

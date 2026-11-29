@@ -32,7 +32,7 @@ A flow is a procedure of nodes in .slcode/flows/<name>/FLOW.yaml. When the user 
 /** 팀 지시 (ticket slcode-team-agent, 사용자 결정 2026-11-07~08) — SLCODE_PROMPT 뒤에 붙인다. link 팀원은 리더와 켜진 옵션을, 팀원을 만들 수 있는 세션(team)은
  *  만드는 법과 돌아오는 메시지 꼴을 받는다. tools 면(Claude) subagent 는 MCP 도구(teamTools.ts)로, 아니면(Codex) CLI 로. 둘 다 아니면 빈 문자열. 메시지의 kind 는 core.ts 가 보내는 것과 같다.
  *  에이전트 정의(teamAgents.ts, 사용자 2026-11-09): agent 면 그 본문을 싣고, 만들 수 있는 세션에 agents 가 있으면 이름·설명을 늘어놓는다 */
-export function familyPrompt(o: { team: boolean; leader: string | null; options: TeamOptions | null; tools: boolean; agent?: TeamAgent | null; agents?: { name: string; description: string }[]; worktree?: Worktree | null; parentBranch?: string | null }): string {
+export function familyPrompt(o: { team: boolean; leader: string | null; options: TeamOptions | null; tools: boolean; agent?: TeamAgent | null; agents?: { name: string; description: string }[]; worktree?: Worktree | null; parentBranch?: string | null; /** 모델이 보는 Subagent 도구 이름 — Claude 는 mcp__slcode__Subagent, ACP(agy) 는 mcp_slcode_Subagent */ subagentTool?: string }): string {
   const parts: string[] = [];
   const t = o.options;
   if (o.leader && t) parts.push([
@@ -58,7 +58,7 @@ export function familyPrompt(o: { team: boolean; leader: string | null; options:
   if (o.agent?.instructions) parts.push(`# slcode agent: ${o.agent.name}\n${o.agent.instructions}`);
   if (!o.team) return parts.join('\n\n');
   const subagent = o.tools
-    ? `Use the Subagent tool (mcp__slcode__Subagent) to hand a task to a subagent: a separate slcode session, with its own agent and model, that does the task and returns its final answer as the tool result. Set run_in_background to get the answer later as a message instead. It closes after it answers; ContinueSubagent gives it more work with its context. Launch several in one message to run them in parallel. It cannot ask the user questions or start teammates.`
+    ? `Use the Subagent tool (${o.subagentTool ?? 'mcp__slcode__Subagent'}) to hand a task to a subagent: a separate slcode session, with its own agent and model, that does the task and returns its final answer as the tool result. Set run_in_background to get the answer later as a message instead. It closes after it answers; ContinueSubagent gives it more work with its context. Launch several in one message to run them in parallel. It cannot ask the user questions or start teammates.`
     : `To hand a task to a subagent, run \`slcode team new [--cwd <folder>] --subagent --wait -- <instructions>\`: a separate slcode session, with its own agent and model, that does the task. The command waits and prints its final answer. Without --wait it prints the subagent id at once and the answer comes back later as a message. It closes after it answers; \`slcode prompt <id> --wait -- <text>\` gives it more work with its context. It cannot ask the user questions or start teammates.`;
   parts.push(`# slcode subagents and teammates
 ${subagent}

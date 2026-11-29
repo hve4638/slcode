@@ -1,0 +1,69 @@
+import { ApprovalRequest, Attachment, Limits, Vendor } from './protocol'
+import { AgentSession } from './base'
+import { EventLog } from './eventLog'
+import { SLCODE_PROMPT } from './prompt'
+
+role: 공용 ACP(Agent Client Protocol) 어댑터 (ticket slcode-antigravity-vendor, 사용자 결정 2026-11-24 길 A, 조사 ws docs/report/slcode-gemini-antigravity-research.md) — 세션 하나 = ACP 에이전트 자식 프로세스 하나, stdio 위 JSON-RPC 줄 단위(codex.ts 와 같은 틀). 벤더마다 다른 것은 AcpVendor 설정 하나(실행 파일·인자·테스트용 env 이름·이름표·limits 읽기)로 넘긴다 — 첫 벤더는 antigravity(`agy acp`, 사용자가 설치·로그인한 PATH 의 agy 를 그대로 쓰고 내려받지 않는다). 나중의 gemini --acp·cursor-agent acp·grok 은 설정을 더하고 실제로 돌려 고칠 것을 확인한 뒤 넣는다. 열기: initialize(protocolVersion 1, clientInfo {name: 'slcode'}, clientCapabilities 의 fs 읽기·쓰기·terminal 모두 false) → session/new {cwd, mcpServers} 또는 meta.vendorSessionId 가 있으면 session/resume {sessionId, cwd, mcpServers}(session/load 는 지난 도구 호출을 다시 재생해서 쓰지 않는다, t3code 기록). resume 이 없다고 답하면 session/new 로 대체하고 meta 의 죽은 id 를 비운다(지난 턴이 있던 세션이면 notice). 로그인은 사용자의 agy 로그인을 그대로 쓴다 — authenticate 로 로그인 흐름을 열지 않는다; 로그인 필요(ACP 오류 -32000)는 열기에서는 notice + turn.end errorKind 'auth', 턴에서는 turn.end errorKind 'auth' 로만 알린다. slcode 고정 지시(SLCODE_PROMPT)·팀 지시는 initialize 응답이 _meta.antigravity.systemPrompt.append 를 광고하면 새 대화의 session/new _meta.antigravity.systemPrompt.append 로(resume 에는 넣지 않는다 — Codex 와 같다). slcode 도구는 session/new·resume 의 mcpServers 에 stdio 서버 slcode(mcpMain — 이 판의 dist/mcpMain.js 를 이 node 로)로 넣는다: 팀원 도구(Subagent·ContinueSubagent, 팀원을 만들 수 있는 세션만)·BackgroundRun·BackgroundStop·FlowNext. 모델은 mcp_slcode_<도구> 로 본다. 알림 session/update → 이벤트: agent_message_chunk→text.delta, agent_thought_chunk→thinking.delta, tool_call→tool.start(toolUseId 는 toolCallId, 이름은 Claude 어휘에 가깝게: agy 의 name 이 mcp_<서버>_<도구> 면 mcp:<서버>/<도구>, 아니면 kind 로 execute→Bash(input.command 는 rawInput.CommandLine), edit·delete·move→Edit, read→Read, search→Grep, fetch→WebFetch, 그 밖은 agy 의 name 또는 title; input 은 rawInput 에 command·file_path 를 덧붙인 것), tool_call_update 의 completed·failed→tool.end(ok 는 completed 이고 rawOutput.exit_code 가 없거나 0, summary 는 content 의 글 또는 rawOutput.output 에서 agy 가 앞에 붙인 Created At·Completed At 줄을 뗀 것, 없으면 빈 글 — agy 는 MCP 도구 결과를 싣지 않는다, 2026-11-27·29 실측), usage_update→컨텍스트(used/size), available_commands_update→commands, config_option_update·current_mode_update→모델·effort·모드 사본. session/prompt 의 응답이 턴 끝이다 → turn.end(ok 는 stopReason 이 end_turn·max_tokens·max_turn_requests, interrupted 는 cancelled, usage 는 응답 usage 의 inputTokens·outputTokens·cachedReadTokens, costUsd 는 구독이라 null). 서버→클라이언트 요청 session/request_permission → approval.requested(toolCallId 가 interaction_ 으로 시작하면 AskUserQuestion 꼴 질문 카드 — 선택지가 options), 답은 {outcome: {outcome: 'selected', optionId}}: allow→allow_once(remember 면 allow_always 가 있으면 그것), deny→reject_once, 취소→{outcome: 'cancelled'}. 그 밖의 서버 요청(fs·terminal)은 능력을 끄고 열었으므로 오류로 답한다. 권한 모드: default→에이전트 mode default(도구마다 묻는다), auto→에이전트 자체 mode auto, bypassPermissions→mode default 에 slcode 가 모든 승인 요청을 자동 허락(agy 는 ACP 에서 yolo 를 거부한다, t3code 기록). 모드는 initialize·session/new 가 광고한 길로 바꾼다 — modes 면 session/set_mode, 아니면 configOption mode 를 session/set_config_option. slcode 도구 중 Claude 가 묻지 않는 것(팀원 도구·BackgroundStop·FlowNext)은 모드와 상관없이 자동 허락. 모델·effort: session/new·resume 응답의 configOptions 의 model(선택지 그대로 — 목록은 서버가 정해 고정하지 않는다)과 thought_level(지금 모델에만 온다), setModel·setEffort 는 session/set_config_option(바로 적용) 뒤 meta 에. 기동 때 meta.model·effort 가 있으면 열고 나서 건다(없는 값이면 notice 후 벤더 기본). interrupt 는 턴이 도는 동안에만 session/cancel(턴 뒤 cancel 은 실행 중 명령까지 죽인다, t3code 기록) + 대기 승인 cancelled. 턴 중 send 는 큐에 넣어 턴 끝 뒤 다음 session/prompt(Codex 와 같은 겉모습). limits 는 AcpVendor.limits(antigravity 는 `agy -p /usage --output-format json --print-timeout 20s` — 모델 턴을 쓰지 않는다, 한 번 약 6초)를 이 프로세스에서 10분에 한 번까지만 부르고 그사이엔 사본을 답한다 — 사본이 없거나 낡았으면 뒤에서 새로 받고 지금은 있는 것(없으면 null)을 돌려준다. rewind·fork·import·reconnectMcp 는 미지원 오류, sources 는 null, mcp 는 빈 배열
+
+type AcpVendor
+type AcpMcpServer
+type AcpOptions
+export fn acpTool(u) {
+  role: 도구 하나(tool_call·tool_call_update·request_permission 의 toolCall) → 화면 이름·입력 — 위 role 의 tool_call 대응. 실시간 알림과 승인 요청이 같이 쓴다
+}
+export fn acpToolResult(u) {
+  role: 끝난 도구의 ok·결과 한 줄 — 위 role 의 tool_call_update 대응
+}
+export val ANTIGRAVITY
+export fn captureAcp(v, o) -> AcpCapture {
+  role: 세션 구성 창의 system prompt (사용자 2026-11-29 B안 — inspect 를 제한적으로: 실제 트래픽은 건드리지 않고 요청 모양만). 격리 HOME·--gemini-dir(사용자 로그인·~/.gemini 를 보지 않는다, 사용자 env 도 넘기지 않는다 — PATH·LANG 만)의 에이전트를 Google 공식 Enterprise Gateway 설정(AGY_LLM_GATEWAY_URL·API_KEY·MODELS — 게이트웨이와 Google 로그인은 함께 쓰지 않는다)으로 이 프로세스의 가짜 게이트웨이(genai 형식, 127.0.0.1 임의 포트)에 돌린다. initialize → session/new(같은 append·slcode MCP) → session/prompt 'x'. 가짜 게이트웨이는 요청을 받기만 하고 503 으로 답한다(삼킨다) — Google 트래픽·토큰·요금 없음. 도구가 실린 요청(본 요청 — 제목 짓기 곁 요청은 도구가 없다)이 오면 systemInstruction 글들·contents 글들·도구 이름을 돌려주고 곧바로 내린다, 격리 폴더는 지운다. 30초 안에 오지 않거나 먼저 죽으면 오류. agy 1.5.20 실측(2026-11-29): http 주소를 받고, session/new 0.3초 뒤 본 요청이 바로 온다. 사용자 수준 설정(~/.gemini 의 GEMINI.md·skill)은 빠지고, 게이트웨이 모드라 구독 모드와 다를 수 있다
+}
+type AcpCapture
+export fn acpVendor(vendor) -> AcpVendor? {
+  role: 벤더 이름 → ACP 설정 (지금은 antigravity 하나), ACP 벤더가 아니면 null
+}
+export fn acpRunnable(v, env) -> Text? {
+  role: 그 ACP 실행 파일(테스트 env 또는 PATH 의 agy)이 뜨는지 띄워 보고 곧바로 내린다 — 뜨면 null, 못 뜨면 사유. session.setVendor 가 antigravity 로 가기 전에 본다(codexRunnable 과 같다)
+}
+export fn agyUsageLimits(json) -> Limits {
+  role: `agy -p /usage --output-format json` 출력(command.data.groups — 묶음마다 description 에 든 모델 표시 이름들과 buckets {window 5h|weekly, remaining_fraction, reset_time}, agy 1.5.16 실측 2026-11-29) → Limits. 지금 모델의 표시 이름이 든 묶음(못 찾으면 첫 묶음)의 5h 를 fiveHour, weekly 를 sevenDay 로 — pct 는 쓴 비율 (1 - remaining_fraction)*100, reset_time 이 1970 이면 resetsAt null. scoped 는 빈 배열. 모양을 모르면 null
+}
+export class AcpSession {
+  role: AgentSession 구현 — 자식 프로세스 수명 = 세션 수명. 옵션 mcpServers 는 session/new·resume 에 넣을 stdio 서버 목록, autoAllow 는 모드와 상관없이 허락할 도구 이름(mcp_<서버>_<도구>), family 는 팀 지시
+  export fn send(text, origin, attachments) {
+    role: turn.start 뒤 session/prompt — 글은 text 블록, 이미지는 image 블록(base64), 그 밖 첨부는 본문 인라인. 턴 중이면 큐
+  }
+  export fn models() {
+    role: configOptions 의 model 선택지 → {value, displayName, description, efforts: 지금 모델이면 thought_level 선택지}
+  }
+  export fn setModel(model) {
+    role: session/set_config_option model 뒤 meta. 돌아온 configOptions 로 사본을 바꾼다
+  }
+  export fn setEffort(effort) {
+    role: session/set_config_option thought_level 뒤 meta
+  }
+  export fn setMode(mode) {
+    role: 에이전트 모드를 바꾸고(bypass 는 default) meta.permissionMode 에 남긴다
+  }
+  export fn commands() {
+    role: available_commands_update 로 받은 에이전트 슬래시 명령 — 화면은 / 목록에 agy 꼬리표를 달아 보이고 /fork 는 뺀다, 쳐서 보내면 글 그대로 session/prompt 로 가 에이전트가 처리한다 (사용자 2026-11-29 C안). 결과가 오지 않는 MCP 도구의 성공 카드는 화면이 결과 칸을 그리지 않는다 (B안)
+  }
+  export fn systemPreview() -> AcpCapture {
+    role: captureAcp 를 지금 모델마다 한 번 — 같은 모델이면 지난 것, 실패면 다음에 다시. core 의 session.promptPreview 가 labelSystem 으로 출처를 나눈다(Claude 와 같은 창)
+  }
+  export fn limits() {
+    role: 위 role 의 10분 사본
+  }
+  export fn context() {
+    role: 마지막 usage_update 의 used / size
+  }
+  export fn interrupt() {
+    role: 턴이 돌 때만 session/cancel + 대기 승인 cancelled
+  }
+  export fn approve(requestId, decision, opts) -> Bool {
+    role: 대기 중인 request_permission 에 답한다. deny 에 interrupt 면 cancelled 로 답하고 턴을 멈춘다. 질문 카드는 고른 선택지 label 의 optionId 로
+  }
+  export fn close(reason, quiet) {
+    role: 진행 턴이 있으면 session/cancel(2초 상한) → stdio 를 닫고 프로세스 종료 → session.exit·exited (quiet 면 남기지 않는다 — core 교체)
+  }
+}
