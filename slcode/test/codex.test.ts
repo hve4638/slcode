@@ -293,6 +293,8 @@ test('codex: 비용은 가격표로 추정한 누계 — 표에 없는 모델은
   assert.equal(estimateCostUsd(null, { inputTokens: 1000 }), null);
   // terra: 새 입력 50만 × $2 + 캐시 읽기 50만 × $0.2 + 출력 10만 × $12
   assert.ok(Math.abs(estimateCostUsd('gpt-5.6-terra', { inputTokens: 1_000_000, cachedInputTokens: 500_000, outputTokens: 100_000 })! - 2.3) < 1e-9);
+  // sol 정가(2026-11-30 할인 종료 뒤): 새 입력 50만 × $5 + 캐시 읽기 50만 × $0.5 + 출력 10만 × $30 (ticket slcode-codex-price-after-discount)
+  assert.ok(Math.abs(estimateCostUsd('gpt-5.6-sol', { inputTokens: 1_000_000, cachedInputTokens: 500_000, outputTokens: 100_000 })! - 5.75) < 1e-9);
   process.env.SLCODE_GRACE_SECS = '1';
   process.env.SLCODE_CODEX_BIN = `${process.execPath} ${FAKE}`;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'slcode-codex-'));

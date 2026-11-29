@@ -29,10 +29,10 @@ export type CodexOptions = {
   family?: string;
 };
 
-/** Codex 는 비용을 주지 않는다 — 공식 가격표(USD / 1M 토큰: 입력·캐시 입력·출력, developers.openai.com 2026-10-09)로 추정한다.
+/** Codex 는 비용을 주지 않는다 — 공식 가격표(USD / 1M 토큰: 입력·캐시 입력·출력, developers.openai.com 2026-11-29 대조, gpt-5.6-sol 은 2026-11-30 할인 종료 뒤의 정가: ticket slcode-codex-price-after-discount)로 추정한다.
  *  캐시 쓰기는 입력의 1.25배. 272K 넘는 요청의 할증(입력 2배·출력 1.5배)은 요청 단위라 셈하지 않는다. 표에 없는 모델은 null */
 const PRICES: Record<string, [number, number, number]> = {
-  'gpt-5.6-sol': [4, 0.4, 20], // 2026-11-21 까지 할인가
+  'gpt-5.6-sol': [5, 0.5, 30],
   'gpt-5.6-terra': [2, 0.2, 12],
   'gpt-5.6-luna': [0.2, 0.02, 1.2],
   'gpt-5.5': [5, 0.5, 30],
