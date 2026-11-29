@@ -493,9 +493,13 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .composer .stat .ring { width: 16px; height: 16px; flex: none; display: block; overflow: visible; }
 .acf .composer .stat .ring circle { fill: none; stroke-width: 1.25; }
 .acf .composer .stat .ring .rt { stroke: color-mix(in srgb, var(--acf-muted) 30%, transparent); }
-.acf .composer .stat .ring .rf { stroke: var(--acf-accent); }
-.acf .composer .stat .ring .rf.warn { stroke: var(--acf-warn); }
-.acf .composer .stat .ring .rf.hot { stroke: var(--acf-err); }
+.acf .composer .stat .ring .rf { --rf: var(--acf-accent); stroke: var(--rf); }
+.acf .composer .stat .ring .rf.warn { --rf: var(--acf-warn); }
+.acf .composer .stat .ring .rf.hot { --rf: var(--acf-err); }
+/* Fable 몫 — F 고리와 1w 고리의 앞부분. 명도를 낮추고 채도를 올린다(사용자 2026-11-29 C안), 단계 색(노랑·빨강)도 같은 식으로.
+   F 고리에 올리면 1w 안의 몫만 한 단계 더 (ticket slcode-fable-limit-ring) */
+.acf .composer .stat .ring .rf.deep { stroke: oklch(from var(--rf) calc(l - 0.1) calc(c * 1.25) h); }
+.acf .composer .stat .lim:has(.track.fable:hover) .track.week .rf.deep { stroke: oklch(from var(--rf) calc(l - 0.2) calc(c * 1.5) h); }
 .acf .composer .stat .ring text { font: 500 8px var(--acf-sans); fill: color-mix(in srgb, var(--acf-fg) 60%, var(--acf-muted)); }
 .acf .composer .stat .v { position: absolute; bottom: calc(100% + 4px); left: 50%; transform: translateX(-50%); padding: 1px 7px; border: 1px solid var(--acf-line); border-radius: 6px; background: var(--acf-panel); color: var(--acf-fg); box-shadow: 0 2px 8px var(--acf-shadow); white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .12s; z-index: 1; }
 .acf .composer .stat .v.rows { display: grid; grid-template-columns: auto auto auto; column-gap: 10px; padding: 4px 9px; } /* 한도 툴팁 — 5h·1w·모델별 한도를 한 줄씩: 이름·%·남은 시간 */

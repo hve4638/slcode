@@ -1267,23 +1267,31 @@ export function mountAgentFront(root, transport, opts = {}) {
   // 폴더는 올리면 전체 경로 복사, repo 는 git 안일 때만. 모르는 리밋·context 는 뺀다. % 는 올리면 작은 툴팁으로 (사용자 2026-09-30).
   // 리밋은 원 안에 5h·1w 를 쓰고 둘레 고리를 12시부터 시계 방향으로 쓴 양만큼 채운다, 60% 이상 노랑·90% 이상 빨강 (ticket slcode-plan-limit-ring, 사용자 2026-11-12 A1안)
   // 모델별 주간 한도(Fable 등)는 지금 모델에 걸린 것만 1w 고리 바로 뒤에 첫 글자 고리로 붙이고, 남은 시간은 그 묶음 뒤에 1w 것 하나 — (1w)(F) 6d4h, 초기화가 1w 와 같다(2026-11-13 실측). 툴팁은 한도 묶음 전체에 하나 — 5h·1w·모델별 한도를 한 줄씩(이름·%·남은 시간), 지금 모델 것은 굵게 (ticket slcode-limit-ring-order, 사용자 2026-11-26; 앞은 slcode-model-scoped-limits 2026-11-13 B안)
+  // Fable 한도는 1w 의 절반 크기다 — Fable 100% = 1w 50%. 1w 고리 안 Fable 몫 = Fable % × 0.5 를 12시부터 진한 색으로 먼저, F 고리도 그 색. F 고리에 올리면 1w 안의 몫만 한 단계 더 진하게 (ticket slcode-fable-limit-ring, 사용자 2026-11-29).
+  // 0.5 는 usage 응답의 weekly_scoped_shares[].allowance_percent_of_weekly(50, 2026-11-13 실측)와 같다. 그 칸은 SDK 타입 밖이라 읽지 않는다 (ticket slcode-model-scoped-limits)
+  const FABLE_SHARE = 0.5;
+  const isFable = (s) => /fable/i.test(s.name);
   function renderStat() {
     const cwd = info?.cwd ?? ready?.cwd ?? '';
-    const ring = (label, pct) => {
+    // deep = 12시부터 진한 색으로 먼저 칠할 양(%), 나머지는 보통 색으로 잇는다. 단계(노랑·빨강)는 고리 전체의 % 로 정한다
+    const ring = (label, pct, deep = 0) => {
       const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('class', 'ring'); s.setAttribute('viewBox', '0 0 16 16');
       const level = pct >= 90 ? ' hot' : pct >= 60 ? ' warn' : '';
-      s.innerHTML = `<circle class="rt" cx="8" cy="8" r="7.375"/><circle class="rf${level}" cx="8" cy="8" r="7.375" pathLength="100" stroke-dasharray="${Math.min(100, pct ?? 0)} 100" transform="rotate(-90 8 8)"/><text x="8" y="10.9" text-anchor="middle">${label}</text>`;
+      const p = Math.min(100, pct ?? 0), d = Math.min(p, deep ?? 0);
+      const arc = (cls, from, len) => `<circle class="rf${cls}${level}" cx="8" cy="8" r="7.375" pathLength="100" stroke-dasharray="${len} 100" stroke-dashoffset="${-from}" transform="rotate(-90 8 8)"/>`;
+      s.innerHTML = `<circle class="rt" cx="8" cy="8" r="7.375"/>${d > 0 ? arc(' deep', 0, d) : ''}${arc('', d, p - d)}<text x="8" y="10.9" text-anchor="middle">${label}</text>`;
       return s;
     };
     const pct = (w) => (w.pct != null ? `${Math.round(w.pct)}%` : '—');
-    const track = (label, w) => h('span', { class: 'track' }, ring(label, w.pct));
+    const track = (label, w, deep, cls = '') => h('span', { class: `track${cls}` }, ring(label, w.pct, deep));
     const lim = (w, ...tracks) => w && h('span', { class: 'lim' }, ...tracks, h('span', {}, fmtReset(w.resetsAt)));
     const scoped = status?.limits?.scoped ?? []; // 옛 core 엔 없다
     const mine = scoped.filter((s) => modelKey.includes(s.name.toLowerCase()));
     const week = status?.limits?.sevenDay;
     const grp = (name, ...kids) => h('span', { class: 'grp' }, icon(name), ...kids);
     const five = status?.limits?.fiveHour;
-    const lims = [lim(five, five && track('5h', five)), lim(week ?? mine[0], week && track('1w', week), ...mine.map((s) => track(s.name.slice(0, 1), s)))].filter(Boolean);
+    const fable = scoped.find(isFable); // 지금 모델이 Fable 이 아니어도 1w 안의 몫은 칠한다
+    const lims = [lim(five, five && track('5h', five)), lim(week ?? mine[0], week && track('1w', week, (fable?.pct ?? 0) * FABLE_SHARE, ' week'), ...mine.map((s) => (isFable(s) ? track(s.name.slice(0, 1), s, s.pct, ' fable') : track(s.name.slice(0, 1), s))))].filter(Boolean);
     const limTip = h('span', { class: 'v rows' }, [['5h', five], ['1w', week], ...scoped.map((s) => [s.name, s])].filter(([, w]) => w).flatMap(([k, w]) => [h('span', { class: mine.includes(w) ? 'cur' : '' }, k), h('span', {}, pct(w)), h('span', {}, fmtReset(w.resetsAt))]));
     const ctx = status?.context;
     // 비용에 올리면 총 소모 토큰 — 리밋처럼 작은 툴팁 (사용자 2026-10-13). 입력 = 캐시 읽기 + 캐시 쓰기 + 그 외.
