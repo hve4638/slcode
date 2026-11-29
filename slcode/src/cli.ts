@@ -133,7 +133,7 @@ background 실행 (세션 안의 에이전트가 친다 — Claude 세션은 같
 * bg stop <id>                   프로세스 그룹에 SIGTERM, 5초 안에 끝나지 않으면 SIGKILL. 끝난 꼴을 출력한다 (메시지는 오지 않는다)
 * bg list                        이 세션의 작업 — id·상태·시작 시각·설명·명령·출력 파일
 flow 절차 (세션 안의 에이전트가 친다 — Claude 세션은 같은 일을 하는 FlowSelect 도구도 있다)
-* flow start <flow | 경로>       절차 .slcode/flows/<flow>/FLOW.yaml(폴더에서 위로, 그다음 상태 폴더의 flows/) 또는 그 경로의 FLOW.yaml·.yaml 을 시작한다.
+* flow start <flow | 경로>       절차 .slcode/flows/<flow>/FLOW.yaml(폴더에서 위로, 그다음 상태 폴더의 flows/, 실린 플러그인의 flows/) 또는 그 경로의 FLOW.yaml·.yaml 을 시작한다.
                                  진행 중인 flow 가 메인 노드에서 기다리면 그 위에 쌓이고, 끝나거나 멈추면 아래 flow 가 그 노드에서 이어진다
 * flow select <flow>:<선> [--<인자> <값>]...
                                  맨 위 flow 의 지금 에이전트 노드에서 선을 고른다. 곧 돌아오고, 그 길의 스크립트 노드를 core 가 실행해
@@ -348,7 +348,7 @@ async function flowCmd(argv: string[]) {
     else {
       const { view, flows } = await client.request('session.flowStatus', { id: sid });
       const going = view && (view.state === 'waiting' || view.state === 'running' || view.state === 'blocked');
-      const list = flows.length ? flows.map((f) => `  ${f.name}  ${f.error ? `(error: ${f.error})` : f.description || '-'}  ${f.file}`).join('\n') : '  (none — add .slcode/flows/<name>/FLOW.yaml)';
+      const list = flows.length ? flows.map((f) => `  ${f.name}  ${f.error ? `(error: ${f.error})` : f.description || '-'}  ${f.plugin ? `plugin ${f.plugin}` : f.file}`).join('\n') : '  (none — add .slcode/flows/<name>/FLOW.yaml)';
       console.log(going ? flowText({ view }, sid) : `${view ? flowText({ view }, sid) : 'no flow is running.'}\nFlows (slcode flow start <name>):\n${list}`);
     }
   } catch (e) {

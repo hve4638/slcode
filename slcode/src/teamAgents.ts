@@ -45,9 +45,10 @@ export function listAgents(cwd: string, dir: string): AgentDef[] {
   return [...seen.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-export function findAgent(cwd: string, dir: string, name: string): AgentDef | null {
+/** first 는 맨 앞에서 볼 폴더 — flow 팀원 노드의 <flow 폴더>/agents (ticket slcode-flow-plugin) */
+export function findAgent(cwd: string, dir: string, name: string, first?: string): AgentDef | null {
   if (!NAME.test(name)) return null;
-  for (const d of agentDirs(cwd, dir)) { const a = readAgent(path.join(d, `${name}.md`), name); if (a) return a; }
+  for (const d of [...(first ? [first] : []), ...agentDirs(cwd, dir)]) { const a = readAgent(path.join(d, `${name}.md`), name); if (a) return a; }
   return null;
 }
 

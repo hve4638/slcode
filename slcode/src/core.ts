@@ -25,7 +25,7 @@ import { formatMail, newMail, parseMails, sendMail, sessionMeta } from './mail.j
 import { CLAUDE_PREFIX, peerDir, peerName, startPeer } from './claudePeer.js';
 import { ANSWERED, Children, teamOf, teamOptionsError } from './children.js';
 import { familyPrompt, SLCODE_PROMPT } from './prompt.js';
-import { findAgent, listAgents, modelVendor } from './teamAgents.js';
+import { listAgents, modelVendor } from './teamAgents.js';
 import { FLOW_SELECT_TOOL, TEAM_TOOL_NAMES, slcodeMcp } from './teamTools.js';
 import { Flow, FLOW_DIR } from './flow.js';
 import { Background, BG_DIR, BG_STOP_TOOL, endText } from './background.js';
@@ -41,7 +41,7 @@ import { BUILD_FILES } from 'slcode-plugin/agentBuild';
 import { latestVersion, promptNames, sessionPrompt, type PromptRef } from './promptLibrary.js';
 import { claudeSessionExists } from './vendor.js';
 import { claudeConnection, claudeThinking, codexProviderArgs, codexProviderEnv, getProvider, modelLimits, providerOpenError, readProviders, type Provider } from './provider.js';
-import { agentPaths, currentBuilds, loadSessionPlugins, reloadSessionPlugins, unlinkSessionPlugins, type Loaded, type SessionPlugins } from 'slcode-plugin/agentPlugins';
+import { agentPaths, currentBuilds, loadSessionPlugins, reloadSessionPlugins, SESSION_LINKS, unlinkSessionPlugins, type Loaded, type SessionPlugins } from 'slcode-plugin/agentPlugins';
 import { HookRunner, type LoadedCommand } from 'slcode-plugin/hookRunner';
 import { commandTable, completeInput, fullName, resolveCommand } from './pluginCommands.js';
 import { CoreError, ERR, FILES, PERMISSION_MODES, PROTOCOL_VERSION, TEAM_PRESETS, type AgentCommandEvent, type AgentHookEvent, type ApprovalRequest, type Attachment, type LoggedEvent, type Mail, type QueueItem, type MethodName, type TeamOptions, type TeamAgent, type Methods, type RequestFrame, type SessionInfo, type CoreEventBody, type PreviewBlock, type Vendor } from './protocol.js';
@@ -217,9 +217,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   const flow = new Flow({
     dir: path.join(logFile.dir, FLOW_DIR), cwd, stateDir: P.dir, env, log, onIdle: () => maybeRetire(),
     team: {
-      start: (node, n, prompt) => {
-        const def = n.as ? findAgent(cwd, P.dir, n.as) : null;
-        if (n.as && !def) throw new Error(`no teammate definition '${n.as}' (.slcode/agents/${n.as}.md)`);
+      start: (node, n, prompt, def) => {
         if (def?.mode !== undefined && !(PERMISSION_MODES as readonly string[]).includes(def.mode)) throw new Error(`agent ${def.name}: unknown mode '${def.mode}' (${def.file})`);
         const m = n.model ?? def?.model, mv = m ? modelVendor(m) : null;
         return spawnChild({
@@ -229,6 +227,8 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       },
       close: (id) => children.call(id, 'session.close').then(() => {}),
     },
+    // 플러그인 flow (ticket slcode-flow-plugin) — 지금 실린 플러그인의 세션 링크. 다시 싣기 뒤에는 새 목록
+    plugins: () => agentLoaded.map((l) => ({ name: l.name, dir: path.join(linksDir, SESSION_LINKS, l.name) })),
     tell: (from, text) => take(newMail({ from, to: sid, kind: 'flow', body: text })),
     onChange: (view) => { if (!closed) broadcast('session.flow', { id: sid, view }); }, // 화면의 flow 알약 (ticket slcode-flow-status-line)
   });

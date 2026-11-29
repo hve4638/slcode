@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, execFile } from 'node:child_process';
-import { parseFlow, listFlows, findFlow, flowAt, isFlowPath } from '../src/flowDef.ts';
+import { parseFlow, listFlows, findFlow, flowAt, isFlowPath, type FlowPlugin } from '../src/flowDef.ts';
 import { Flow, flowText, parseSelectArgs, type FlowTeam } from '../src/flow.ts';
 import { connectSession } from '../src/client.ts';
 import { sockAlive } from '../src/live.ts';
@@ -54,8 +54,8 @@ function project(def = SHIP, name = 'ship') {
   const session = tmp('slcode-flow-s-');
   const noTeam: FlowTeam = { start: async () => { throw new Error('no teammates in this test'); }, close: async () => {} };
   const told: { from: string; text: string }[] = [];
-  const make = (o: { team?: FlowTeam; onChange?: (v: FlowView | null) => void } = {}) =>
-    new Flow({ dir: path.join(session, 'flow'), cwd: work, stateDir: path.join(session, 'state'), env: process.env, log: () => {}, team: o.team ?? noTeam, tell: (from, text) => { told.push({ from, text }); }, onChange: o.onChange });
+  const make = (o: { team?: FlowTeam; onChange?: (v: FlowView | null) => void; plugins?: FlowPlugin[] } = {}) =>
+    new Flow({ dir: path.join(session, 'flow'), cwd: work, stateDir: path.join(session, 'state'), env: process.env, log: () => {}, team: o.team ?? noTeam, plugins: () => o.plugins ?? [], tell: (from, text) => { told.push({ from, text }); }, onChange: o.onChange });
   const ran = () => { try { return fs.readFileSync(path.join(work, 'ran'), 'utf8').trim().split('\n'); } catch { return []; } };
   /** 메인의 select(맨 위 flow 의 선) — 곧 돌아온 답(r)과, 메인에게 할 일이 생겨 온 메시지 (사용자 결정 2026-11-29: select 는 언제나 바로 돌아온다) */
   const step = async (f: Flow, exit: string, args?: Record<string, string>) => {
@@ -118,6 +118,7 @@ test('parseFlow: 틀린 정의는 파일 경로와 까닭으로 거절한다', (
   bad('start: a\nnodes:\n  a: { run: x, on: { ok: b, fail: b } }\n  b: { run: y, on: { ok: a, fail: c } }\n  c: { end: true }\n', /script nodes loop without an agent node: a → b → a/);
   bad('start: a\nnodes:\n  a: { agent: main, exits: { go: { to: a, args: [Bad-Name] } } }\n', /args must be a list/);
   bad('start: a\nnodes:\n  a: { agent: main, exits: { go: a } }\n  b: { end: true, extra: 1 }\n', /node b: unknown field 'extra'/);
+  bad('start: a\nnodes:\n  a: { agent: main, exits: { go: b } }\n  b: { end: true, max-visits: 2 }\n', /node b: unknown field 'max-visits'/); // 끝 노드에는 상한이 없다 (ticket slcode-flow-plugin)
   bad('start: a\nmax-visits: 0\nnodes:\n  a: { end: true }\n', /max-visits must be a positive integer/);
   bad('start: [\n', /not valid YAML/);
   // 에이전트·팀원 노드를 거치는 고리는 된다
@@ -137,6 +138,24 @@ test('listFlows·findFlow: 폴더에서 위로, 그다음 상태 폴더 — 가�
   assert.equal(findFlow(sub, state, 'ship'), path.join(sub, '.slcode', 'flows', 'ship', 'FLOW.yaml'));
   assert.equal(findFlow(sub, state, 'none'), null);
   assert.equal(findFlow(sub, state, '../ship'), null);
+});
+
+test('listFlows·findFlow: 플러그인 flow — repo·상태 폴더 다음, 플러그인끼리는 준 순서. 앞머리 없이 가까운 것이 이기고 목록에 plugin (ticket slcode-flow-plugin)', () => {
+  const root = tmp('slcode-flow-p-'), work = path.join(root, 'work'), state = path.join(root, 'state');
+  const put = (dir: string, name: string, desc: string) => { fs.mkdirSync(path.join(dir, name), { recursive: true }); fs.writeFileSync(path.join(dir, name, 'FLOW.yaml'), `description: ${desc}\nstart: a\nnodes:\n  a: { end: true }\n`); };
+  const plugins = [{ name: 'superlite', dir: path.join(root, 'p1') }, { name: 'other', dir: path.join(root, 'p2') }];
+  put(path.join(plugins[0].dir, 'flows'), 'submit', 'from superlite');
+  put(path.join(plugins[0].dir, 'flows'), 'release', 'from superlite');
+  put(path.join(plugins[1].dir, 'flows'), 'submit', 'from other');
+  put(path.join(plugins[1].dir, 'flows'), 'tidy', 'from other');
+  put(path.join(work, '.slcode', 'flows'), 'release', 'from repo');
+  put(path.join(state, 'flows'), 'tidy', 'from state');
+  fs.mkdirSync(work, { recursive: true });
+  const l = listFlows(work, state, plugins);
+  assert.deepEqual(l.map((f) => [f.name, f.description, f.plugin]), [['release', 'from repo', undefined], ['submit', 'from superlite', 'superlite'], ['tidy', 'from state', undefined]]);
+  assert.equal(findFlow(work, state, 'submit', plugins), path.join(plugins[0].dir, 'flows', 'submit', 'FLOW.yaml'));
+  assert.equal(findFlow(work, state, 'release', plugins), path.join(work, '.slcode', 'flows', 'release', 'FLOW.yaml'));
+  assert.equal(findFlow(work, state, 'submit'), null, '플러그인을 주지 않으면 보지 않는다');
 });
 
 test('parseSelectArgs: <flow>:<선> 하나와 --이름 값 · --이름=값 — 선은 늘 flow 이름을 앞에 (ticket slcode-flow-stack)', () => {
@@ -468,6 +487,44 @@ test('slcode flow: 세션 안에서 start·select·status·stop — select 는 �
   await until(() => flowEvents.at(-1)?.flow === 'ship' && flowEvents.at(-1)?.state === 'waiting');
 });
 
+test('slcode flow: 설치한 플러그인(애드온)의 flow — .slcode 가 없는 repo 에서 status 목록에 plugin 베이스 이름, start·select 는 플러그인 폴더의 스크립트를, 경로 flow 를 위에 쌓고 stop 하면 돌아온다 (ticket slcode-flow-plugin)', { timeout: 60000 }, async (t) => {
+  const dir = tmp('slcode-flowp-'), src = tmp('slcode-flowp-src-'), work = tmp('slcode-flowp-w-');
+  const plugin = (sub: string, manifest: object, file: string) => { fs.mkdirSync(path.join(src, sub), { recursive: true }); fs.writeFileSync(path.join(src, sub, file), JSON.stringify(manifest)); };
+  plugin('base', { name: 'superlite', version: '0.4.0', parts: { main: { required: true } } }, 'slcode-plugin.json');
+  fs.mkdirSync(path.join(src, 'base', 'main'), { recursive: true });
+  plugin('orch', { name: 'orchestration', version: '0.5.0', addon: { base: 'superlite', version: '^0.4.0' }, parts: { orch: { when: { part: { main: true } } } } }, 'slcode-addon.json');
+  flowFolder(path.join(src, 'orch', 'orch', 'flows', 'submit'));
+  flowFolder(path.join(work, 'flow-123'));
+  for (const s of ['base', 'orch']) { const r = await cli(dir, undefined, ['plugin', 'add', path.join(src, s)]); assert.equal(r.code, 0, r.err); }
+  const child = spawn(process.execPath, ['--import', TSX, CLI, 'new', work, '--no-web', '--vendor', 'codex', '--mode', 'default'], { env: baseEnv(dir), stdio: ['ignore', 'pipe', 'ignore'] });
+  child.stdout!.setEncoding('utf8');
+  await new Promise<void>((resolve) => { child.stdout!.on('data', (d: string) => { if (d.includes('\n')) resolve(); }); });
+  const [m] = EventLog.list(corePaths(dir).sessionsDir);
+  const log = new EventLog(corePaths(dir).sessionsDir, m);
+  t.after(async () => {
+    if (child.exitCode === null) child.kill('SIGKILL');
+    if (await sockAlive(log.sockPath)) { const c = await connectSession(log.sockPath); await c.request('session.close', { id: m.id }).catch(() => {}); c.close(); }
+  });
+  const id = m.id;
+  const st0 = await cli(dir, id, ['flow', 'status']);
+  assert.equal(st0.out, 'no flow is running.\nFlows (slcode flow start <name>):\n  submit  -  plugin superlite\n');
+  assert.match((await cli(dir, id, ['flow', 'start', 'submit'])).out, /^\[work\] main · visit 1\/10\n/);
+  assert.equal((await cli(dir, id, ['flow', 'select', 'submit:go'])).code, 0);
+  // check 는 플러그인 폴더(세션 링크 아래)의 check.sh — 세션 폴더에서 돈다. 팀원 노드에서는 메인을 깨우지 않으므로 flow 상태로 본다
+  const linkDir = path.join(log.dir, 'agent-plugins', 'superlite', 'flows', 'submit');
+  await until(() => fs.existsSync(path.join(work, 'ran')));
+  assert.equal(fs.readFileSync(path.join(work, 'ran'), 'utf8').trim(), `check in ${fs.realpathSync(work)} from ${linkDir}`);
+  const mate = await until(() => EventLog.list(corePaths(dir).sessionsDir).find((x) => x.flowNode === 'inspect'));
+  assert.deepEqual(mate.agent, { name: 'reviewer', instructions: 'You are the bundled reviewer.' }, '팀원 정의는 플러그인 flow 폴더의 agents/');
+  assert.equal(mate.vendor, 'codex');
+  assert.equal((await cli(dir, id, ['flow', 'stop'])).code, 0);
+  // 메인 노드에서 기다릴 때 경로 flow 를 위에 쌓는다
+  assert.equal((await cli(dir, id, ['flow', 'start', 'submit'])).code, 0);
+  const pushed = await cli(dir, id, ['flow', 'start', './flow-123'], work);
+  assert.match(pushed.out, /^\[work\] main · .*\nWhen flow-123 ends or is stopped, flow submit resumes at \[work\]\.\n$/s);
+  assert.match((await cli(dir, id, ['flow', 'stop'])).out, /^flow flow-123 was stopped at \[work\]\.\nBack in flow submit at \[work\]\.\n/);
+});
+
 test('slcode flow: 스크립트가 도는 동안 세션을 닫으면 그 그룹을 끄고, 다시 열면 그 노드를 다시 돌리지 않고 에이전트 노드에서 알린다', { timeout: 60000 }, async (t) => {
   const dir = tmp('slcode-flowi-');
   const { work } = project(SHIP.replace("{ run: 'echo test >> ran; echo \"2 failed\" ; [ ! -e TEST ]'", "{ run: 'echo test >> ran; sleep 30 & wait'"));
@@ -575,6 +632,43 @@ test('Flow: 팀원 노드 — stop 은 지금 팀원을 닫는다. 팀원을 띄
   const b = await step(f, 'ok');
   assert.equal(b.view.state, 'blocked'); assert.equal(b.view.node, 'inspect');
   assert.match(b.text, /^flow review: \[commit-msg\] took ok\n\[inspect\] blocked: could not start the teammate of inspect: no teammates here Tell the user/);
+});
+
+/** flow 폴더 하나 — 스크립트는 SLCODE_FLOW_DIR 의 파일을 부르고 세션 폴더에 남기며, 팀원 노드는 폴더 안 agents/ 의 정의를 쓴다 (ticket slcode-flow-plugin) */
+function flowFolder(dir: string) {
+  fs.mkdirSync(path.join(dir, 'agents'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'FLOW.yaml'), `start: work
+nodes:
+  work: { agent: main, exits: { go: check } }
+  check: { run: 'bash "$SLCODE_FLOW_DIR/check.sh"', on: { ok: inspect, fail: work } }
+  inspect: { agent: team, as: reviewer, exits: { ok: done } }
+  done: { end: true }
+`);
+  fs.writeFileSync(path.join(dir, 'check.sh'), 'echo "check in $PWD from $SLCODE_FLOW_DIR" >> ran\n');
+  fs.writeFileSync(path.join(dir, 'agents', 'reviewer.md'), '---\ndescription: bundled\n---\nYou are the bundled reviewer.\n'); // model 을 적지 않는다 — 통합 시험의 팀원이 리더의 가짜 codex 로 뜬다
+}
+
+test('Flow: flow 폴더는 플러그인·repo .slcode/flows·경로 어디에 있어도 같다 — SLCODE_FLOW_DIR 의 스크립트, 폴더 안 agents/ 의 팀원 정의가 repo 의 것보다 먼저 (ticket slcode-flow-plugin)', async () => {
+  const plugin = tmp('slcode-flow-pl-');
+  flowFolder(path.join(plugin, 'flows', 'submit'));
+  const { work, make, ran, told } = project(SHIP);
+  reviewerDef(work); // repo 의 reviewer 는 폴더 안 정의에 가려진다
+  flowFolder(path.join(work, '.slcode', 'flows', 'local'));
+  flowFolder(path.join(work, 'flow-123'));
+  const started: { node: string; agent: string | undefined }[] = [];
+  const f = make({ plugins: [{ name: 'superlite', dir: plugin }], team: { start: async (node, _n, _p, agent) => { started.push({ node, agent: agent?.instructions }); return `t${started.length}`; }, close: async () => {} } });
+  assert.deepEqual(f.status().flows.map((x) => [x.name, x.plugin]), [['local', undefined], ['ship', undefined], ['submit', 'superlite']]);
+  const cases: [string, string][] = [['submit', path.join(plugin, 'flows', 'submit')], ['local', path.join(work, '.slcode', 'flows', 'local')], [path.join(work, 'flow-123'), path.join(work, 'flow-123')]];
+  for (const [i, [arg, dir]] of cases.entries()) {
+    const name = (await f.start(arg)).view.flow;
+    await f.select(name, 'go');
+    await until(() => f.status().view?.teammate);
+    assert.equal(ran().at(-1), `check in ${work} from ${dir}`, arg);
+    assert.deepEqual(started.at(-1), { node: 'inspect', agent: 'You are the bundled reviewer.' }, arg);
+    await f.select(name, 'ok', {}, `t${i + 1}`);
+    await until(() => f.status().view?.state === 'ended');
+  }
+  assert.equal(told.length, 3);
 });
 
 const DIST_CLI = path.resolve(import.meta.dirname, '..', 'dist', 'cli.js');

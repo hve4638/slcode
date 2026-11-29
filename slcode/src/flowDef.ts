@@ -1,6 +1,7 @@
 // flow 정의 형식 (ticket slcode-flow-core, 사용자 결정 2026-11-28) — FLOW.yaml 의 칸 이름·짧은 꼴·검사 규칙은 이 모듈에만 둔다.
-// 형식은 잠정이다(사용자 2026-11-28: 굳히지 말고 언제든 고칠 수 있게). 바꿀 때는 이 모듈과 flow.flowText 의 안내 꼴만 고친다.
-// 찾는 곳은 폴더에서 위로 올라가며 .slcode/flows/<이름>/FLOW.yaml, 그다음 상태 폴더의 flows/ — 같은 이름은 가까운 것이 이긴다 (teamAgents 와 같은 규칙).
+// 형식은 ticket slcode-flow-plugin 에서 확정했다(사용자 2026-11-29). 사람이 읽는 원본은 docs/flow.md — 바꿀 때는 이 모듈·flow.flowText 의 안내 꼴·docs/flow.md 를 같이 고친다.
+// 찾는 곳은 폴더에서 위로 올라가며 .slcode/flows/<이름>/FLOW.yaml, 그다음 상태 폴더의 flows/, 그다음 세션에 실린 에이전트 플러그인의 flows/ — 같은 이름은 가까운 것이 이긴다 (teamAgents 와 같은 규칙).
+// 플러그인 flow 에 앞머리를 붙이지 않는다 (사용자 결정 2026-11-29) — repo 가 같은 이름으로 플러그인 절차를 바꿔 쓰고, 가려진 것은 경로로 시작한다
 // 등록하지 않은 파일은 경로로 시작한다 (ticket slcode-flow-stack, 사용자 결정 2026-11-29 — 에이전트가 즉석에서 짠 flow).
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,6 +19,8 @@ export type FlowNode =
   | { kind: 'script'; run: string; maxVisits: number; ok: string; fail: string }
   | { kind: 'end'; maxVisits: number };
 export type FlowDef = { description: string; start: string; nodes: Record<string, FlowNode> };
+/** 세션에 실린 에이전트 플러그인 — dir 은 그 플러그인 폴더(세션 링크). part 의 flows/ 를 빌드가 그대로 복사한다 (ticket slcode-flow-plugin) */
+export type FlowPlugin = { name: string; dir: string };
 
 const FLOW_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const NODE_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -85,7 +88,7 @@ export function parseFlow(text: string, file: string): FlowDef {
       const on = n.on as Obj;
       nodes[name] = { kind: 'script', run: str(n.run, `${at} run`), maxVisits, ok: nodeName(on.ok, `${at} on.ok`), fail: nodeName(on.fail, `${at} on.fail`) };
     } else {
-      only(n, ['end', 'max-visits'], at);
+      only(n, ['end'], at); // 닿으면 끝나므로 상한이 뜻이 없다 (사용자 결정 2026-11-29)
       if (n.end !== true) bad(`${at}: end must be true`);
       nodes[name] = { kind: 'end', maxVisits };
     }
@@ -111,33 +114,34 @@ export function parseFlow(text: string, file: string): FlowDef {
   return { description: typeof top.description === 'string' ? top.description.trim() : '', start, nodes };
 }
 
-function flowDirs(cwd: string, dir: string): string[] {
-  const out: string[] = [];
+function flowDirs(cwd: string, dir: string, plugins: FlowPlugin[]): { dir: string; plugin?: string }[] {
+  const out: { dir: string; plugin?: string }[] = [];
   for (let d = path.resolve(cwd); ; d = path.dirname(d)) {
-    out.push(path.join(d, '.slcode', 'flows'));
+    out.push({ dir: path.join(d, '.slcode', 'flows') });
     if (path.dirname(d) === d) break;
   }
-  return [...out, path.join(dir, 'flows')];
+  return [...out, { dir: path.join(dir, 'flows') }, ...plugins.map((p) => ({ dir: path.join(p.dir, 'flows'), plugin: p.name }))];
 }
 
-export function listFlows(cwd: string, dir: string): FlowEntry[] {
+export function listFlows(cwd: string, dir: string, plugins: FlowPlugin[] = []): FlowEntry[] {
   const seen = new Map<string, FlowEntry>();
-  for (const d of flowDirs(cwd, dir)) {
+  for (const { dir: d, plugin } of flowDirs(cwd, dir, plugins)) {
     let names: string[];
     try { names = fs.readdirSync(d); } catch { continue; }
     for (const name of names) {
       const file = path.join(d, name, FLOW_FILE);
       if (!FLOW_NAME.test(name) || seen.has(name) || !fs.existsSync(file)) continue;
-      try { seen.set(name, { name, file, description: parseFlow(fs.readFileSync(file, 'utf8'), file).description }); }
-      catch (e) { seen.set(name, { name, file, description: '', error: (e as Error).message }); }
+      const from = plugin ? { plugin } : {};
+      try { seen.set(name, { name, file, description: parseFlow(fs.readFileSync(file, 'utf8'), file).description, ...from }); }
+      catch (e) { seen.set(name, { name, file, description: '', error: (e as Error).message, ...from }); }
     }
   }
   return [...seen.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-export function findFlow(cwd: string, dir: string, name: string): string | null {
+export function findFlow(cwd: string, dir: string, name: string, plugins: FlowPlugin[] = []): string | null {
   if (!FLOW_NAME.test(name)) return null;
-  for (const d of flowDirs(cwd, dir)) {
+  for (const { dir: d } of flowDirs(cwd, dir, plugins)) {
     const file = path.join(d, name, FLOW_FILE);
     if (fs.existsSync(file)) return file;
   }

@@ -12,8 +12,8 @@ fn readAgent(file, name) -> AgentDef? {
 export fn listAgents(cwd, dir) -> AgentDef[] {
   role: 가까운 것이 이긴 정의 목록, 이름순
 }
-export fn findAgent(cwd, dir, name) -> AgentDef? {
-  role: 그 이름의 가장 가까운 정의, 없으면 null
+export fn findAgent(cwd, dir, name, first?) -> AgentDef? {
+  role: 그 이름의 가장 가까운 정의, 없으면 null. first(폴더)를 주면 그 폴더를 맨 앞에서 본다 — flow 팀원 노드가 <flow 폴더>/agents 를 준다(ticket slcode-flow-plugin)
 }
 export fn modelVendor(model) -> ModelVendor {
   role: 모델 이름으로 벤더 고르기 — team new -m 과 flow 팀원 노드의 model 이 같이 쓴다. `anthropic:`·`openai:`·`antigravity:` 앞머리는 떼고 그 벤더, 앞머리 없는 이름은 claude-·opus·sonnet·haiku·fable 이면 claude, gpt-·o<숫자>·codex 면 codex, gemini- 면 antigravity(사용자 2026-11-08: 모호하지 않으면 모델만; Gemini 는 Antigravity 로만 돈다, ticket slcode-antigravity-vendor), 모르면 vendor 없이 이름 그대로(리더의 벤더)

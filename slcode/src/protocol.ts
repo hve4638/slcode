@@ -552,7 +552,8 @@ export type FlowTrailStep =
   | { node: string; command: string; code: number | null; signal?: string | null; log: string; ms: number }
   | { node: string; teammate: string; as?: string; exit: string; args: Record<string, string>; ms: number };
 /** 쓸 수 있는 flow — 읽지 못하거나 틀린 파일이면 error */
-export type FlowEntry = { name: string; file: string; description: string; error?: string };
+/** plugin 은 그 flow 를 실은 에이전트 플러그인 (ticket slcode-flow-plugin) */
+export type FlowEntry = { name: string; file: string; description: string; error?: string; plugin?: string };
 
 export type Mail = { id: string; from: string; to: string; ts: number; kind: string; body: unknown; /** 답장이 가리키는 원 메시지 id (kind=reply) */ re?: string; via?: string; /** 받는 세션이 idle 이 된 뒤에 넣는다 — 없으면 받는 즉시 (ticket slcode-team-agent) */ lazy?: boolean };
 

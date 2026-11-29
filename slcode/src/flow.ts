@@ -11,8 +11,8 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { findFlow, flowAt, isFlowPath, listFlows, parseFlow, type FlowDef, type FlowExit, type FlowNode } from './flowDef.js';
-import { findAgent } from './teamAgents.js';
+import { findFlow, flowAt, isFlowPath, listFlows, parseFlow, type FlowDef, type FlowExit, type FlowNode, type FlowPlugin } from './flowDef.js';
+import { findAgent, type AgentDef } from './teamAgents.js';
 import { CoreError, ERR, type FlowEntry, type FlowRun, type FlowTrail, type FlowView } from './protocol.js';
 
 /** 세션 폴더 안의 flow 폴더 */
@@ -41,8 +41,8 @@ export type SelectArgs = { flow: string; exit: string; args: Record<string, stri
 /** wait 면 이어 가는 결과가 메시지로 온다. decided 는 고른 선 */
 type Result = { view: FlowView; decided?: string; wait?: boolean };
 export type TeamNode = Extract<FlowNode, { kind: 'team' }>;
-/** 팀원 노드의 팀원을 띄우고 닫는 일 — core 가 준다. start 는 팀원 id 를 돌려준다 */
-export type FlowTeam = { start: (node: string, n: TeamNode, prompt: string) => Promise<string>; close: (id: string) => Promise<void> };
+/** 팀원 노드의 팀원을 띄우고 닫는 일 — core 가 준다. start 는 팀원 id 를 돌려준다. agent 는 as 의 팀원 정의(이 모듈이 찾는다, as 가 없으면 null) */
+export type FlowTeam = { start: (node: string, n: TeamNode, prompt: string, agent: AgentDef | null) => Promise<string>; close: (id: string) => Promise<void> };
 
 const refuse = (msg: string): never => { throw new CoreError(ERR.flowRefused, msg); };
 const live = (s: FlowState | null): s is FlowState => !!s && (s.state === 'waiting' || s.state === 'running' || s.state === 'blocked');
@@ -52,6 +52,8 @@ const exitList = (flow: string, exits: FlowExit[]) => {
   const w = Math.max(...exits.map((e) => exitCommand(flow, e).length));
   return exits.map((e) => `  ${exitCommand(flow, e).padEnd(w)}   → ${e.to}${e.guide ? `: ${e.guide}` : ''}`).join('\n');
 };
+/** flow 폴더 하나는 놓인 곳(repo·상태 폴더·플러그인·경로)과 상관없이 똑같이 돈다 (ticket slcode-flow-plugin, 사용자 2026-11-29) — 스크립트의 SLCODE_FLOW_DIR, 팀원 정의는 <flow 폴더>/agents 먼저 */
+const flowDir = (file: string) => path.dirname(file);
 const onTop = (flow: string) => `Another flow can start on top only while ${flow} waits at a main node; its result comes as a message.`;
 
 export class Flow {
@@ -65,6 +67,8 @@ export class Flow {
   constructor(private o: {
     dir: string; cwd: string; stateDir: string; env: NodeJS.ProcessEnv; log: (m: string) => void; onIdle?: () => void; onChange?: (view: FlowView | null) => void;
     team: FlowTeam;
+    /** 지금 세션에 실린 에이전트 플러그인 — 그 flows/ 도 찾는다 (ticket slcode-flow-plugin) */
+    plugins: () => FlowPlugin[];
     /** 지나온 길을 메인에게 — from 은 flow:<이름> */
     tell: (from: string, text: string) => void;
   }) {
@@ -112,9 +116,9 @@ export class Flow {
       try { ({ name, file } = flowAt(path.resolve(this.o.cwd, arg))); } catch (e) { return refuse((e as Error).message); }
     } else {
       name = arg;
-      const found = findFlow(this.o.cwd, this.o.stateDir, name);
+      const found = findFlow(this.o.cwd, this.o.stateDir, name, this.o.plugins());
       if (!found) {
-        const all = listFlows(this.o.cwd, this.o.stateDir).map((f) => f.name);
+        const all = listFlows(this.o.cwd, this.o.stateDir, this.o.plugins()).map((f) => f.name);
         return refuse(`no flow '${name}' (${all.length ? `flows: ${all.join(', ')}` : `none — add .slcode/flows/${name}/FLOW.yaml`})`);
       }
       file = found;
@@ -124,7 +128,7 @@ export class Flow {
     let def: FlowDef;
     try { def = parseFlow(fs.readFileSync(file, 'utf8'), file); } catch (e) { return refuse((e as Error).message); }
     for (const [node, n] of Object.entries(def.nodes)) {
-      if (n.kind === 'team' && n.as && !findAgent(this.o.cwd, this.o.stateDir, n.as)) refuse(`${file}: node ${node}: no teammate definition '${n.as}' (.slcode/agents/${n.as}.md)`);
+      if (n.kind === 'team' && n.as && !this.agent(file, n.as)) refuse(`${file}: node ${node}: no teammate definition '${n.as}' (agents/${n.as}.md beside it, or .slcode/agents/${n.as}.md)`);
     }
     const st: FlowState = { flow: name, file, def, node: def.start, state: 'waiting', visits: {}, args: {}, startedAt: Date.now(), runs: [] };
     if (top) this.stack.push(st);
@@ -198,7 +202,10 @@ export class Flow {
         // 들어갈 때마다 새 팀원 (사용자 결정 2026-11-28) — 띄우는 동안 메인의 select 는 거절된다
         st.node = target; st.state = 'waiting'; st.team = undefined;
         this.save();
-        try { st.team = { id: await this.o.team.start(target, n, this.teammatePrompt(st, target, n)), startedAt: Date.now() }; this.o.log(`flow ${st.flow}: ${target} teammate ${st.team.id} started`); }
+        try {
+          const agent = n.as ? this.agent(st.file, n.as) : null;
+          if (n.as && !agent) throw new Error(`no teammate definition '${n.as}' (agents/${n.as}.md beside ${st.file}, or .slcode/agents/${n.as}.md)`);
+          st.team = { id: await this.o.team.start(target, n, this.teammatePrompt(st, target, n), agent), startedAt: Date.now() }; this.o.log(`flow ${st.flow}: ${target} teammate ${st.team.id} started`); }
         catch (e) { st.state = 'blocked'; st.notice = `could not start the teammate of ${target}: ${(e as Error).message}`; }
         break;
       }
@@ -232,7 +239,7 @@ export class Flow {
     const log = this.logFile(seq, node);
     fs.mkdirSync(this.o.dir, { recursive: true });
     const fd = fs.openSync(log, 'a');
-    const env = { ...this.o.env, ...Object.fromEntries(Object.entries(st.args).map(([k, v]) => [`ARG_${k}`, v])) };
+    const env = { ...this.o.env, ...Object.fromEntries(Object.entries(st.args).map(([k, v]) => [`ARG_${k}`, v])), SLCODE_FLOW_DIR: flowDir(st.file) };
     let child: ChildProcess;
     try { child = spawn('bash', ['-c', command], { cwd: this.o.cwd, env, detached: true, stdio: ['ignore', fd, fd] }); }
     finally { fs.closeSync(fd); }
@@ -264,8 +271,10 @@ export class Flow {
   }
 
   status(teammate?: string): { view: FlowView | null; flows: FlowEntry[] } {
-    return { view: this.view(), flows: teammate !== undefined ? [] : listFlows(this.o.cwd, this.o.stateDir) };
+    return { view: this.view(), flows: teammate !== undefined ? [] : listFlows(this.o.cwd, this.o.stateDir, this.o.plugins()) };
   }
+
+  private agent(file: string, as: string): AgentDef | null { return findAgent(this.o.cwd, this.o.stateDir, as, path.join(flowDir(file), 'agents')); }
 
   /** 맨 위를 멈춘다 — 바깥 flow 가 있으면 빼고 resumed 로 그 view (메시지는 보내지 않는다, 사용자 결정 2026-11-29) */
   async stop(): Promise<{ view: FlowView | null; resumed?: FlowView }> {
