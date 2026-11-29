@@ -16,7 +16,7 @@ import { EventLog } from './eventLog.js';
 import { startServer } from './startPage.js';
 import { corePaths } from './paths.js';
 import type { CoreOptions } from './core.js';
-import type { SessionInfo } from './protocol.js';
+import { ERR, type CoreError, type SessionInfo } from './protocol.js';
 
 /** choose 가 있으면 세션을 띄우기 전에 그 포트에서 시작 화면을 서빙하고(startPage.ts), 주소를 choose 로 알린다. 고른 프로필로 새 세션을, 또는 고른 세션을 이어서 띄운다 */
 export type EntryOptions = Omit<CoreOptions, 'log'> & { host?: string; port?: number; log?: (msg: string) => void; choose?: (url: string) => void };
@@ -135,7 +135,11 @@ export async function runEntry(opts: EntryOptions): Promise<EntryHandle> {
     void c.done.then(async () => {
       if (!replaced || stopping) { shutdown(); return; }
       try { const next = await connectSession(sock); control = next; hook(next); await next.request('core.own', { pid: process.pid, follows: true }); log('core replaced — reconnected'); }
-      catch (e) { log(`core replaced but reconnecting failed: ${(e as Error).message}`); shutdown(); }
+      catch (e) {
+        // 붙은 core 가 곧바로 또 교체 중이다(새 벤더를 못 띄워 되돌리는 교체 등, ticket slcode-model-switch-wait) — 세션이 끝난 것이 아니다. 그 core 가 core.replaced 를 보내고 끊으면 hook 이 다음 core 에 붙는다
+        if ((e as CoreError).code === ERR.retiring) return;
+        log(`core replaced but reconnecting failed: ${(e as Error).message}`); shutdown();
+      }
     });
   };
   hook(control);

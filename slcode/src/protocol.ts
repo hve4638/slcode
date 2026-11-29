@@ -32,6 +32,8 @@ export const FILES = {
   inspectSweepLock: 'inspect-sweep.lock',
   /** custom provider — 브라우저·superlite 카드·CLI 가 같이 쓰는 하나, 키가 들어 있어 0600 (provider.ts, ticket slcode-custom-provider) */
   providers: 'providers.json',
+  /** 벤더별 마지막 모델 목록 — 모델 메뉴의 벤더 토글이 곧바로 그린다 (modelCache.ts, ticket slcode-model-switch-wait) */
+  models: 'models.json',
 } as const;
 
 export type Vendor = 'claude' | 'codex' | 'antigravity';
@@ -313,7 +315,7 @@ export type Methods = {
   /** 벤더가 고를 수 있는 모델 목록과 지금 모델·effort */
   /** provider·providers (ticket slcode-custom-provider) — provider 는 custom 세션의 지금 프로바이더, providers 는 모델 메뉴의 custom 칸에 보일 프로바이더들.
    *  custom 세션의 models 는 프로바이더에 저장한 모델이고, 기능 표시에 effort 가 없으면 efforts 가 비어 있다 */
-  'session.models': { params: { id: string }; result: { current: string | null; effort: string | null; models: { value: string; resolvedModel?: string; displayName: string; description: string; efforts?: string[] }[]; provider?: { id: string; name: string } | null; providers?: { id: string; name: string; vendor: Vendor; models: string[] }[] } };
+  'session.models': { params: { id: string }; result: { current: string | null; effort: string | null; models: { value: string; resolvedModel?: string; displayName: string; description: string; efforts?: string[] }[]; provider?: { id: string; name: string } | null; providers?: { id: string; name: string; vendor: Vendor; models: string[] }[]; cached?: Partial<Record<Vendor, { value: string; resolvedModel?: string; displayName: string; description: string; efforts?: string[] }[]>> } };
   /** 다음 턴부터 쓸 모델 — meta 에 남아 --resume 뒤에도 유지 */
   'session.setModel': { params: { id: string; model: string }; result: { ok: true } };
   /** 다음 턴부터 쓸 effort (low·medium·high·xhigh·max, 모델마다 efforts 로 가능한 값) — 세션 한정 설정층(SDK applyFlagSettings)이라 설정 파일엔 안 남고 meta 에 남아 --resume 뒤에도 유지 */

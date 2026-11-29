@@ -21,6 +21,9 @@ export fn userBaseUrl(layers) -> Text? {
 export fn readThread(id, cwd) -> Turn[] {
   role: app-server 를 잠깐 띄워 thread/read(includeTurns) 로 턴들을 받고 내린다 — `slcode import` 가 이전 대화를 옮길 때 (세션 프로세스와 따로, SLCODE_CODEX_BIN 을 같이 따른다)
 }
+export fn codexModelList(env, cwd, signal) -> ModelsResult.models {
+  role: app-server 를 잠깐 띄워 model/list 만 받고 내린다(숨은 모델 빼고, 세션의 models 와 같은 꼴) — 모델 메뉴가 기억해 둘 목록 (modelCache.prefetchModels, ticket slcode-model-switch-wait). signal 이면 그때 내린다
+}
 export fn estimateCostUsd(model, u) -> Float? {
   role: 공식 가격표(USD / 1M 토큰: 입력·캐시 입력·출력, 캐시 쓰기는 입력의 1.25배)로 토큰 수의 비용 추정. inputTokens 는 캐시 읽기·쓰기 포함. 272K 할증은 셈하지 않는다. 표에 없는 모델은 null (사용자 2026-10-09)
 }

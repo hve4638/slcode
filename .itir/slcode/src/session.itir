@@ -78,6 +78,9 @@ export class ClaudeSession {
     role: SDK 메시지 → 이벤트 정규화 (system init/session_state_changed/compact_boundary/hook_*, stream_event 델타, assistant tool_use, user tool_result, result). session_id 가 바뀌면 meta 갱신
   }
 }
+export fn claudeModelList(env, cwd, signal) -> ModelsResult.models {
+  role: 세션 없이 Claude Code 를 띄워 supportedModels 만 받고 내린다 (세션의 models 와 같은 꼴) — 모델 메뉴가 기억해 둘 목록 (modelCache.prefetchModels, ticket slcode-model-switch-wait). 설정 파일·플러그인·훅·MCP 를 싣지 않고(settingSources 없음) 대화 기록을 남기지 않으며 프롬프트를 보내지 않는다(요금 없음). signal 이면 그때 내린다
+}
 export fn summarize(content) -> Text {
   role: tool_result content → 400자 요약 — 실시간 tool.end 와 가져온 기록(history)이 같이 쓴다
 }

@@ -1,0 +1,20 @@
+import { FILES, Vendor } from './protocol'
+import { ModelsResult } from './base'
+
+role: 벤더별 마지막 모델 목록 (ticket slcode-model-switch-wait, 사용자 결정 2026-11-29) — 모델 메뉴의 벤더 토글이 새 벤더가 뜨기 전(core 교체 0.65~1.2초 실측)에 그 벤더의 목록을 곧바로 그리고 고르게 한다. 상태 폴더의 models.json 하나: { <vendor>: { <로그인 설정 폴더>: { at, models } } } — 로그인 설정 폴더(Claude 는 CLAUDE_CONFIG_DIR 또는 ~/.claude, Codex 는 CODEX_HOME 또는 ~/.codex, Antigravity 는 ~/.gemini)마다 따로 둔다(계정마다 목록이 다르다 — Claude 는 API 키 5개, 구독 로그인 14개 실측; 사용자 결정 '계정별로 나눔'). 기한은 없다: 벤더를 바꿀 때마다 새 벤더가 준 목록으로 덮어쓰므로 낡은 목록은 처음 그릴 때만 보인다. 화면은 그때 고른 모델이 새 목록에 없으면 넣지 않고 기본 모델로 돈다고 한 줄 알린다. custom 프로바이더의 모델은 providers.json 에 있어 여기 두지 않는다
+
+export type CachedModel
+export fn loginDir(vendor, env) -> Text {
+  role: 그 벤더가 로그인 정보를 읽는 폴더 — 벤더 자식 프로세스의 env 로 정한다
+}
+export fn cachedModels(dir, env, except) -> Record {
+  role: except 를 뺀 벤더들의 마지막 목록 — 이 env 의 로그인 폴더 것만, 없거나 비었으면 그 벤더는 빠진다. 파일이 없거나 깨졌으면 빈 것
+}
+export fn saveModels(dir, vendor, env, models) {
+  role: 벤더가 준 목록을 남긴다 — 빈 목록(벤더가 아직 안 떴다)과 지금과 같은 목록은 쓰지 않는다. 임시 파일 + rename — 여러 core 가 같이 쓴다. 쓰기 실패는 무시한다
+}
+export fn prefetchModels(dir, env, cwd, except, signal) {
+  role: 이 로그인 폴더로 받은 적이 없는 벤더의 목록을 한 번 받아 둔다 — 벤더 토글이 처음부터 곧바로 그리게 (사용자 결정 2026-11-29 안 1: 토글은 보기만, 모델을 고를 때 뒤에서 바꾼다). Claude·Codex 만(claudeModelList·codexModelList), 하나씩 차례로, 실패는 조용히. Antigravity 는 목록을 받으려면 대화를 하나 열어야 해서 받지 않는다 — 그 벤더는 처음 한 번 실제로 바꿔 받는다. 미리 띄워 두는 안(세션마다 벤더 프로세스 대기, Claude CLI 150~200MB·codex 160MB 실측)은 비용에 비해 줄어드는 시간(뒤로 숨긴 0.3~0.8초)이 작아 버렸다
+}
+fn read(dir)
+fn fileOf(dir)

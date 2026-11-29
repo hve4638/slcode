@@ -165,7 +165,8 @@ export function mountAgentFront(root, transport, opts = {}) {
   const paintModel = () => { modelLbl.textContent = effortNow ? `${modelName} · ${effortNow}` : modelName; };
   // 벤더 토글 — 첫 메시지 전에만 바꾼다(session.setVendor: 같은 세션 id 로 core 를 새 벤더로 다시 띄운다). 그 뒤엔 지금 벤더만 칠한 채 흐리게 둔다
   // custom (ticket slcode-custom-provider, 사용자 결정 2026-11-25) — 셋째 칸. 누르면 프로바이더별로 묶인 모델을 보이고, 모델을 고르면 그 프로바이더의 엔진으로 바꾼다.
-  // claude·codex·antigravity 칸은 지금처럼 누르면 공식 계정으로 바꾼다(antigravity 는 사용자가 로그인한 agy, ticket slcode-antigravity-vendor). segTab 은 메뉴가 열린 동안 custom 칸을 보고 있는지 (닫으면 지금 세션의 칸으로)
+  // claude·codex·antigravity 칸도 누르면 그 벤더의 기억해 둔 목록을 보이고, 모델을 고르면 공식 계정의 그 벤더로 바꾼다 — showVendor (antigravity 는 사용자가 로그인한 agy, ticket slcode-antigravity-vendor).
+  // segTab 은 메뉴가 열린 동안 보고 있는 다른 칸 (닫으면 지금 세션의 칸으로)
   const vendorSeg = h('div', { class: 'vendor' });
   // 칸은 단색 아이콘이고 지금 칸만 이름을 붙인다 (ticket slcode-vendor-picker-tidy, 사용자 2026-11-29 D2안) — 네 칸 글자가 비좁았다. 아이콘은 VS Code codicons(CC BY 4.0, © Microsoft)의
   // claude·openai·google-gemini·plug. Antigravity 는 Google 제품이라 Gemini, custom 은 브랜드가 없어 플러그
@@ -178,7 +179,8 @@ export function mountAgentFront(root, transport, opts = {}) {
   };
   const vendorIcon = (v) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 16 16'); s.innerHTML = `<path d="${VENDOR_ICON[v]}"/>`; return s; };
   let turned = false, switching = null, segTab = null, models = null; // turned: 이 세션에 첫 메시지가 들어갔다, switching: 바꾸는 중인 벤더(vendor)와 보일 이름(name), models: 마지막 session.models
-  const tabNow = () => segTab ?? (models?.provider ? 'custom' : info?.vendor ?? 'claude');
+  const vendorNow = () => (models?.provider ? 'custom' : info?.vendor ?? 'claude'); // 지금 세션의 칸
+  const tabNow = () => segTab ?? vendorNow();
   const prvDlg = h('dialog', { class: 'settings prvdlg', onclose: () => { if (current) void loadModels(); } }); // 프로바이더 관리 창 — openProviders
   closeOnBackdrop(prvDlg);
   function paintVendor() {
@@ -186,21 +188,44 @@ export function mountAgentFront(root, transport, opts = {}) {
     vendorSeg.classList.toggle('locked', locked);
     vendorSeg.title = turned ? '첫 메시지 뒤에는 벤더를 바꿀 수 없습니다' : switching ? `${switching.name} 로 바꾸는 중…` : '';
     // 잠겼을 때는 칸의 이름 풍선을 빼서 토글 전체의 사유(vendorSeg.title)가 보이게 한다
-    vendorSeg.replaceChildren(...Object.keys(VENDOR_NAME).map((v) => h('button', { class: 'seg', title: locked ? null : VENDOR_NAME[v], 'aria-label': VENDOR_NAME[v], 'aria-pressed': String(v === cur), 'aria-disabled': String(locked), onclick: () => (v === 'custom' ? showCustom() : switchVendor(v)) },
+    vendorSeg.replaceChildren(...Object.keys(VENDOR_NAME).map((v) => h('button', { class: 'seg', title: locked ? null : VENDOR_NAME[v], 'aria-label': VENDOR_NAME[v], 'aria-pressed': String(v === cur), 'aria-disabled': String(locked), onclick: () => (v === 'custom' ? showCustom() : showVendor(v)) },
       vendorIcon(v), v === cur ? h('span', {}, VENDOR_NAME[v]) : null)));
   }
   function showCustom() { if (turned || switching || !models) return; segTab = 'custom'; renderModels(); }
+  // 벤더 칸은 보기만 한다 — 기억해 둔 그 벤더의 목록을 보이고, 모델을 고를 때 뒤에서 바꾼다 (ticket slcode-model-switch-wait, 사용자 결정 2026-11-29 안 1).
+  // 기억해 둔 것이 없으면(Antigravity 처음 등) 목록을 받으려고 바로 바꾼다
+  function showVendor(v) {
+    if (turned || switching || !models) return;
+    if (v !== vendorNow() && !models.cached?.[v]?.length) { switchVendor(v); return; }
+    segTab = v === vendorNow() ? null : v; renderModels();
+  }
   modelMenu.addEventListener('toggle', (e) => { if (e.newState === 'closed' && segTab) { segTab = null; if (models) renderModels(); } });
-  /** prov 를 주면 그 프로바이더의 model 로 (엔진은 prov.vendor), 아니면 공식 계정의 v */
-  function switchVendor(v, prov = null, model) {
+  /** prov 를 주면 그 프로바이더의 model 로 (엔진은 prov.vendor), 아니면 공식 계정의 v — pick 은 기억해 둔 목록에서 고른 모델(새 벤더가 뜬 뒤 넣는다) */
+  function switchVendor(v, prov = null, model, pick = null) {
     if (turned || switching || !current || (v === (info?.vendor ?? 'claude') && (prov?.id ?? null) === (models?.provider?.id ?? null))) return;
-    switching = { name: prov?.name ?? VENDOR_NAME[v], vendor: v, custom: !!prov }; segTab = null; paintVendor();
-    modelMenu.replaceChildren(vendorSeg, h('div', { class: 'note' }, `${switching.name} 로 바꾸는 중…`));
+    switching = { name: prov?.name ?? VENDOR_NAME[v], vendor: v, custom: !!prov, pick }; segTab = null;
+    if (pick) { modelName = pick.displayName; modelKey = keyOf(pick); effortNow = null; paintModel(); renderSide(); } // effort 는 새 벤더 기본으로 돌아간다
+    // 그 벤더의 마지막 목록(session.models 의 cached)이 있으면 곧바로 그려 고를 수 있게 한다 — 고른 모델은 새 벤더가 뜬 뒤 그 목록에 있을 때 넣는다
+    // (ticket slcode-model-switch-wait, 사용자 결정 2026-11-29). 없으면(그 계정으로 처음) 새 벤더가 뜰 때까지 한 줄
+    const cached = !prov && models?.cached?.[v];
+    if (cached?.length) { models = { ...models, current: null, effort: null, models: cached, provider: null }; renderModels(); }
+    else { paintVendor(); modelMenu.replaceChildren(vendorSeg, h('div', { class: 'note' }, `${switching.name} 로 바꾸는 중…`)); }
     // 응답 뒤 core 가 바뀐다 — 그 사이 보낸 요청은 serve 의 중계가 새 core 에 다시 보낸다. 모델 목록은 새 벤더가 뜬 뒤에 온다
     rpc('session.setVendor', { id: current, vendor: v, ...(prov ? { provider: prov.id, model } : {}) })
-      .then(() => { loadStatus(); loadCommands(); loadMcp(); loadPlugins(); paintHero(); return loadModels(); })
-      .catch((e) => { push(h('div', { class: 'meta err' }, e.message)); return loadModels(); })
-      .finally(() => { switching = null; paintVendor(); });
+      .then(async () => {
+        loadStatus(); loadCommands(); loadMcp(); loadPlugins(); paintHero();
+        const r = await rpc('session.models', { id: current }); // 새 벤더가 뜬 뒤에 온다 — 그때까지 고른 것을 넣는다
+        const pick = switching.pick;
+        if (!pick || !r.models.length) return; // 빈 목록 — 새 벤더가 뜨지 못했다. core 가 옛 벤더로 되돌린다
+        // 같은 모델의 value 가 때마다 다르다 — Claude 는 fable 이었다가 claude-fable-5-2[1m] 로 온다 (2026-11-29 실측). 이름·풀린 id 로도 찾는다
+        const base = (x) => (x ?? '').replace(/\[.*\]$/, '');
+        const hit = r.models.find((m) => m.value === pick.value) ?? r.models.find((m) => m.displayName === pick.displayName)
+          ?? r.models.find((m) => m.value !== 'default' && pick.resolvedModel && base(m.resolvedModel) === base(pick.resolvedModel));
+        if (hit) await rpc('session.setModel', { id: current, model: hit.value });
+        else push(h('div', { class: 'meta' }, `${pick.displayName} 모델은 지금 계정의 ${switching.name} 목록에 없어 기본 모델로 돕니다`));
+      })
+      .catch((e) => { push(h('div', { class: 'meta err' }, e.message)); })
+      .finally(async () => { switching = null; await loadModels(); paintVendor(); });
   }
   // 시작 프로필 — 첫 메시지 전에 채팅창 가운데에서 고른다 (ticket slcode-session-profile, 사용자 2026-10-30). session.setProfile 은 setVendor 처럼 같은 세션 id 로
   // core 를 그 프로필로 다시 띄운다. 첫 메시지 뒤엔 감춘다 — 지금 프로필은 사이드바 "에이전트 플러그인" 칸에 남는다. 옛 core(session.profiles 없음)면 보이지 않는다
@@ -2115,7 +2140,7 @@ export function mountAgentFront(root, transport, opts = {}) {
     else if (m.event === 'session.flow' && m.params.id === current) paintFlow(m.params.view);
     else if (m.event === 'session.queue' && m.params.id === current) paintQueue(m.params.items);
     else if (m.event === 'session.restored' && m.params.id === current) restoreInput(m.params.text, m.params.attachments);
-    else if (m.event === 'core.replaced') { loadCommands(); promptBusy = false; loadPlugins(); } // 옛 core 에서 받은 명령 목록을 새 core 의 것으로 — serve 가 다시 붙은 뒤에 알린다
+    else if (m.event === 'core.replaced') { loadCommands(); promptBusy = false; loadPlugins(); if (!switching) loadModels(); } // 새 벤더가 뜨지 못해 core 가 옛 벤더로 되돌렸을 때도 목록이 따라온다 // 옛 core 에서 받은 명령 목록을 새 core 의 것으로 — serve 가 다시 붙은 뒤에 알린다
     else if (m.event === 'session.closed' && m.params.id === current) paintQueue([]); // 큐는 메모리에만 있어 함께 사라진다. 나머지는 session.exit 이벤트가 이미 그렸다
     else if (m.event === 'settings.changed') setSettings(m.params);
   });
@@ -2159,7 +2184,10 @@ export function mountAgentFront(root, transport, opts = {}) {
     models = r; renderModels();
   }
   function renderModels() {
-    const r = { ...models, models: models.models.map((m) => ({ ...m })) };
+    // 다른 벤더 칸을 보는 중 — 그 벤더의 기억해 둔 목록을 그리고, 고르면 그 벤더로 바꾼다 (showVendor)
+    const peek = !switching && segTab && segTab !== 'custom' && segTab !== vendorNow() ? segTab : null;
+    const src = peek ? { ...models, current: null, effort: null, models: models.cached?.[peek] ?? [], provider: null } : models;
+    const r = { ...src, models: src.models.map((m) => ({ ...m })) };
     // 세션 모델이 [1m](1M 컨텍스트) 변형이면 CLI 가 버전 없는 5개 목록(Fable / Sonnet / Opus (1M context) …)을 준다 (2026-09-27 실측).
     // 표시 이름에 숫자가 없으면 모델 id 에서 버전을 뽑아 첫 단어 뒤에 붙인다: claude-fable-5-1 → Fable 5.1, claude-haiku-4-5-20251001 → Haiku 4.5
     const base = (v) => (v ?? '').replace(/\[.*\]$/, '');
@@ -2171,13 +2199,16 @@ export function mountAgentFront(root, transport, opts = {}) {
     // 지금 모델 찾기는 core 의 effortMisfit 과 같다 — 모르면(첫 턴 전) default
     const cur = r.current == null ? r.models.find((m) => m.value === 'default')
       : r.models.find((m) => m.value === r.current) ?? r.models.find((m) => m.value !== 'default' && base(m.resolvedModel) === base(r.current));
-    modelName = cur?.displayName ?? r.current ?? '모델'; modelKey = keyOf(cur, r.current); effortNow = r.effort;
-    if (r.provider) modelName = `${r.provider.name} · ${modelName}`; // custom 세션 — 알약에 프로바이더 이름 (ticket slcode-custom-provider)
-    paintModel(); renderSide(); renderStat(); // 상단 요약의 모델 이름. 비용 칸은 custom 세션에서 숨는다 — Claude Code 가 모르는 모델을 Anthropic 가격으로 셈한다 (ticket slcode-custom-provider)
+    // 벤더를 바꾸는 중에 그린 마지막 목록(switchVendor)은 메뉴만 — 알약·effort 는 새 벤더가 뜬 뒤의 목록으로 (고른 모델은 알약에 바로 보인다)
+    if (!switching && !peek) {
+      modelName = cur?.displayName ?? r.current ?? '모델'; modelKey = keyOf(cur, r.current); effortNow = r.effort;
+      if (r.provider) modelName = `${r.provider.name} · ${modelName}`; // custom 세션 — 알약에 프로바이더 이름 (ticket slcode-custom-provider)
+      paintModel(); renderSide(); renderStat(); // 상단 요약의 모델 이름. 비용 칸은 custom 세션에서 숨는다 — Claude Code 가 모르는 모델을 Anthropic 가격으로 셈한다 (ticket slcode-custom-provider)
+    }
     modelBtn.style.display = r.models.length || r.provider || r.providers?.length ? '' : 'none';
     // effort 슬라이더 — 단계는 고른 모델의 efforts(core 가 준다: Claude 는 supportedEffortLevels, 없으면 CLAUDE_EFFORTS · Codex 는 모델의 목록). 비었으면 없다
     // ChatGPT 꼴 (사용자 2026-09-27): 위에 단계 이름, 아래 range 한 칸 = 한 단계. 놓으면 session.setEffort (다음 턴부터)
-    const efforts = cur?.efforts ?? [];
+    const efforts = switching || peek ? [] : cur?.efforts ?? [];
     let effortBox = null;
     if (efforts.length) {
       const span = Math.max(1, efforts.length - 1);
@@ -2197,12 +2228,19 @@ export function mountAgentFront(root, transport, opts = {}) {
     for (const m of r.models) { if (!ver(m).length) continue; const f = fam(m); if (!best.has(f) || newer(ver(m), ver(best.get(f)))) best.set(f, m); }
     const top = r.models.filter((m) => best.get(fam(m)) === m), rest = r.models.filter((m) => !top.includes(m));
     // 골라도 메뉴는 열어 둔다 — 이어서 effort 를 고를 수 있게. 닫기는 바깥 클릭·Esc (사용자 2026-10-24)
-    const item = (m) => h('button', { class: 'item', 'aria-checked': String(m === cur), onclick: (e) => { for (const b of modelMenu.querySelectorAll('.item[aria-checked]')) b.setAttribute('aria-checked', String(b === e.currentTarget)); modelName = m.displayName; modelKey = keyOf(m); paintModel(); renderSide(); rpc('session.setModel', { id: current, model: m.value }).then(loadModels).catch((e) => push(h('div', { class: 'meta err' }, e.message))); } }, m.displayName);
+    const item = (m) => h('button', { class: 'item', 'aria-checked': String(switching ? m.value === switching.pick?.value : !peek && m === cur), onclick: (e) => {
+      if (peek) { switchVendor(peek, null, undefined, m); return; }
+      for (const b of modelMenu.querySelectorAll('.item[aria-checked]')) b.setAttribute('aria-checked', String(b === e.currentTarget));
+      modelName = m.displayName; modelKey = keyOf(m); paintModel(); renderSide();
+      if (switching) { switching.pick = m; return; } // 새 벤더가 뜬 뒤 switchVendor 가 넣는다
+      rpc('session.setModel', { id: current, model: m.value }).then(loadModels).catch((e) => push(h('div', { class: 'meta err' }, e.message)));
+    } }, m.displayName);
     const more = h('div', { class: 'more' }, ...rest.map(item));
     if (modelMenu.querySelector('.more.open')) more.classList.add('open'); // 다시 그려도 펼친 채로
     paintVendor();
     if (tabNow() === 'custom') { modelMenu.replaceChildren(vendorSeg, ...customItems(r, cur, item), (r.provider && effortBox) || ''); return; } // 공식 세션에서 custom 칸을 볼 때는 지금 모델의 effort 를 감춘다
-    modelMenu.replaceChildren(vendorSeg, ...top.map(item), h('button', { class: 'item toggle', onclick: () => more.classList.toggle('open') }, '더 많은 모델'), more, effortBox ?? '');
+    modelMenu.replaceChildren(vendorSeg, ...top.map(item), h('button', { class: 'item toggle', onclick: () => more.classList.toggle('open') }, '더 많은 모델'), more, effortBox ?? '',
+      switching ? h('div', { class: 'note' }, `${switching.name} 시작 중…`) : '');
   }
   /** custom 칸 — 프로바이더마다 이름 줄 + 모델. 지금 프로바이더의 모델은 session.setModel(item), 다른 프로바이더의 모델은 그 엔진으로 바꾼다(첫 메시지 전만).
    *  맨 아래 "프로바이더 관리" 는 시작 화면과 같은 관리 창을 연다 */

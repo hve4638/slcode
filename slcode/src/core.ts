@@ -41,6 +41,7 @@ import { BUILD_FILES } from 'slcode-plugin/agentBuild';
 import { latestVersion, promptNames, sessionPrompt, type PromptRef } from './promptLibrary.js';
 import { claudeSessionExists } from './vendor.js';
 import { claudeConnection, claudeThinking, codexProviderArgs, codexProviderEnv, getProvider, modelLimits, providerOpenError, readProviders, type Provider } from './provider.js';
+import { cachedModels, prefetchModels, saveModels } from './modelCache.js';
 import { agentPaths, currentBuilds, loadSessionPlugins, reloadSessionPlugins, SESSION_LINKS, unlinkSessionPlugins, type Loaded, type SessionPlugins } from 'slcode-plugin/agentPlugins';
 import { HookRunner, type LoadedCommand } from 'slcode-plugin/hookRunner';
 import { commandTable, completeInput, fullName, resolveCommand } from './pluginCommands.js';
@@ -83,6 +84,9 @@ export function codexPathArgs(env: NodeJS.ProcessEnv, platform: NodeJS.Platform 
 const OWNER_GRACE_MS = (Number(process.env.SLCODE_OWNER_GRACE_SECS) > 0 ? Number(process.env.SLCODE_OWNER_GRACE_SECS) : 10) * 1000;
 /** 벤더 종료를 기다리는 상한 — core 는 detached 라 superlite 의 SIGKILL(서비스 중지 3초 뒤)이 닿지 않는다. 넘으면 정리하고 끝낸다 */
 const CLOSE_DEADLINE_MS = 5000;
+/** 다른 벤더 목록 받기를 세션이 뜬 뒤 이만큼 미룬다 — 기동·첫 턴과 겹치지 않게 */
+const PREFETCH_DELAY_MS = 3000;
+const VENDOR_LABEL: Record<Vendor, string> = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' };
 /** 교체 중 표시의 기한 — 그동안 붙으려는 쪽(CLI·serve)이 새 core 를 기다린다. 벤더 종료(CLOSE_DEADLINE_MS)와 새 core 기동이 이 안에 든다 */
 const REPLACE_MS = 30000;
 /** 교체 때 입력 초안을 넘기는 세션 폴더의 파일 — 새 core 가 읽고 지운다 */
@@ -113,6 +117,8 @@ export type CoreOptions = {
   profile?: string;
   /** 시작 화면에서 연 새 세션 — meta.fromStart 로 남긴다 */
   fromStart?: boolean;
+  /** 벤더 전환으로 뜬 core — 첫 메시지 전에 새 벤더가 뜨지 못하면 meta 를 이 옛 벤더 값으로 되돌려 다시 띄운다 (ticket slcode-model-switch-wait, 사용자 결정 2026-11-29) */
+  revert?: { vendor: Vendor; provider?: string; model?: string; effort?: string };
   /** 새 세션의 env (ticket slcode-new-session-env) — meta.env 로 남겨 띄울 때마다 벤더 env 에 넣는다. 이어받는 세션에 주면 bad_request */
   env?: Record<string, string>;
   /** 새 세션의 세션 인자 (ticket slcode-agent-plugin-part-when) — meta.params 로 남겨 띄울 때마다 SLCODE_PARAM_<이름> env·에이전트 플러그인 part 조건·js/ts 훅에 준다. 이어받는 세션에 주면 bad_request */
@@ -577,12 +583,18 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     'session.models': async (_c, p) => {
       const s = mine(p?.id);
       const providers = readProviders(P.dir).map((x) => ({ id: x.id, name: x.name, vendor: x.vendor, models: x.models }));
-      if (!provider) return { ...(await s.models()), provider: null, providers };
+      // 다른 벤더의 마지막 목록 — 벤더 토글이 새 벤더가 뜨기 전에 그린다 (modelCache.ts, ticket slcode-model-switch-wait). custom 세션엔 공식 벤더 모두
+      const vendor = logFile.meta.vendor ?? 'claude';
+      if (!provider) {
+        const r = await s.models();
+        saveModels(P.dir, vendor, env, r.models);
+        return { ...r, provider: null, providers, cached: cachedModels(P.dir, env, vendor) };
+      }
       const now = getProvider(P.dir, provider.id) ?? provider;
       const efforts = now.features.effort ? (codex ? ['low', 'medium', 'high'] : CLAUDE_EFFORTS) : [];
       const cur = logFile.meta.model ?? now.models[0] ?? null;
       return {
-        current: cur, effort: now.features.effort ? logFile.meta.effort ?? null : null, provider: { id: now.id, name: now.name }, providers,
+        current: cur, effort: now.features.effort ? logFile.meta.effort ?? null : null, provider: { id: now.id, name: now.name }, providers, cached: cachedModels(P.dir, env, null),
         models: [...new Set([...now.models, ...(cur ? [cur] : [])])].map((m) => ({ value: m, resolvedModel: m, displayName: m, description: now.name, efforts })),
       };
     },
@@ -612,10 +624,11 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       const nextAcp = acpVendor(p.vendor);
       if (nextAcp) { const why = await acpRunnable(nextAcp, env); if (why) throw new CoreError(ERR.badRequest, `${nextAcp.bin} is not available: ${why}`); }
       check(); // 띄워 보는 사이 턴이 들어왔을 수 있다
+      const back = { vendor: logFile.meta.vendor ?? 'claude', provider: logFile.meta.provider, model: logFile.meta.model ?? undefined, effort: logFile.meta.effort ?? undefined };
       // 벤더 세션·모델·effort 는 옛 벤더의 것이다 — 새 벤더 기본으로 (undefined 는 meta 파일에서 빠진다)
       logFile.updateMeta({ vendor: p.vendor, provider: prov?.id, vendorSessionId: null, model, effort: undefined });
       log(`vendor switched to ${p.vendor} — replacing this core`);
-      void replace(PKG); // retiring 을 바로 세운다. 이 응답은 연결이 끝나기 전에 나간다
+      void replace(PKG, true, back); // retiring 을 바로 세운다. 이 응답은 연결이 끝나기 전에 나간다
       return { ok: true };
     },
     // 시작 프로필 (ticket slcode-session-profile, 사용자 2026-10-30) — 새 세션의 채팅창 가운데에서 첫 메시지 전에 고른다. 바꾸면 meta.profile 을 고치고
@@ -1005,6 +1018,8 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   // 벤더가 기동 중(아래 listen 을 기다리는 사이)에 죽으면 close 가 아직 없다 — 사유를 들고 있다가 끝에서 던진다 (2026-10-04 실측: TDZ 'close' 로 진짜 사유가 묻혔다)
   let closeFn: ((reason?: string) => Promise<void>) | null = null;
   let earlyExit: string | null = null;
+  let revertPending = false, reverted = false;
+  const prefetching = new AbortController(); // 다른 벤더 목록 받기 — 닫히거나 교체되면 멈춘다
   session.onEvent((e) => {
     if (e.ev.kind === 'session.state') broadcast('session.changed', session.info());
     if (e.ev.kind === 'session.state' && (e.ev.state === 'idle' || e.ev.state === 'starting')) { drainWaiting(); flushMail(); }
@@ -1012,7 +1027,9 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     if (parentId && e.ev.kind === 'turn.start') { turnRef = nextRef; nextRef = null; }
     if (parentId && e.ev.kind === 'turn.end') answered = true;
     if (e.ev.kind === 'session.state' && e.ev.state === 'idle') { maybeEndWithAnswer(); maybeEndDecided(); }
-    if (e.ev.kind === 'session.exit') { broadcast('session.closed', { id: sid, reason: e.ev.reason }); const r = `session exited: ${e.ev.reason}`; if (closeFn) void closeFn(r); else earlyExit = r; }
+    // 벤더 전환으로 뜬 core 가 첫 메시지 전에 새 벤더를 띄우지 못했다(로그인 없음 등) — 닫지 않고 옛 벤더로 되돌린다. 기동 중(close 전)이면 끝에서
+    if (e.ev.kind === 'session.exit' && opts.revert && !logFile.all.some((x) => x.ev.kind === 'turn.start')) { revertPending = true; if (closeFn) revertVendor(); }
+    else if (e.ev.kind === 'session.exit') { broadcast('session.closed', { id: sid, reason: e.ev.reason }); const r = `session exited: ${e.ev.reason}`; if (closeFn) void closeFn(r); else earlyExit = r; }
     if (e.ev.kind === 'task') { if (e.ev.phase === 'ended') bg.delete(e.ev.taskId); else if (e.ev.background) bg.add(e.ev.taskId); }
     if (retire) setImmediate(maybeRetire); // idle 에서 밀린 메시지가 턴으로 들어갔는지 본 뒤에
   });
@@ -1211,6 +1228,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   let closing: Promise<void> | null = null;
   const close = (reason = 'closed'): Promise<void> => (closing ??= retiring ? done : (async () => {
     closed = true;
+    prefetching.abort();
     disarmOwnerGrace();
     log(`closing: ${reason}`);
     activity.exited();
@@ -1255,8 +1273,19 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     if (owner && !owner.follows) { log('replacement cancelled: the session owner cannot follow it'); retire = null; return; }
     void replace(retire.pkg);
   }
-  async function replace(pkg: string) {
+  function revertVendor() {
+    if (reverted) return;
+    reverted = true;
+    const r = opts.revert!, name = (v: Vendor, prov?: string) => (prov ? getProvider(P.dir, prov)?.name ?? prov : VENDOR_LABEL[v]);
+    session.notice(`${name(logFile.meta.vendor ?? 'claude', logFile.meta.provider)} 를 띄우지 못해 ${name(r.vendor, r.provider)} 로 되돌렸습니다`);
+    log(`vendor ${logFile.meta.vendor} did not start — back to ${r.vendor}`);
+    logFile.updateMeta({ vendor: r.vendor, provider: r.provider, vendorSessionId: null, model: r.model, effort: r.effort });
+    void replace(PKG, true); // 되돌린 벤더도 못 뜨면 그때는 닫는다 — revert 를 넘기지 않는다
+  }
+  /** fresh — 새 core 가 옛 벤더 대화를 이어받지 않는다(벤더 전환). 옛 벤더가 내려가기를 기다리지 않고 새 core 를 띄운다. revert — 새 core 가 새 벤더를 못 띄우면 돌아갈 값 */
+  async function replace(pkg: string, fresh = false, revert?: CoreOptions['revert']) {
     retiring = true; closed = true;
+    prefetching.abort();
     // background 작업은 지금 놓는다 — closed 뒤에 끝난 것은 take 가 버리는데 기록은 끝남으로 남아 새 core 도 알리지 않았다 (ticket slcode-flaky-tests). 놓으면 새 core 가 exit 파일로 알린다
     bgs.release();
     disarmOwnerGrace();
@@ -1270,8 +1299,12 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     peer.close(); // 새 core 가 자기 pid 로 다시 오른다
     if (draft) try { fs.writeFileSync(draftFile, draft); } catch {}
     let deadline: NodeJS.Timeout | undefined;
-    await Promise.race([session.close('replaced', true), new Promise<void>((r) => { deadline = setTimeout(() => { log(`vendor did not close in ${CLOSE_DEADLINE_MS / 1000}s — leaving it`); r(); }, CLOSE_DEADLINE_MS); })]);
-    clearTimeout(deadline);
+    const closing = Promise.race([session.close('replaced', true), new Promise<void>((r) => { deadline = setTimeout(() => { log(`vendor did not close in ${CLOSE_DEADLINE_MS / 1000}s — leaving it`); r(); }, CLOSE_DEADLINE_MS); })])
+      .finally(() => clearTimeout(deadline));
+    // 벤더 전환은 옛 Claude CLI 가 내려가는 0.3~0.9초를 기다리지 않는다 (ticket slcode-model-switch-wait 실측, 사용자 결정 2026-11-29). 새 core 가 같은 events.jsonl 에
+    // 쓰므로 내려가는 사이에 옛 벤더가 낸 기록(훅 알림 등)은 버린다. 같은 대화를 resume 하는 교체는 claude 자식이 먼저 내려가 있어야 한다
+    if (fresh) session.mute();
+    else await closing;
     await hooks?.close(); // 상태는 파일에 있다 — 새 core 가 이어 쓴다
     children.release(); // 새 core 가 다시 소유한다 (Children.adoptLive)
     await inspect?.close();
@@ -1279,7 +1312,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     store?.close();
     try {
       // 권한 모드·모델·inspect 는 meta 를 따른다 — 기동 때의 opts.permissionMode 를 넘기면 그 뒤 바꾼 모드가 되돌아간다
-      const next = await spawnCore({ dir: P.dir, cwd, resume: sid, raw: opts.raw }, pkg);
+      const next = await spawnCore({ dir: P.dir, cwd, resume: sid, raw: opts.raw, ...(revert ? { revert } : {}) }, pkg);
       log(`replaced by core ${next.pid}`);
       broadcast('core.replaced', { pid: next.pid ?? 0, version: next.version ?? '' });
     } catch (e) {
@@ -1292,13 +1325,19 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     }
     try { fs.unlinkSync(mark); } catch {}
     for (const s of socks) s.end();
+    await closing; // 옛 벤더 자식을 남기고 끝나지 않게
     resolveDone();
   }
   // 교체 전의 core(또는 죽은 core)가 띄운 background 작업. 이미 끝난 것은 여기서 바로 메일 → session.send → onEvent 가 retire 를 읽으므로
   // 그 선언 뒤에 둔다 — 앞에 두면 TDZ 로 기동이 죽어 resume·교체가 실패하고 끝 알림이 사라졌다 (ticket slcode-flaky-tests)
   bgs.adopt();
-  if (earlyExit) { await close(earlyExit); throw new CoreError('vendor_exit', earlyExit); }
+  if (revertPending) revertVendor();
+  else if (earlyExit) { await close(earlyExit); throw new CoreError('vendor_exit', earlyExit); }
   armOwnerGrace();
+  // 벤더는 첫 메시지 전에만 바꾼다 — 그때 다른 벤더의 목록을 기억해 둔 것이 없으면 뒤에서 받아 둔다 (modelCache.prefetchModels). 기동·첫 턴과 겹치지 않게 조금 뒤, 팀원은 하지 않는다
+  if (!parentId && !logFile.all.some((x) => x.ev.kind === 'turn.start') && process.env.SLCODE_MODEL_PREFETCH !== '0') {
+    setTimeout(() => void prefetchModels(P.dir, env, cwd, provider ? null : logFile.meta.vendor ?? 'claude', prefetching.signal), PREFETCH_DELAY_MS).unref();
+  }
   return { sock: sockPath, session: session.info(), close, done };
 }
 

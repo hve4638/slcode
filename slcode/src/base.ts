@@ -117,7 +117,12 @@ export abstract class AgentSession {
   /** core 가 이 세션을 열었다(기동마다) — 기록에 session.opened 로 남는다 */
   opened(source: 'startup' | 'resume') { this.emit({ kind: 'session.opened', source }); }
 
+  /** core 교체(벤더 전환) — 내려가는 사이의 기록을 버린다. 새 core 가 같은 기록 파일에 이어 쓴다 */
+  mute() { this.muted = true; }
+  private muted = false;
+
   protected emit(ev: CoreEvent, raw?: unknown) {
+    if (this.muted) return;
     if (ev.kind === 'session.state') this.state = ev.state;
     if (this.rawOn && raw !== undefined) ev = { ...ev, raw };
     const e: LoggedEvent = { seq: ++this.seq, at: Date.now(), ev };

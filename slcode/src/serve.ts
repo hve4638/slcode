@@ -378,7 +378,11 @@ export async function serveSession(opts: ServeOptions): Promise<ServeHandle> {
         if (owns) await next.request('core.own', { pid: process.pid, follows: true });
         if (registered) await next.request('serve.register', { ...registered, version: VERSION });
         log(`core replaced (pid ${(await next.request('core.auth', {})).pid}) — reconnected`);
-      } catch (e) { log(`core replaced but reconnecting failed: ${(e as Error).message}`); shutdown(); }
+      } catch (e) {
+        // 붙은 core 가 곧바로 또 교체 중이다(새 벤더를 못 띄워 되돌리는 교체 등, ticket slcode-model-switch-wait) — 세션이 끝난 것이 아니다. 그 core 가 core.replaced 를 보내고 끊으면 hook 이 다음 core 에 붙는다
+        if ((e as CoreError).code === ERR.retiring) return;
+        log(`core replaced but reconnecting failed: ${(e as Error).message}`); shutdown();
+      }
     });
   };
   hook(control);

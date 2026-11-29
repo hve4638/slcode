@@ -98,12 +98,19 @@ export class Children {
   }
 
   private async adopt(id: string, sock: string, takeover: boolean): Promise<void> {
-    const conn = await connectSession(sock);
-    let r: Methods['session.attach']['result'];
-    try {
-      await conn.request('core.own', { pid: process.pid, follows: true, parent: true, ...(takeover ? { takeover: true } : {}) });
-      r = await conn.request('session.attach', { id, since: Number.MAX_SAFE_INTEGER });
-    } catch (e) { conn.close(); throw e; }
+    let conn: RpcClient, r: Methods['session.attach']['result'];
+    for (;;) {
+      conn = await connectSession(sock);
+      try {
+        await conn.request('core.own', { pid: process.pid, follows: true, parent: true, ...(takeover ? { takeover: true } : {}) });
+        r = await conn.request('session.attach', { id, since: Number.MAX_SAFE_INTEGER });
+        break;
+      } catch (e) {
+        conn.close();
+        // 붙은 core 가 곧바로 또 교체 중이다 — 교체 표시를 보고 다음 core 를 기다려 다시 붙는다 (ticket slcode-model-switch-wait)
+        if ((e as CoreError).code !== ERR.retiring) throw e;
+      }
+    }
     const old = this.kids.get(id);
     const kid: Kid = { id, sock, conn, state: r.info.state, pending: new Map(r.pending.map((p) => [p.requestId, p])), closing: old?.closing ?? false };
     this.kids.set(id, kid);

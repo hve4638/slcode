@@ -322,12 +322,16 @@ test('벤더 전환: 첫 메시지 전 claude → codex 는 같은 세션 id 로
   assert.equal(await corePid(a), oldCore);
   await a.call('session.setVendor', { id, vendor: 'bogus' }).then((r) => assert.match(r.error.message, /claude\|codex/));
 
+  const claudeModels = (await a.call('session.models', { id })).result.models;
   let closed = false;
   void a.closed.then(() => (closed = true));
   assert.deepEqual((await a.call('session.setVendor', { id, vendor: 'codex' })).result, { ok: true });
   // 응답 뒤 바로 보낸 요청은 내려가는 core 가 retiring 으로 돌려보내고 중계가 새 core 에 다시 보낸다
   const models = (await a.call('session.models', { id })).result;
   assert.deepEqual(models.models.map((m: any) => [m.value, m.efforts]), [['fake-model', ['low', 'high']]], '새 벤더(가짜 codex)의 모델 목록');
+  // 벤더별 마지막 목록 — 벤더 토글이 새 벤더가 뜨기 전에 그린다 (ticket slcode-model-switch-wait)
+  assert.deepEqual(models.cached?.claude, claudeModels.length ? claudeModels : undefined, '앞 벤더(claude)의 마지막 목록이 함께 온다');
+  assert.equal(models.cached?.codex, undefined, '지금 벤더의 것은 싣지 않는다');
   const newCore = await corePid(a);
   assert.notEqual(newCore, oldCore);
   assert.equal(closed, false, '화면 연결은 끊기지 않는다');
@@ -337,6 +341,9 @@ test('벤더 전환: 첫 메시지 전 claude → codex 는 같은 세션 id 로
   assert.equal(meta.vendor, 'codex');
   assert.equal(meta.effort, undefined, '옛 벤더의 effort 는 비운다');
   assert.equal(meta.vendorSessionId, null, '첫 턴 전의 codex thread 는 남기지 않는다 (ticket slcode-resume-empty-claude)');
+  // 옛 벤더가 내려가기를 기다리지 않고 새 core 를 띄운다 — 내려가는 사이의 옛 기록이 새 core 의 기록과 섞이지 않는다
+  const seqs = EventLog.open(corePaths(dir).sessionsDir, id)!.all.map((x) => x.seq);
+  assert.ok(seqs.every((q, i) => i === 0 || q > seqs[i - 1]), `기록 seq 가 늘기만 한다: ${seqs.join(',')}`);
   assert.equal((await a.call('session.attach', { id, limit: 50 })).result.draft, '쓰던 글', '초안이 새 core 로 넘어갔다');
   // 소유자(진입 프로세스의 serve)가 새 core 에 다시 붙었다
   await waitFor(async () => (await a.call('server.info')).result.owner === e.child.pid, 5000);
@@ -372,6 +379,75 @@ test('시작 프로필 전환: 첫 메시지 전엔 대화 화면에서 바꾼�
   await waitFor(async () => (await a.call('server.info')).result.owner === e.child.pid, 5000);
   await a.call('session.send', { id, text: 'hello' });
   assert.match((await a.call('session.setProfile', { id, profile: 'default' })).error?.message ?? '', /profile is fixed after the first message/);
+  a.close();
+  e.child.kill('SIGINT');
+  assert.equal(await e.exit, 0);
+});
+
+test('벤더 전환: 새 벤더가 뜨지 못하면(로그인 없는 agy) 세션을 닫지 않고 옛 벤더로 되돌린다 (ticket slcode-model-switch-wait)', async (t) => {
+  const dir = tmp('slcode-vendor-');
+  const agy = path.resolve(import.meta.dirname, 'fixtures', 'fake-agy.mjs');
+  const e = cli(dir, ['new', tmp('slcode-work-'), '--model', 'haiku'], 'ignore', undefined, { SLCODE_AGY_BIN: `${process.execPath} ${agy}`, FAKE_AGY_NOAUTH: '1' });
+  t.after(() => { if (alive(e.child)) e.child.kill('SIGKILL'); });
+  const a = await screen(await e.first);
+  const id = (await a.call('server.info')).result.session;
+  await a.call('session.attach', { id, since: 0 });
+  let closed = false;
+  void a.closed.then(() => (closed = true));
+  assert.deepEqual((await a.call('session.setVendor', { id, vendor: 'antigravity' })).result, { ok: true });
+  const back = (l: EventLog) => l.all.some((x) => x.ev.kind === 'error' && /되돌렸습니다/.test((x.ev as any).message));
+  await waitFor(async () => back(EventLog.open(corePaths(dir).sessionsDir, id)!), 20000);
+  await waitFor(async () => (await a.call('session.models', { id })).result?.current === 'haiku', 20000); // 되돌린 core 가 답한다
+  const log = EventLog.open(corePaths(dir).sessionsDir, id)!;
+  assert.equal(log.meta.vendor, 'claude');
+  assert.equal(log.meta.model, 'haiku', '옛 벤더의 모델도 돌아온다');
+  const msgs = log.all.filter((x) => x.ev.kind === 'error').map((x) => (x.ev as any).message);
+  assert.ok(msgs.some((m) => /Antigravity 로그인이 필요합니다/.test(m)), msgs.join(' / '));
+  assert.ok(msgs.some((m) => /Antigravity 를 띄우지 못해 Claude 로 되돌렸습니다/.test(m)), msgs.join(' / '));
+  assert.equal(closed, false, '화면 연결은 끊기지 않는다');
+  assert.ok(alive(e.child), '세션이 닫히지 않았다');
+  a.close();
+  e.child.kill('SIGINT');
+  assert.equal(await e.exit, 0);
+});
+
+test('벤더 전환: 되돌리는 교체가 곧바로 이어져도(codex → 못 뜨는 agy → codex) 세션 소유자가 다음 core 에 다시 붙는다 — 세션이 닫히지 않는다', async (t) => {
+  const dir = tmp('slcode-vendor-');
+  const agy = path.resolve(import.meta.dirname, 'fixtures', 'fake-agy.mjs');
+  // 되돌리기가 소유자의 다시 붙기와 겹치는 때를 훑는다 — 가짜 agy 가 실패를 알리는 시점을 바꿔 가며 (사용자 데모 2026-11-29: 새 core 가 뜬 지 36ms 만에 되돌리기)
+  const delays = [0, 10, 20, 30, 40, 60, 80, 120];
+  const flag = path.join(dir, 'agy-delay');
+  const wrap = path.join(dir, 'agy.sh');
+  fs.writeFileSync(wrap, `#!/bin/sh\nFAKE_AGY_NOAUTH=$((1 + $(cat ${flag}))) exec ${process.execPath} ${agy} "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(flag, '0');
+  const e = cli(dir, ['new', tmp('slcode-work-'), '--vendor', 'codex'], 'ignore', undefined, { SLCODE_AGY_BIN: wrap });
+  t.after(() => { if (alive(e.child)) e.child.kill('SIGKILL'); });
+  const a = await screen(await e.first);
+  const id = (await a.call('server.info')).result.session;
+  await a.call('session.attach', { id, since: 0 });
+  const backs = () => EventLog.open(corePaths(dir).sessionsDir, id)!.all.filter((x) => x.ev.kind === 'error' && /되돌렸습니다/.test((x.ev as any).message)).length;
+  for (let i = 1; i <= delays.length; i++) {
+    fs.writeFileSync(flag, String(delays[i - 1]));
+    await waitFor(async () => { const r = await a.call('session.setVendor', { id, vendor: 'antigravity' }); return !r.error && r; }, 20000);
+    await waitFor(async () => backs() >= i, 20000);
+    await waitFor(async () => { const r = await a.call('session.models', { id }); return r.result?.current === 'fake-model' && r; }, 20000);
+    await waitFor(async () => (await a.call('server.info')).result?.owner === e.child.pid, 20000).catch(() => {});
+    assert.ok(alive(e.child), `${i} 번째 되돌리기 뒤에도 세션이 살아 있다: ${e.stderr()}`);
+  }
+  assert.equal((await a.call('server.info')).result.owner, e.child.pid, '진입 프로세스가 마지막 core 도 소유한다');
+  a.close();
+  e.child.kill('SIGINT');
+  assert.equal(await e.exit, 0);
+});
+
+test('모델 목록 미리 받기: 첫 메시지 전의 새 세션은 기억해 둔 것이 없는 다른 벤더(codex)의 목록을 뒤에서 받아 둔다 (ticket slcode-model-switch-wait)', async (t) => {
+  const dir = tmp('slcode-vendor-');
+  const e = cli(dir, ['new', tmp('slcode-work-')], 'ignore', undefined, { SLCODE_MODEL_PREFETCH: '1' });
+  t.after(() => { if (alive(e.child)) e.child.kill('SIGKILL'); });
+  const a = await screen(await e.first);
+  const id = (await a.call('server.info')).result.session;
+  const cached = await waitFor(async () => (await a.call('session.models', { id })).result?.cached?.codex, 20000);
+  assert.deepEqual(cached.map((m: any) => [m.value, m.efforts]), [['fake-model', ['low', 'high']]], '가짜 codex 의 목록');
   a.close();
   e.child.kill('SIGINT');
   assert.equal(await e.exit, 0);

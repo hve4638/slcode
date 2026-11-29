@@ -134,8 +134,23 @@ export function userBaseUrl(layers: unknown): string | null {
 }
 
 /** app-server 를 잠깐 띄워 thread/read(includeTurns) 로 그 thread 의 턴들을 받고 내린다 — `slcode import` 가 이전 대화를 옮길 때 (세션 프로세스와 따로) */
-export async function readThread(id: string, cwd: string): Promise<any[]> {
-  const proc = spawnAppServer(undefined, cwd, process.env);
+export function readThread(id: string, cwd: string): Promise<any[]> {
+  return withAppServer(cwd, process.env, async (request) => (await request('thread/read', { threadId: id, includeTurns: true }))?.thread?.turns ?? []);
+}
+
+/** app-server 를 잠깐 띄워 고를 수 있는 모델 목록만 받고 내린다 — 모델 메뉴가 기억해 둘 목록 (modelCache.prefetchModels, ticket slcode-model-switch-wait) */
+export function codexModelList(env: NodeJS.ProcessEnv, cwd: string, signal: AbortSignal): Promise<ModelsResult['models']> {
+  return withAppServer(cwd, env, async (request) => codexModels((await request('model/list', {}))?.data ?? []), signal);
+}
+
+/** model/list 의 data → 모델 메뉴의 꼴. 숨은 모델은 뺀다 */
+function codexModels(data: any[]): ModelsResult['models'] {
+  return data.filter((m) => !m.hidden).map((m) => ({ value: m.id, resolvedModel: m.model, displayName: m.displayName, description: m.description ?? '', efforts: (m.supportedReasoningEfforts ?? []).map((e: any) => e.reasoningEffort ?? e) }));
+}
+
+/** app-server 를 띄워 initialize 한 뒤 fn 의 요청들을 하고 내린다 (세션 프로세스와 따로). signal 이면 그때 내린다 */
+async function withAppServer<T>(cwd: string, env: NodeJS.ProcessEnv, fn: (request: (method: string, params: unknown) => Promise<any>) => Promise<T>, signal?: AbortSignal): Promise<T> {
+  const proc = spawnAppServer(undefined, cwd, env);
   const waits = new Map<number, Waiter>();
   let n = 0;
   const fail = (e: Error) => { for (const w of waits.values()) w.rej(e); waits.clear(); };
@@ -149,11 +164,14 @@ export async function readThread(id: string, cwd: string): Promise<any[]> {
     if (w) { waits.delete(m.id); m.error ? w.rej(new Error(m.error.message ?? JSON.stringify(m.error))) : w.res(m.result); }
   });
   const request = (method: string, params: unknown) => new Promise<any>((res, rej) => { waits.set(++n, { res, rej }); proc.stdin!.write(JSON.stringify({ jsonrpc: '2.0', id: n, method, params }) + '\n'); });
+  const stop = () => fail(new Error('stopped'));
+  signal?.addEventListener('abort', stop);
   try {
+    if (signal?.aborted) throw new Error('stopped');
     await request('initialize', INIT);
     proc.stdin!.write(JSON.stringify({ jsonrpc: '2.0', method: 'initialized', params: {} }) + '\n');
-    return (await request('thread/read', { threadId: id, includeTurns: true }))?.thread?.turns ?? [];
-  } finally { proc.removeAllListeners('exit'); proc.stdin?.end(); proc.kill(); }
+    return await fn(request);
+  } finally { signal?.removeEventListener('abort', stop); proc.removeAllListeners('exit'); proc.stdin?.end(); proc.kill(); }
 }
 
 export class CodexSession extends AgentSession {
@@ -454,8 +472,7 @@ export class CodexSession extends AgentSession {
     return this.listed();
   }
   private listed(): ModelsResult {
-    const data: any[] = this.modelList ?? [];
-    return { current: this.model, effort: this.effort, models: data.filter((m) => !m.hidden).map((m) => ({ value: m.id, resolvedModel: m.model, displayName: m.displayName, description: m.description ?? '', efforts: (m.supportedReasoningEfforts ?? []).map((e: any) => e.reasoningEffort ?? e) })) };
+    return { current: this.model, effort: this.effort, models: codexModels(this.modelList ?? []) };
   }
   /** 기동 때 meta.effort 가 지금 모델에 없으면 알리고 thread 의 effort(벤더 기본)로 — 기동 전에 온 턴을 보내기 전에 (effortMisfit) */
   private async fitEffort(fallback: string | null) {

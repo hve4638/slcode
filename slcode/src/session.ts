@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { AgentCommandEvent, AgentHookEvent, ApprovalDecision, ApprovalRequest, Attachment, CoreEvent, RewindPreview, Usage, Limits, LimitWindow, McpStatus } from './protocol.js';
 import { EventLog, unrewound } from './eventLog.js';
-import { AgentSession, CLAUDE_EFFORTS, effortMisfit, type ApproveOpts, type Command, type VendorSources } from './base.js';
+import { AgentSession, CLAUDE_EFFORTS, effortMisfit, type ApproveOpts, type Command, type ModelsResult, type VendorSources } from './base.js';
 import { originOf } from './preview.js';
 import { SLCODE_PROMPT } from './prompt.js';
 import type { ClaudeLoad } from './profiles.js';
@@ -25,6 +25,23 @@ class AsyncQueue<T> implements AsyncIterable<T> {
 }
 
 type Pending = ApprovalRequest & { resolve: (r: PermissionResult) => void };
+
+/** supportedModels → 모델 메뉴의 꼴. effort 단계가 없는 모델은 CLAUDE_EFFORTS */
+function claudeModels(list: Awaited<ReturnType<Query['supportedModels']>>): ModelsResult['models'] {
+  return list.map((m) => ({ value: m.value, resolvedModel: m.resolvedModel, displayName: m.displayName, description: m.description, efforts: (m.supportedEffortLevels as string[] | undefined) ?? CLAUDE_EFFORTS }));
+}
+
+/** 세션 없이 Claude Code 가 고를 수 있는 모델 목록만 받는다 — 모델 메뉴가 기억해 둘 목록 (modelCache.prefetchModels, ticket slcode-model-switch-wait).
+ *  설정 파일·플러그인·훅·MCP 를 싣지 않고 대화 기록을 남기지 않는다. 프롬프트는 보내지 않는다 (요금 없음). signal 이면 그때 내린다 */
+export async function claudeModelList(env: NodeJS.ProcessEnv, cwd: string, signal: AbortSignal): Promise<ModelsResult['models']> {
+  const ac = new AbortController(), stop = () => ac.abort();
+  signal.addEventListener('abort', stop);
+  try {
+    if (signal.aborted) throw new Error('stopped');
+    const q = query({ prompt: new AsyncQueue<SDKUserMessage>(), options: { cwd, env: { ...env, IS_SANDBOX: '1' }, settingSources: [], persistSession: false, abortController: ac } });
+    return claudeModels(await q.supportedModels());
+  } finally { signal.removeEventListener('abort', stop); ac.abort(); }
+}
 
 /** Claude Code TUI 가 거절에 사용자 피드백을 붙일 때의 앞말 (cli 2.1.282·2.1.319 같은 문구) */
 const REJECT_WITH_FEEDBACK = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). To tell you how to proceed, the user said:\n";
@@ -149,7 +166,7 @@ export class ClaudeSession extends AgentSession {
       const applied = (await (this.q as any).getSettings())?.applied ?? {}; // getSettings 는 0.3.282 의 Query 타입에 없다 (런타임엔 있다)
       this.model ??= applied.model ?? null; this.effort ??= applied.effort ?? null;
     }
-    return { current: this.model, effort: this.effort, models: list.map((m) => ({ value: m.value, resolvedModel: m.resolvedModel, displayName: m.displayName, description: m.description, efforts: (m.supportedEffortLevels as string[] | undefined) ?? CLAUDE_EFFORTS })) };
+    return { current: this.model, effort: this.effort, models: claudeModels(list) };
   }
 
   /** 플랜 리밋 창 — SDK 의 /usage 자료(실험 메서드, 0.3.282). 벤더가 안 떠 있거나 플랜이 없으면 null. 한 번에 1.5초쯤 (2026-09-29 실측).
