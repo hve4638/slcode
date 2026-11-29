@@ -5,16 +5,11 @@
 // Claude Code 내장 스킬·도구·서브에이전트는 원문이 Claude Code 안에 있어 이름만, 한 줄로 접는다. 쓰는 프롬프트 고르기·에이전트 플러그인 다시 싣기·MCP 다시 연결은 그 줄의 정보에 app.js 가 만든 조각(parts)을 넣는다.
 import { closeOnBackdrop, glyph } from './settings.js';
 import { translateButton } from './translate.js';
+import { blockTag, ctxSplit, ctxTag, mcpTag, splitHeads, styleFile, tagOf } from './origin.js';
 
 const TABS = [['prompt', '지시문'], ['memory', 'AGENTS.md'], ['feat', '기능']];
-const ORIGIN = { builtin: 'Claude Code', user: '사용자', project: '프로젝트', local: '프로젝트 local', managed: '관리 정책', slcode: 'slcode', claudeai: 'claude.ai 커넥터', other: '출처 모름' };
-// 첫 메시지에서 Claude Code 가 쓰는 안내 문단의 이름 — 모르는 문단은 첫 문장이 이름 (Claude Code 2.1.322 기준)
-const CTX_NAMES = [[/^Attribution for git commits/, '커밋 표기 안내'], [/^The following deferred tools/, '나중에 불러오는 도구'], [/^The following MCP servers are configured but failed/, '연결 실패한 MCP'],
-  [/^Available agent types/, '서브에이전트 목록'], [/^The following skills are available/, '스킬 목록'], [/^While bypass permissions mode/, '권한 우회 모드 안내'], [/^Today's date is/, '오늘 날짜']];
 const GROUP_NOTE = { 'system prompt': '요청의 system 에 들어가는 글', '첫 메시지': '첫 사용자 메시지에 Claude Code 가 붙이는 글' };
-const BUILTIN_STYLES = ['Explanatory', 'Learning']; // Claude Code 에 들어 있는 output style — 플러그인 것은 '<플러그인>:<이름>'
 const HOOK_FROM = { user: '사용자', project: '프로젝트', local: '프로젝트 local' };
-const tagOf = (source, plugin) => (source === 'plugin' ? `플러그인 ${plugin ?? ''}`.trim() : source === 'agent' ? `에이전트 플러그인 ${plugin ?? ''}`.trim() : ORIGIN[source] ?? source);
 const kchars = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k자` : `${n}자`);
 const fmtSize = (n) => (n >= 1024 ? `${(n / 1024).toFixed(1)}KB` : `${n}B`);
 const utf8 = (b64) => new TextDecoder().decode(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)));
@@ -89,70 +84,19 @@ export function previewDialog(h, rpc, get) {
   // 목록 한 줄: { k, nm, tag?, side?, bad?, text?(복사 단추가 복사할 원문 또는 그것을 주는 함수), info: () => Node[] }, 묶음 이름은 { sec }, 그 밖의 Node 는 그대로
   const it = (k, nm, tag, infoOf, more = {}) => ({ k, nm, tag, info: infoOf, ...more });
 
-  // 출처 꼬리표 — Claude Code 플러그인 이름이 에이전트 플러그인이면 그쪽으로. 플러그인 MCP 는 이름이 plugin:<플러그인>:<서버>
-  const plugTag = (g, name) => tagOf(g.agentPlugins.includes(name) ? 'agent' : 'plugin', name);
-  const mcpTag = (g, m) => { const pl = /^plugin:([^:]+):/.exec(m.name)?.[1]; return m.source === 'plugin' && pl ? plugTag(g, pl) : m.source ? tagOf(m.source) : null; };
-
-  /** 첫 메시지(context) 글 하나를 줄로 — Claude Code 가 안내를 빈 줄로 이어 붙이므로 문단에서 자른다: '# 머리글', 첫 줄이 ':' 로 끝나는 안내('The following skills …:'),
-   *  MCP 안내 안의 '## 서버', 글 끝의 한 줄 문단('Today's date …'). 머리글 바로 뒤의 안내 문단은 머리글에 붙인다. CLAUDE.md 를 담은 글은 AGENTS.md 탭이 보이므로 뺀다 */
-  function ctxSplit(t) {
-    const body = t.replace(/^<system-reminder>\n?/, '').replace(/\n?<\/system-reminder>\s*$/, '');
-    if (/^Contents of /m.test(body)) return [];
-    const paras = body.split(/\n{2,}/), out = [];
-    const name = (l) => { const known = CTX_NAMES.find(([re]) => re.test(l))?.[1]; if (known) return known; const s = l.replace(/^#+ /, '').replace(/:$/, ''); const one = s.split(/(?<=\.) /)[0].replace(/\.$/, ''); return one.length > 60 ? `${one.slice(0, 59)}…` : one; };
-    let fence = false;
-    paras.forEach((para, k) => {
-      const first = para.split('\n')[0], cur = out.at(-1);
-      const head = !fence && (/^# \S/.test(first) || (cur?.mcp && /^## \S/.test(first))
-        || (/:$/.test(first) && !(cur && cur.lines.length === 1 && /^#[^\n]*$/.test(cur.lines[0])))
-        || (k === paras.length - 1 && !para.includes('\n') && cur));
-      if (head || !cur) out.push({ nm: /^## /.test(first) && cur?.mcp ? `MCP 안내: ${first.slice(3).trim()}` : name(first), lines: [para], mcp: /^# MCP Server Instructions/.test(first) || (cur?.mcp && /^## /.test(first)), server: /^## /.test(first) && cur?.mcp ? first.slice(3).trim() : null });
-      else cur.lines.push(para);
-      for (const l of para.split('\n')) if (/^```/.test(l)) fence = !fence;
-    });
-    return out.map((x) => ({ nm: x.nm, text: x.lines.join('\n\n'), server: x.server }));
-  }
-  // 첫 메시지 줄의 출처 — output style 은 이름 앞의 플러그인, MCP 안내는 그 서버의 출처, 나머지는 Claude Code 가 쓴 글
-  function ctxTag(g, x) {
-    if (g.vendor === 'antigravity') return 'Antigravity'; // agy 가 첫 메시지를 감싸는 글 (ticket slcode-antigravity-vendor)
-    if (x.server) { const m = g.mcp.find((y) => y.name === x.server); return m ? mcpTag(g, m) : ORIGIN.other; }
-    const style = /^Output Style: (.+)$/.exec(x.nm)?.[1];
-    if (!style) return ORIGIN.builtin;
-    if (style.includes(':')) return plugTag(g, style.split(':')[0]);
-    if (BUILTIN_STYLES.includes(style)) return ORIGIN.builtin;
-    const f = styleFile(style);
-    return f ? tagOf(f.source) : ORIGIN.other;
-  }
-  // 설정 폴더의 output style 파일 — 같은 이름이면 프로젝트 것이 이긴다
-  const styleFile = (name) => (src?.styles ? ['project', 'user'].map((k) => src.styles.find((y) => y.source === k && y.name === name)).find(Boolean) ?? null : null);
-
   /** 지시문 — system prompt 조각, 그 뒤 첫 메시지에 Claude Code 가 붙인 글 */
   function promptItems(g) {
     const { vendor } = g;
-    const label = (b) => ({ vendor: vendor === 'codex' ? 'Codex 기본' : vendor === 'antigravity' ? 'Antigravity 기본' : 'Claude Code 기본', prompt: `프로필 프롬프트 ${b.name ?? ''}${b.version ? ` v${b.version}` : ''}`, slcode: 'slcode 지시', team: '팀 지시', plugin: '에이전트 플러그인 지시문' }[b.source] ?? b.source);
-    const tag = (b) => ({ vendor: vendor === 'codex' ? 'Codex' : vendor === 'antigravity' ? 'Antigravity' : 'Claude Code', prompt: '프로필', slcode: 'slcode', team: 'slcode', plugin: '에이전트 플러그인' }[b.source]);
     // 벤더 글은 잇닿은 것을 한 줄로 — 과금 표지·정체성 한 줄·정적·동적 블록은 누구 세션이든 같다
     const merge = (blocks) => blocks.reduce((a, b) => { const l = a.at(-1); if (l?.source === 'vendor' && b.source === 'vendor' && l.text != null && b.text != null) l.text += `\n\n${b.text}`; else a.push({ ...b }); return a; }, []);
-    // 조각 하나를 맨 윗단 머리글(# …, 코드 울타리 안은 빼고)마다 한 줄로 — 첫 머리글 앞의 글은 머리글이 있으면 '첫머리', 없으면 조각 이름
-    const split = (b) => {
-      if (b.text == null) return [{ nm: label(b), text: null }];
-      const parts = [{ nm: null, lines: [] }];
-      let fence = false;
-      for (const l of b.text.split('\n')) {
-        if (/^```/.test(l)) fence = !fence;
-        else if (!fence && /^# \S/.test(l)) parts.push({ nm: l.slice(2).trim(), lines: [] });
-        parts.at(-1).lines.push(l);
-      }
-      return parts.map((x) => ({ nm: x.nm ?? (parts.length > 1 ? '첫머리' : label(b)), text: x.lines.join('\n').replace(/^\n+|\n+$/g, '') })).filter((x) => x.text.trim());
-    };
     const out = [{ sec: 'system prompt' }, ...wait(prompt, (p) => {
       const bs = merge(p.blocks);
       const ctx = p.context.flatMap((t, i) => ctxSplit(t).map((x, j) => {
-        const f = styleFile(/^Output Style: (.+)$/.exec(x.nm)?.[1]);
-        return it(`c${i}.${j}`, x.nm, ctxTag(g, x), () => [f ? kv([['위치', h('code', {}, f.path)]]) : null, pre(x.text)], { side: kchars(x.text.length), text: x.text });
+        const f = styleFile(src, /^Output Style: (.+)$/.exec(x.nm)?.[1]);
+        return it(`c${i}.${j}`, x.nm, ctxTag(g, src, x), () => [f ? kv([['위치', h('code', {}, f.path)]]) : null, pre(x.text)], { side: kchars(x.text.length), text: x.text });
       }));
       // 프로필 프롬프트를 쓰는 세션이면 그 첫 줄의 정보에 새 판 적용·바꾸기(app.js 의 조각) — 무엇을 쓰는지는 꼬리표가 보인다, 벤더 기본이면 두지 않는다 (사용자 2026-11-26)
-      return [...bs.flatMap((b, i) => split(b).map((x, j) => it(b.source === 'prompt' && j === 0 ? 'sp' : `b${i}.${j}`, x.nm, tag(b), () => [
+      return [...bs.flatMap((b, i) => splitHeads(b, vendor).map((x, j) => it(b.source === 'prompt' && j === 0 ? 'sp' : `b${i}.${j}`, x.nm, blockTag(b, vendor), () => [
         b.source === 'prompt' && j === 0 ? g.parts.prompt() : null,
         x.text == null ? empty(`${vendor === 'antigravity' ? 'Antigravity' : 'Codex'} 가 넣는 기본 지시문은 볼 수 없습니다`) : pre(x.text)], { side: x.text == null ? null : kchars(x.text.length), text: x.text }))),
         ...(ctx.length ? [{ sec: '첫 메시지', ...(vendor === 'antigravity' ? { note: '첫 사용자 메시지를 agy 가 감싸는 글' } : {}) }, ...ctx] : [])];

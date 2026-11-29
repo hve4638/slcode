@@ -876,7 +876,8 @@ export function mountAgentFront(root, transport, opts = {}) {
   }
   // inspect (ticket slcode-inspect-proxy, 사용자 결정 2026-10-18) — 턴 마지막 응답 아래 '복사' 옆 버튼이 그 턴 동안 나간 API 호출 모달(inspect.js)을 연다.
   // 버튼은 inspect 를 한 번이라도 켠 세션에서만 보인다 (.inspectable). 응답 글이 없는 턴(오류·중단)은 버튼만 한 줄로
-  const inspectUi = inspectDialog(h, rpc, () => status?.context?.max ?? null, (text) => iconBtn('copy', '복사', copyOf(text)), store);
+  const inspectUi = inspectDialog(h, rpc, () => status?.context?.max ?? null, (text) => iconBtn('copy', '복사', copyOf(text)), store,
+    () => ({ vendor: info?.vendor ?? ready?.vendor, mcp: mcpList(), agentPlugins: plugs?.plugins.map((p) => p.name) ?? [] }));
   el.append(inspectUi.el);
   // 복제 (ticket slcode-session-fork, 사용자 결정 2026-11-07) — 응답 아래 버튼은 그 응답까지, /fork 는 끝난 턴까지 전체. 복제본은 같은 폴더의 별도 세션이고
   // 만들면 그리로 간다: 카드는 플러그인이 이 카드 옆에 그 카드를 연다(slcode.goto), 웹은 serve 가 띄운 복제본 화면으로
