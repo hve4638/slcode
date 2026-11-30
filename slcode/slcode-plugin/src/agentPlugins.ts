@@ -384,6 +384,10 @@ export function builtinPlugins(builtinRoot?: string): BuiltinEntry[] {
 function sessionEntries(c: AgentConfig, builtinRoot?: string): [string, PluginEntry][] {
   return [...builtinPlugins(builtinRoot).filter((b) => !c.plugins[b.name]).map((b): [string, PluginEntry] => [b.name, b]), ...Object.entries(c.plugins)];
 }
+/** 세션에 실을 수 있는 플러그인 이름 (sessionEntries 순서) — builtin 은 내장. 세션 구성 창이 꺼진 것까지 보인다 (ticket slcode-session-config-session-tab) */
+export function sessionCandidates(stateDir?: string, builtinRoot?: string): { name: string; builtin: boolean }[] {
+  return sessionEntries(readConfig(agentPaths(stateDir)), builtinRoot).map(([name, e]) => ({ name, builtin: !!e.dir }));
+}
 
 export type PluginRow = {
   name: string; version: string; grade: 'full' | 'partial'; lost: Record<Harness, string[]>; source: string; installedAt: number;
@@ -480,8 +484,10 @@ export type SessionPlugins = {
   /** Codex 세션 — skill extra root 들, PATH 앞에 둘 bin/ 들, app-server 인자 (설치 순서) */
   codex: { roots: string[]; bin: string[]; args: string[] };
 };
-/** 세션 단위 설정 값 — 플러그인 이름별 (slcode-session-profile 이 meta 에 채운다) */
-export type SessionValues = Record<string, Values | undefined>;
+/** 세션 단위 설정 값 — 플러그인 이름별 (slcode-session-profile 이 meta 에 채운다). on 은 이 세션만의 싣기 — 있으면 프로필보다 우선, 없으면 프로필을 따른다 (ticket slcode-session-config-session-tab) */
+export type SessionValues = Record<string, (Values & { on?: boolean }) | undefined>;
+/** 그 플러그인을 이 세션에 싣는가 — 세션의 on, 없으면 프로필(없으면 모두) */
+export const sessionLoads = (session: SessionValues, profile: PluginLayer | undefined, name: string): boolean => session[name]?.on ?? (!profile || loadsPlugin(profile, name));
 /** 세션 인자 (slcode new --param, ticket slcode-agent-plugin-part-when) — part 조건 when 이 본다. 플러그인 모두에 같다 */
 export type SessionParams = Record<string, string>;
 
@@ -525,7 +531,7 @@ function relink(link: string, target: string) {
 
 /** 세션을 띄울 때 — 설치한 플러그인마다 그 하네스의 빌드를 만들고(있으면 다시 쓰고) 세션 폴더에 링크를 건다. 싣지 못한 것은 notes 에.
  *  Codex 는 링크로 빌드를 정리에서 지킬 뿐, 넘기는 경로는 빌드 폴더 그대로다 (빌드 안의 경로 변수를 이미 그 경로로 바꿨다).
- *  프로필이 있으면 그 프로필이 싣는 플러그인만, 설정 값은 기본 설정 < 프로필 < 세션 (ticket slcode-session-profile). params 는 세션 인자 — 켠 part 의 조건 when 이 본다. env 도 그대로 조건이 보고, manifest env 는 보지 않는다(part 가 자기 조건을 스스로 켤 수 있다, ticket slcode-agent-plugin-part-when-part) */
+ *  세션의 on 이 있으면 그것, 없으면 프로필이 싣는 플러그인만(sessionLoads), 설정 값은 기본 설정 < 프로필 < 세션 (ticket slcode-session-profile). params 는 세션 인자 — 켠 part 의 조건 when 이 본다. env 도 그대로 조건이 보고, manifest env 는 보지 않는다(part 가 자기 조건을 스스로 켤 수 있다, ticket slcode-agent-plugin-part-when-part) */
 export function loadSessionPlugins(sessionDir: string, env: NodeJS.ProcessEnv, session: SessionValues = {}, stateDir?: string, harness: SessionHarness = 'claude', profile?: PluginLayer, params: SessionParams = {}, builtinRoot?: string): SessionPlugins {
   const ap = agentPaths(stateDir);
   const links = path.join(sessionDir, SESSION_LINKS);
@@ -533,7 +539,7 @@ export function loadSessionPlugins(sessionDir: string, env: NodeJS.ProcessEnv, s
   const out: SessionPlugins = { plugins: [], append: '', settings: null, env: {}, loaded: [], notes: [], codex: { roots: [], bin: [], args: [] } };
   const config = readConfig(ap);
   try { refreshLauncher(ap, config); } catch {} // 훅 명령의 런처 — 세션을 막지 않는다
-  const entries = sessionEntries(config, builtinRoot).filter(([name]) => !profile || loadsPlugin(profile, name));
+  const entries = sessionEntries(config, builtinRoot).filter(([name]) => sessionLoads(session, profile, name));
   if (!entries.length) return out;
   fs.mkdirSync(links, { recursive: true, mode: 0o700 });
   const texts: string[] = [];
@@ -572,7 +578,7 @@ export function reloadSessionPlugins(sessionDir: string, loaded: Loaded[], env: 
   for (const old of loaded) {
     const link = path.join(links, old.name);
     const e = plugins[old.name];
-    if (!e || (profile && !loadsPlugin(profile, old.name))) { fs.rmSync(link, { force: true }); fs.rmSync(`${link}@skills`, { force: true }); removed.push(old.name); continue; }
+    if (!e || !sessionLoads(session, profile, old.name)) { fs.rmSync(link, { force: true }); fs.rmSync(`${link}@skills`, { force: true }); removed.push(old.name); continue; }
     const { target, leftOut, ...p } = plan(ap, old.name, e, link, [profile && profileValues(profile, old.name), session[old.name]], env, harness, params);
     notes.push(...leftOut);
     if (p.codex) {
@@ -593,7 +599,7 @@ export function reloadSessionPlugins(sessionDir: string, loaded: Loaded[], env: 
     if (what.length) later.push({ name: old.name, what });
     next.push({ ...p, instructions: old.instructions, env: old.env, settings: old.settings, ...(old.codex ? { codex: { ...old.codex, skills: p.codex?.skills ?? null } } : {}) });
   }
-  for (const name of Object.keys(plugins)) if (!loaded.some((l) => l.name === name) && (!profile || loadsPlugin(profile, name))) later.push({ name, what: ['installed'] });
+  for (const name of Object.keys(plugins)) if (!loaded.some((l) => l.name === name) && sessionLoads(session, profile, name)) later.push({ name, what: ['installed'] });
   return { loaded: next, later, removed, roots, notes };
 }
 
@@ -602,7 +608,7 @@ export function currentBuilds(session: SessionValues = {}, stateDir?: string, ha
   const ap = agentPaths(stateDir);
   const out: Record<string, string | null> = {};
   for (const [name, e] of sessionEntries(readConfig(ap), builtinRoot)) {
-    if (profile && !loadsPlugin(profile, name)) continue;
+    if (!sessionLoads(session, profile, name)) continue;
     try {
       const s = assemble(ap, name, e, e.dir ? {} : undefined);
       out[name] = buildId(valuesString(resolveValues(s.m, [s.values, profile && profileValues(profile, name), session[name]], params, env)), s.hash, harness);

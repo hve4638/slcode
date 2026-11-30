@@ -412,6 +412,10 @@ export function builtinPlugins(builtinRoot) {
 function sessionEntries(c, builtinRoot) {
     return [...builtinPlugins(builtinRoot).filter((b) => !c.plugins[b.name]).map((b) => [b.name, b]), ...Object.entries(c.plugins)];
 }
+/** 세션에 실을 수 있는 플러그인 이름 (sessionEntries 순서) — builtin 은 내장. 세션 구성 창이 꺼진 것까지 보인다 (ticket slcode-session-config-session-tab) */
+export function sessionCandidates(stateDir, builtinRoot) {
+    return sessionEntries(readConfig(agentPaths(stateDir)), builtinRoot).map(([name, e]) => ({ name, builtin: !!e.dir }));
+}
 /** 설치 목록 — 기본 설정 기준의 part·옵션 값과 마지막 빌드 보고 */
 export function listPlugins(stateDir, builtinRoot) {
     const ap = agentPaths(stateDir);
@@ -494,6 +498,8 @@ export async function scriptWarnings(name, build, stateDir) {
             lines.push(...ws.map((w) => `  ${h === 'codex' ? 'codex export' : h}: ${w}`));
     return lines;
 }
+/** 그 플러그인을 이 세션에 싣는가 — 세션의 on, 없으면 프로필(없으면 모두) */
+export const sessionLoads = (session, profile, name) => session[name]?.on ?? (!profile || loadsPlugin(profile, name));
 /** Claude 가 플러그인 데이터 폴더로 쓰는 곳 — <설정 폴더>/plugins/data/<이름>-inline (SDK 로 실은 플러그인의 출처는 inline) */
 export function claudeDataDir(name, env) {
     const config = env.CLAUDE_CONFIG_DIR || path.join(env.HOME || os.homedir(), '.claude');
@@ -537,7 +543,7 @@ function relink(link, target) {
 }
 /** 세션을 띄울 때 — 설치한 플러그인마다 그 하네스의 빌드를 만들고(있으면 다시 쓰고) 세션 폴더에 링크를 건다. 싣지 못한 것은 notes 에.
  *  Codex 는 링크로 빌드를 정리에서 지킬 뿐, 넘기는 경로는 빌드 폴더 그대로다 (빌드 안의 경로 변수를 이미 그 경로로 바꿨다).
- *  프로필이 있으면 그 프로필이 싣는 플러그인만, 설정 값은 기본 설정 < 프로필 < 세션 (ticket slcode-session-profile). params 는 세션 인자 — 켠 part 의 조건 when 이 본다. env 도 그대로 조건이 보고, manifest env 는 보지 않는다(part 가 자기 조건을 스스로 켤 수 있다, ticket slcode-agent-plugin-part-when-part) */
+ *  세션의 on 이 있으면 그것, 없으면 프로필이 싣는 플러그인만(sessionLoads), 설정 값은 기본 설정 < 프로필 < 세션 (ticket slcode-session-profile). params 는 세션 인자 — 켠 part 의 조건 when 이 본다. env 도 그대로 조건이 보고, manifest env 는 보지 않는다(part 가 자기 조건을 스스로 켤 수 있다, ticket slcode-agent-plugin-part-when-part) */
 export function loadSessionPlugins(sessionDir, env, session = {}, stateDir, harness = 'claude', profile, params = {}, builtinRoot) {
     const ap = agentPaths(stateDir);
     const links = path.join(sessionDir, SESSION_LINKS);
@@ -548,7 +554,7 @@ export function loadSessionPlugins(sessionDir, env, session = {}, stateDir, harn
         refreshLauncher(ap, config);
     }
     catch { } // 훅 명령의 런처 — 세션을 막지 않는다
-    const entries = sessionEntries(config, builtinRoot).filter(([name]) => !profile || loadsPlugin(profile, name));
+    const entries = sessionEntries(config, builtinRoot).filter(([name]) => sessionLoads(session, profile, name));
     if (!entries.length)
         return out;
     fs.mkdirSync(links, { recursive: true, mode: 0o700 });
@@ -592,7 +598,7 @@ export function reloadSessionPlugins(sessionDir, loaded, env, session = {}, stat
     for (const old of loaded) {
         const link = path.join(links, old.name);
         const e = plugins[old.name];
-        if (!e || (profile && !loadsPlugin(profile, old.name))) {
+        if (!e || !sessionLoads(session, profile, old.name)) {
             fs.rmSync(link, { force: true });
             fs.rmSync(`${link}@skills`, { force: true });
             removed.push(old.name);
@@ -633,7 +639,7 @@ export function reloadSessionPlugins(sessionDir, loaded, env, session = {}, stat
         next.push({ ...p, instructions: old.instructions, env: old.env, settings: old.settings, ...(old.codex ? { codex: { ...old.codex, skills: p.codex?.skills ?? null } } : {}) });
     }
     for (const name of Object.keys(plugins))
-        if (!loaded.some((l) => l.name === name) && (!profile || loadsPlugin(profile, name)))
+        if (!loaded.some((l) => l.name === name) && sessionLoads(session, profile, name))
             later.push({ name, what: ['installed'] });
     return { loaded: next, later, removed, roots, notes };
 }
@@ -642,7 +648,7 @@ export function currentBuilds(session = {}, stateDir, harness = 'claude', profil
     const ap = agentPaths(stateDir);
     const out = {};
     for (const [name, e] of sessionEntries(readConfig(ap), builtinRoot)) {
-        if (profile && !loadsPlugin(profile, name))
+        if (!sessionLoads(session, profile, name))
             continue;
         try {
             const s = assemble(ap, name, e, e.dir ? {} : undefined);

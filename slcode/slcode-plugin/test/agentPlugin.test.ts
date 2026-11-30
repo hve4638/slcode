@@ -268,3 +268,18 @@ test('Codex 세션에 싣기·다시 싣기: skill extra root·bin·MCP 인자·
   assert.ok(!fs.existsSync(`${link}@skills`));
   assert.deepEqual(r.roots, [path.join(root, 'skills')]);
 });
+
+test('세션의 on 은 프로필의 싣기보다 앞선다 — 싣기·다시 싣기·currentBuilds 가 같은 판단, on 이 없으면 프로필 (ticket slcode-session-config-session-tab)', async () => {
+  const dir = tmp('state'), sess = tmp('sess');
+  await addPlugin(source(), dir);
+  await addPlugin(source({ ...MANIFEST, name: 'other' }), dir);
+  const profile = { plugins: { core: { on: false } }, rest: true };
+  const names = (s: { loaded: { name: string }[] }) => s.loaded.map((l) => l.name);
+  assert.deepEqual(names(loadSessionPlugins(sess, {}, {}, dir, 'claude', profile)), ['other'], 'on 이 없으면 프로필이 끈 것은 빠진다');
+  const s = loadSessionPlugins(sess, {}, { core: { on: true }, other: { on: false } }, dir, 'claude', profile);
+  assert.deepEqual(names(s), ['core'], '세션의 on 이 프로필을 이긴다');
+  assert.deepEqual(Object.keys(currentBuilds({ core: { on: true }, other: { on: false } }, dir, 'claude', profile)), ['core']);
+  // 다시 싣기 — 세션이 core 를 끄면 링크를 뗀다(removed), 세션이 켠 other 는 새 세션부터(installed)
+  const r = reloadSessionPlugins(sess, s.loaded, {}, { core: { on: false }, other: { on: true } }, dir, 'claude', profile);
+  assert.deepEqual([r.removed, r.later], [['core'], [{ name: 'other', what: ['installed'] }]]);
+});

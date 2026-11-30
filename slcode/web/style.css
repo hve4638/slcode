@@ -1593,6 +1593,7 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .pvd > header { display: flex; align-items: center; gap: 16px; height: 48px; padding: 0 12px 0 18px; border-bottom: 1px solid var(--acf-line); flex: none; }
 .acf .pvd > header h2 { margin: 0; font-size: 15px; }
 .acf .pvd > header .x { margin-left: auto; }
+.acf .pvd > header .pvsave { display: flex; align-items: center; gap: 6px; margin-left: auto; } .acf .pvd > header .pvsave button { margin: 0; padding: 4px 14px; font-size: 13px; line-height: 20px; } .acf .pvd > header .pvsave:empty { display: none; } .acf .pvd > header .pvsave:not(:empty) + .x { margin-left: 4px; }
 .acf .pvd .tabs { display: flex; gap: 4px; }
 .acf .pvd .tabs button { border: 0; background: none; color: var(--acf-muted); font: inherit; font-size: 13.5px; padding: 5px 10px; border-radius: 7px; cursor: pointer; }
 .acf .pvd .tabs button:hover { color: var(--acf-fg); }
@@ -1650,6 +1651,29 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .pvb .plugs { display: flex; flex-direction: column; gap: 8px; }
 .acf .pvb .plugs button { align-self: flex-start; }
 .acf .pvb .plugs select { display: block; width: min(320px, 100%); height: 28px; padding: 0 6px; border: 1px solid var(--acf-line); border-radius: 6px; background: var(--acf-panel); color: inherit; font: inherit; font-size: 13px; }
+/* 세션 탭 (ticket slcode-session-config-session-tab, 사용자 2026-11-30 프로토타입 B) — 목록 없이 한 칸(.one): 절마다 이름·값 표, 플러그인은 스위치가 앞에 붙은 표 */
+.acf .pvc.one { grid-template-columns: minmax(0, 1fr); }
+.acf .pvc.one > .pvl { display: none; }
+.acf .pvc.one > .pvb { padding: 18px 28px 28px; gap: 22px; }
+.acf .pvb .note { margin: 0; font-size: 12px; color: var(--acf-muted); }
+.acf .pvb .dim { color: var(--acf-muted); }
+.acf .pvb .warn { color: var(--acf-warn); }
+.acf .pvb button.lnk { align-self: flex-start; padding: 2px 6px; font-size: 12.5px; color: var(--acf-muted); text-decoration: underline; }
+.acf .pvb button.lnk:hover { color: var(--acf-fg); }
+.acf .pvb .bdg { margin-left: 6px; padding: 0 6px; border-radius: 9px; background: var(--acf-soft); font-size: 11px; font-weight: 400; color: var(--acf-muted); }
+.acf .pvb .bdg.own { color: var(--acf-fg); }
+.acf .pvb input.sw { appearance: none; flex: none; position: relative; width: 30px; height: 17px; margin: 0; border-radius: 9px; background: var(--acf-line); cursor: pointer; transition: background .15s; }
+.acf .pvb input.sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 13px; height: 13px; border-radius: 50%; background: var(--acf-fg); transition: left .15s; }
+.acf .pvb input.sw:checked { background: var(--acf-accent); }
+.acf .pvb input.sw:checked::after { left: 15px; background: var(--acf-on-accent); }
+.acf .pvb input.sw:disabled { opacity: .5; cursor: default; }
+.acf .pvb section.sx { display: flex; flex-direction: column; gap: 8px; }
+.acf .pvb section.sx h3 { margin: 0 0 2px; font-size: 13px; color: var(--acf-muted); font-weight: 600; }
+.acf .pvb section.sx .row { display: flex; gap: 8px; }
+.acf .pvb table.ptab { width: auto; align-self: flex-start; border-collapse: collapse; font-size: 13px; }
+.acf .pvb table.ptab td { padding: 5px 14px 5px 0; border-bottom: 1px solid var(--acf-line); vertical-align: middle; }
+.acf .pvb table.ptab td.nm { font-weight: 600; }
+.acf .pvb table.ptab tr.off td.nm { font-weight: 400; color: var(--acf-muted); }
 .acf .pvb .mcpf { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 13px; }
 .acf .pvb .mcpf .st { color: var(--acf-muted); } .acf .pvb .mcpf.bad .st { color: var(--acf-err); }
 .acf .pvb .mcpf button { display: inline-flex; align-items: center; gap: 6px; }

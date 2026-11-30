@@ -344,7 +344,12 @@ export type Methods = {
   'session.mcpReconnect': { params: { id: string; name: string }; result: McpStatus[] };
   /** 이 세션에 실은 slcode 에이전트 플러그인 (ticket slcode-agent-plugin) — added 는 세션이 뜬 뒤 설치해 새 세션부터 실리는 것, pending 은 다시 싣기가
    *  지금 턴이 끝나기를 기다리는 중, profile 은 시작 프로필 이름(ticket slcode-session-profile). Claude·Codex 세션 */
-  'session.plugins': { params: { id: string }; result: { profile: string; plugins: AgentPluginState[]; added: string[]; pending: boolean } };
+  /** off 는 설치했지만 지금 설정으로 싣지 않고 실려 있지도 않은 것, own 은 이 세션만의 켜짐·꺼짐(meta.agentPlugins.<이름>.on — 없으면 프로필을 따른다, ticket slcode-session-config-session-tab), profileOff 는 이 세션의 선택이 없으면 프로필이 싣지 않을 것, builtin 은 slcode 에 든 내장 플러그인 이름(ticket slcode-builtin-orchestrate) */
+  'session.plugins': { params: { id: string }; result: { profile: string; plugins: AgentPluginState[]; added: string[]; off: string[]; own: Record<string, boolean>; profileOff: string[]; builtin: string[]; pending: boolean } };
+  /** 이 세션만 에이전트 플러그인을 켜고 끈다 — 이름 → true·false, null 은 프로필대로. 세션 구성 창의 '저장' 한 번에 여러 개를 보낸다. 실을 것이 달라지면 지금 턴이 끝난 뒤
+   *  같은 대화로 core 를 다시 띄운다(core.replaced, 지시문까지 다음 턴부터). replace 는 core 가 다시 뜨는가(이미 기다리던 교체 포함). 없는 플러그인·ACP 세션은 bad_request
+   *  (ticket slcode-session-config-session-tab) */
+  'session.setPlugins': { params: { id: string; plugins: Record<string, boolean | null> }; result: { ok: true; replace: boolean } };
   /** 이 세션의 system prompt (ticket slcode-prompt-library) — current 는 쓰는 프롬프트와 판(null 은 벤더 기본), latest 는 그 프롬프트의 최신 판(지워졌으면 null),
    *  failed 는 기동 때 적용하지 못한 사유(벤더 기본으로 떴다), prompts 는 고를 수 있는 것. Claude 세션만 — Codex 는 bad_request */
   'session.systemPrompt': { params: { id: string }; result: { current: { name: string; version: number } | null; latest: number | null; failed: string | null; prompts: { name: string; latest: number }[] } };

@@ -26,6 +26,9 @@ type PluginLayer
 export fn loadsPlugin(p, name) -> Boolean {
   role: 그 층(slcode 의 시작 프로필)이 그 플러그인을 싣는가 — 그 플러그인의 on, 정하지 않았으면 rest(나중에 설치한 플러그인은 rest 를 따른다)
 }
+export fn sessionLoads(session, profile, name) -> Boolean {
+  role: 그 플러그인을 이 세션에 싣는가 — 세션 값의 on(ticket slcode-session-config-session-tab), 없으면 프로필의 loadsPlugin, 프로필도 없으면 싣는다. loadSessionPlugins·reloadSessionPlugins·currentBuilds 가 같은 판단을 쓴다
+}
 export fn profileValues(p, name) -> Values {
   role: 그 플러그인의 층 part·옵션 값 (on 은 뺀다)
 }
@@ -78,13 +81,16 @@ export fn claudeDataDir(name, env) -> Path {
   role: Claude 의 플러그인 데이터 폴더 <CLAUDE_CONFIG_DIR 또는 ~/.claude>/plugins/data/<이름>-inline — 지시문의 ${CLAUDE_PLUGIN_DATA}. 빌드가 바꾸지 않는다(훅 명령 문자열과 Claude 가 주는 env 가 다른 폴더를 가리키게 된다)
 }
 export fn loadSessionPlugins(sessionDir, env, session, stateDir, harness, params, builtinRoot) -> SessionPlugins {
-  role: 세션을 띄울 때 — 지난 링크를 지우고, 프로필이 싣는(loadsPlugin) 플러그인마다 기본 설정 < 프로필 < 세션 값과 세션 인자 params·세션 env(part 조건 when, ticket slcode-agent-plugin-part-when, -part-when-part. env 는 받은 값 그대로이고 manifest env 는 조건에 쓰지 않는다 — part 가 자기 조건을 스스로 켤 수 있기 때문)로 그 하네스(기본 claude)의 빌드를 만들고(있으면 다시 쓴다) 링크를 건다. Codex 면 plugins 는 비우고 codex {roots(skill extra root), bin(PATH 앞), args(app-server 인자)} 를 설치 순서로 모으고, 지시문은 빌드가 바꾼 그대로 잇고, 데이터 폴더를 만든다. Claude 면 지시문의 ${CLAUDE_PLUGIN_ROOT} 는 링크 경로, ${CLAUDE_PLUGIN_DATA} 는 claudeDataDir 로 바꿔 설치 순서로 잇고, env 는 합치고, session.json 은 뒤의 플러그인이 이긴다. 싣지 못한 플러그인은 notes 에 사유만 — 세션은 오류 없이 뜬다
+  role: 세션을 띄울 때 — 지난 링크를 지우고, 이 세션에 싣는(sessionLoads — 세션의 on, 없으면 프로필) 플러그인마다 기본 설정 < 프로필 < 세션 값과 세션 인자 params·세션 env(part 조건 when, ticket slcode-agent-plugin-part-when, -part-when-part. env 는 받은 값 그대로이고 manifest env 는 조건에 쓰지 않는다 — part 가 자기 조건을 스스로 켤 수 있기 때문)로 그 하네스(기본 claude)의 빌드를 만들고(있으면 다시 쓴다) 링크를 건다. Codex 면 plugins 는 비우고 codex {roots(skill extra root), bin(PATH 앞), args(app-server 인자)} 를 설치 순서로 모으고, 지시문은 빌드가 바꾼 그대로 잇고, 데이터 폴더를 만든다. Claude 면 지시문의 ${CLAUDE_PLUGIN_ROOT} 는 링크 경로, ${CLAUDE_PLUGIN_DATA} 는 claudeDataDir 로 바꿔 설치 순서로 잇고, env 는 합치고, session.json 은 뒤의 플러그인이 이긴다. 싣지 못한 플러그인은 notes 에 사유만 — 세션은 오류 없이 뜬다
 }
 export fn reloadSessionPlugins(sessionDir, loaded, env, session, stateDir, harness, params, builtinRoot) {
-  role: 다시 싣기 — 실은 플러그인의 링크를 지금 설정(params·env 는 기동 때와 같은 값)의 빌드로 바꾼다, 지운 플러그인·지금 프로필이 싣지 않는 플러그인은 링크를 뗀다(removed). later 는 이 세션에 반영되지 않아 새 세션부터인 것: 지시문·env·session.json·(Codex)MCP 인자·bin 내용이 기동 때와 달라진 플러그인, 세션 뒤에 설치해 프로필이 싣는 플러그인(installed). Codex 는 <이름> 링크(기동 때 빌드)를 두고 새 빌드가 다르면 <이름>@skills 링크를 걸고(같으면 뗀다), roots 로 새 extra root 들을 낸다 — Codex 값엔 빌드 폴더 경로가 박혀 있어 견줄 때는 그 경로를 ${CLAUDE_PLUGIN_ROOT} 로 되돌린다(경로만 다른 같은 내용은 later 가 아니다). loaded 의 codex 는 기동 때 값(root·bin·args)에 skills 만 새 것. loaded 의 지시문·env·session.json 은 기동 때 값으로 둔다 — 다음 비교의 기준. SDK reloadPlugins() 는 부른 쪽(core)이 한다
+  role: 다시 싣기 — 실은 플러그인의 링크를 지금 설정(params·env 는 기동 때와 같은 값)의 빌드로 바꾼다, 지운 플러그인·지금 설정(sessionLoads)이 싣지 않는 플러그인은 링크를 뗀다(removed). later 는 이 세션에 반영되지 않아 새 세션부터인 것: 지시문·env·session.json·(Codex)MCP 인자·bin 내용이 기동 때와 달라진 플러그인, 세션 뒤에 설치해 지금 설정이 싣는 플러그인(installed). Codex 는 <이름> 링크(기동 때 빌드)를 두고 새 빌드가 다르면 <이름>@skills 링크를 걸고(같으면 뗀다), roots 로 새 extra root 들을 낸다 — Codex 값엔 빌드 폴더 경로가 박혀 있어 견줄 때는 그 경로를 ${CLAUDE_PLUGIN_ROOT} 로 되돌린다(경로만 다른 같은 내용은 later 가 아니다). loaded 의 codex 는 기동 때 값(root·bin·args)에 skills 만 새 것. loaded 의 지시문·env·session.json 은 기동 때 값으로 둔다 — 다음 비교의 기준. SDK reloadPlugins() 는 부른 쪽(core)이 한다
 }
 export fn currentBuilds(session, stateDir, harness, params, env, builtinRoot) {
-  role: 지금 설정(프로필이 싣는 플러그인만, 프로필 층 포함, 세션 인자 params·세션 env 로 part 조건)으로 그 하네스(기본 claude)의 빌드를 만들면 나올 식별자(빌드하지 않는다) — 세션이 실은 것과 다르면 다시 실을 것이 있다. 설치본이 깨졌으면 null
+  role: 지금 설정(sessionLoads 가 싣는 플러그인만, 프로필 층 포함, 세션 인자 params·세션 env 로 part 조건)으로 그 하네스(기본 claude)의 빌드를 만들면 나올 식별자(빌드하지 않는다) — 세션이 실은 것과 다르면 다시 실을 것이 있다. 설치본이 깨졌으면 null
+}
+export fn sessionCandidates(stateDir, builtinRoot) {
+  role: 세션에 실을 수 있는 플러그인 이름과 내장 여부(sessionEntries 순서) — core 의 session.plugins 가 꺼진 것(off)과 내장(builtin)을 보이고 session.setPlugin 이 이름을 확인한다 (ticket slcode-session-config-session-tab)
 }
 export fn unlinkSessionPlugins(sessionDir) {
   role: 세션이 닫힐 때 링크를 떼어 그 빌드를 정리 대상으로

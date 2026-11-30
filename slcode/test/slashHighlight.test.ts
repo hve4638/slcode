@@ -395,7 +395,7 @@ test('웹: 출력 창은 끝 조각만 받고 위로 올리면 앞부분을 더 
   }
 });
 
-test('웹: 사이드바는 고정 글 줄·활동 기록·"세션 구성" 한 줄이고, 그 창은 지시문|AGENTS.md(CLAUDE.md)|기능 탭에 출처를 달고, 스킬은 하위 파일과 원문을, 출처를 누르면 그 출처만 보인다 (ticket slcode-sidebar-revamp, 사용자 2026-11-26)', { skip: !chrome && 'chrome 없음', timeout: 120000 }, async (t) => {
+test('웹: 사이드바는 고정 글 줄·활동 기록·"세션 구성" 한 줄이고, 그 창은 세션|프롬프트|AGENTS.md(CLAUDE.md)|기능 탭에 출처를 달고, 스킬은 하위 파일과 원문을, 출처를 누르면 그 출처만 보인다 (ticket slcode-sidebar-revamp, 사용자 2026-11-26)', { skip: !chrome && 'chrome 없음', timeout: 120000 }, async (t) => {
   const b = await openChrome(chrome!).catch((e: Error) => e);
   if (b instanceof Error) { t.skip(b.message); return; }
   const api = await fakeApi();
@@ -422,7 +422,11 @@ test('웹: 사이드바는 고정 글 줄·활동 기록·"세션 구성" 한 �
     await b.ev(`document.querySelector('.side .open-pv').click()`);
     const rows = `[...document.querySelectorAll('.pvl .it')].map((x) => [x.querySelector('.nm').textContent, x.querySelector('.tag')?.textContent ?? null])`;
     const row = (nm: string) => `[...document.querySelectorAll('.pvl .it')].find((x) => x.querySelector('.nm').textContent === ${JSON.stringify(nm)})`;
-    assert.deepEqual(await b.ev(`[document.querySelector('dialog.pvd').open, [...document.querySelectorAll('.pvd .tabs button')].map((x) => [x.textContent, x.getAttribute('aria-current')])]`), [true, [['지시문', 'true'], ['AGENTS.md', 'false'], ['기능', 'false']]]);
+    assert.deepEqual(await b.ev(`[document.querySelector('dialog.pvd').open, [...document.querySelectorAll('.pvd .tabs button')].map((x) => [x.textContent, x.getAttribute('aria-current')])]`), [true, [['세션', 'true'], ['프롬프트', 'false'], ['AGENTS.md', 'false'], ['기능', 'false']]]);
+    // 세션 탭이 먼저 — 목록 없이 한 칸에 모델·프롬프트·(에이전트 플러그인)·그 밖 (ticket slcode-session-config-session-tab)
+    await b.until(`document.querySelector('.pvc').classList.contains('one') && [...document.querySelectorAll('.pvb section.sx h3')].map((x) => x.textContent).join('|').startsWith('모델|프롬프트|')`, '세션 탭');
+    assert.match(await b.ev(`document.querySelector('.pvb').innerText`) as string, /하네스\s+Claude Code[\s\S]*기본 시스템 프롬프트\s+Claude Code 기본[\s\S]*그 밖[\s\S]*세션 id/);
+    await b.ev(`[...document.querySelectorAll('.pvd .tabs button')][1].click()`);
     // 지시문: system prompt 조각만, AGENTS.md: 첫 메시지에 붙는 CLAUDE.md
     assert.deepEqual(await b.ev(`[...document.querySelectorAll('.pvl .gl')].map((x) => x.textContent)`), ['system prompt']);
     // 지시문 탭은 고른 줄이 든 묶음의 줄을 한 글로 잇고, 목록의 줄을 누르면 그 자리로 간다 (사용자 2026-11-27)
@@ -438,13 +442,13 @@ test('웹: 사이드바는 고정 글 줄·활동 기록·"세션 구성" 한 �
       await b.until(`JSON.stringify(${shownDoc}) === JSON.stringify(${group(1)})`, '첫 메시지 글');
       assert.equal(await b.ev(`[...document.querySelectorAll('.pvl .it')].at(-1).getAttribute('aria-current')`), 'true');
     }
-    await b.ev(`[...document.querySelectorAll('.pvd .tabs button')][1].click()`);
+    await b.ev(`[...document.querySelectorAll('.pvd .tabs button')][2].click()`);
     await b.until(`!!${row('CLAUDE.md')}`, 'AGENTS.md 목록');
     assert.deepEqual(await b.ev(rows), [['CLAUDE.md', '사용자']]);
     await b.ev(`${row('CLAUDE.md')}.click()`);
     await b.until(`document.querySelector('.pvb pre')?.textContent === '# my rules\\n'`, 'CLAUDE.md 원문');
     // 기능: 첫 줄(파일 스킬)을 고른 채로, 하위 파일 목록과 SKILL.md 원문
-    await b.ev(`[...document.querySelectorAll('.pvd .tabs button')][2].click()`);
+    await b.ev(`[...document.querySelectorAll('.pvd .tabs button')][3].click()`);
     await b.until(`document.querySelector('.pvl .it[aria-current=true] .nm')?.textContent === 'my-skill'`, '기능 첫 줄');
     await b.until(`document.querySelectorAll('.pvb .files .it').length === 2`, '하위 파일');
     assert.deepEqual(await b.ev(`[...document.querySelectorAll('.pvb .files .nm')].map((x) => x.textContent)`), ['SKILL.md', 'scripts/run.sh']);
@@ -458,7 +462,7 @@ test('웹: 사이드바는 고정 글 줄·활동 기록·"세션 구성" 한 �
     await b.ev(`${row('my-skill')}.querySelector('.tag').click()`);
     assert.equal(await b.ev(`document.querySelector('.pvl .filter span').textContent`), '출처: 사용자');
     assert.deepEqual(await b.ev(rows), [['my-skill', '사용자']]);
-    await b.ev(`[...document.querySelectorAll('.pvd .tabs button')][1].click()`);
+    await b.ev(`[...document.querySelectorAll('.pvd .tabs button')][2].click()`);
     assert.deepEqual(await b.ev(rows), [['CLAUDE.md', '사용자']]);
     await b.ev(`document.querySelector('.pvl .filter button').click()`);
     assert.equal(await b.ev(`document.querySelector('.pvl .filter')`), null);

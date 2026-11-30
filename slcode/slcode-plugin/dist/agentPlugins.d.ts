@@ -107,6 +107,11 @@ export declare function setPlugin(name: string, assignments: string[], stateDir?
 /** builtinRoot 아래 폴더마다 하나 — 이름순. 읽지 못하는 폴더, 애드온, 폴더 이름과 manifest 이름이 다른 것은 뺀다 (ticket slcode-builtin-orchestrate).
  *  해시는 부를 때마다 센다 — 소스 체크아웃에서 고친 내용이 다음 세션에 바로 실린다 */
 export declare function builtinPlugins(builtinRoot?: string): BuiltinEntry[];
+/** 세션에 실을 수 있는 플러그인 이름 (sessionEntries 순서) — builtin 은 내장. 세션 구성 창이 꺼진 것까지 보인다 (ticket slcode-session-config-session-tab) */
+export declare function sessionCandidates(stateDir?: string, builtinRoot?: string): {
+    name: string;
+    builtin: boolean;
+}[];
 export type PluginRow = {
     name: string;
     version: string;
@@ -196,15 +201,19 @@ export type SessionPlugins = {
         args: string[];
     };
 };
-/** 세션 단위 설정 값 — 플러그인 이름별 (slcode-session-profile 이 meta 에 채운다) */
-export type SessionValues = Record<string, Values | undefined>;
+/** 세션 단위 설정 값 — 플러그인 이름별 (slcode-session-profile 이 meta 에 채운다). on 은 이 세션만의 싣기 — 있으면 프로필보다 우선, 없으면 프로필을 따른다 (ticket slcode-session-config-session-tab) */
+export type SessionValues = Record<string, (Values & {
+    on?: boolean;
+}) | undefined>;
+/** 그 플러그인을 이 세션에 싣는가 — 세션의 on, 없으면 프로필(없으면 모두) */
+export declare const sessionLoads: (session: SessionValues, profile: PluginLayer | undefined, name: string) => boolean;
 /** 세션 인자 (slcode new --param, ticket slcode-agent-plugin-part-when) — part 조건 when 이 본다. 플러그인 모두에 같다 */
 export type SessionParams = Record<string, string>;
 /** Claude 가 플러그인 데이터 폴더로 쓰는 곳 — <설정 폴더>/plugins/data/<이름>-inline (SDK 로 실은 플러그인의 출처는 inline) */
 export declare function claudeDataDir(name: string, env: NodeJS.ProcessEnv): string;
 /** 세션을 띄울 때 — 설치한 플러그인마다 그 하네스의 빌드를 만들고(있으면 다시 쓰고) 세션 폴더에 링크를 건다. 싣지 못한 것은 notes 에.
  *  Codex 는 링크로 빌드를 정리에서 지킬 뿐, 넘기는 경로는 빌드 폴더 그대로다 (빌드 안의 경로 변수를 이미 그 경로로 바꿨다).
- *  프로필이 있으면 그 프로필이 싣는 플러그인만, 설정 값은 기본 설정 < 프로필 < 세션 (ticket slcode-session-profile). params 는 세션 인자 — 켠 part 의 조건 when 이 본다. env 도 그대로 조건이 보고, manifest env 는 보지 않는다(part 가 자기 조건을 스스로 켤 수 있다, ticket slcode-agent-plugin-part-when-part) */
+ *  세션의 on 이 있으면 그것, 없으면 프로필이 싣는 플러그인만(sessionLoads), 설정 값은 기본 설정 < 프로필 < 세션 (ticket slcode-session-profile). params 는 세션 인자 — 켠 part 의 조건 when 이 본다. env 도 그대로 조건이 보고, manifest env 는 보지 않는다(part 가 자기 조건을 스스로 켤 수 있다, ticket slcode-agent-plugin-part-when-part) */
 export declare function loadSessionPlugins(sessionDir: string, env: NodeJS.ProcessEnv, session?: SessionValues, stateDir?: string, harness?: SessionHarness, profile?: PluginLayer, params?: SessionParams, builtinRoot?: string): SessionPlugins;
 /** 다시 싣기 — 실은 플러그인의 링크를 지금 설정의 빌드로 바꾼다. 지운 플러그인은 링크를 뗀다. SDK reloadPlugins()·Codex skills/extraRoots/set 은 부른 쪽이 한다.
  *  later 는 이 세션에 반영되지 않아 새 세션부터인 것 (지시문·env·session.json·Codex 의 MCP·bin 이 바뀐 플러그인, 세션 뒤에 설치한 플러그인).

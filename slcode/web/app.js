@@ -511,7 +511,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   el.append(act.dialog);
   // 세션 구성 (ticket slcode-sidebar-revamp) — 사이드바의 한 줄로 여는 창. 모델을 바꾸면 system prompt 를 다시 받는다
   const pv = previewDialog(h, rpc, () => ({ id: current, ready, vendor: info?.vendor ?? ready?.vendor, key: `${current}|${modelKey}`,
-    mcp: mcpList(), agentPlugins: plugs?.plugins.map((p) => p.name) ?? [], translator: opts.translator, copyBtn: (text) => iconBtn('copy', '복사', copyOf(text)), parts: { prompt: promptPart, plugins: plugPart, mcp: mcpPart } }));
+    mcp: mcpList(), agentPlugins: plugs?.plugins.map((p) => p.name) ?? [], translator: opts.translator, copyBtn: (text) => iconBtn('copy', '복사', copyOf(text)), parts: { prompt: promptPart, plugins: plugPart, mcp: mcpPart }, session: sessionView, act: { savePlugins, reloadPlugins } }));
   el.append(pv.dialog);
   let family = null, refused = null; // 같은 가족의 세션(serve.sessions), 주소가 가리켰지만 열지 못한 세션
   let current = null, lastSeq = 0, curSeq = 0, replaying = false, info = null, ready = null, connected = false, exitNote = null;
@@ -563,6 +563,35 @@ export function mountAgentFront(root, transport, opts = {}) {
     try { await rpc('session.reloadPlugins', { id: current }); } // 결과는 plugins.reloaded 이벤트로, 턴 중이면 pending 으로 기다린다
     catch (e) { push(h('div', { class: 'meta err' }, e.message)); }
     plugBusy = false; loadPlugins();
+  }
+  // 이 세션만 에이전트 플러그인 켜고 끄기 (ticket slcode-session-config-session-tab) — 세션 구성 창의 '저장' 이 바꾼 것을 한 번에 보낸다(사용자 2026-11-30: 바로 반영하지 않는다).
+  // 실을 것이 바뀌면 core 가 턴이 끝난 뒤 다시 뜬다(core.replaced). 새 목록을 받을 때까지 plugSaving
+  let plugSaving = false;
+  async function savePlugins(plugins) {
+    if (plugSaving || !current) return false;
+    plugSaving = true; renderSide();
+    try {
+      if (!(await rpc('session.setPlugins', { id: current, plugins })).replace) { await loadPlugins(); plugSaving = false; renderSide(); } // 실을 것이 같으면 값만 남는다
+      return true;
+    } catch (e) { plugSaving = false; push(h('div', { class: 'meta err' }, e.message)); renderSide(); return false; }
+  }
+  /** 세션 탭(preview.js)에 보일 값 — 이미 받은 것만 모은다 */
+  function sessionView() {
+    const vendor = info?.vendor ?? ready?.vendor ?? 'claude';
+    const builtin = plugs?.builtin ?? [], own = plugs?.own ?? {}, profileOff = plugs?.profileOff ?? [];
+    const row = (name, extra) => ({ name, own: own[name], profileOn: !profileOff.includes(name), builtin: builtin.includes(name), ...extra });
+    return {
+      vendor, model: (models?.provider ? modelName.replace(`${models.provider.name} · `, '') : modelName) || ready?.model || null, provider: models?.provider?.name ?? null, effort: effortNow,
+      mode: modeName(info?.permissionMode ?? ready?.permissionMode ?? 'default'), profile: plugs?.profile ?? null,
+      id: current, vendorSessionId: info?.vendorSessionId ?? ready?.vendorSessionId ?? null, cwd: info?.cwd ?? ready?.cwd ?? null,
+      // 프롬프트 — sysp 가 없으면(Codex·Antigravity) 벤더 기본. 이 세션에서 고친 것은 아직 없다(slcode-session-config-toggle 이 더할 자리)
+      prompt: sysp ? { name: sysp.current?.name ?? null, version: sysp.current?.version ?? null, latest: sysp.latest, failed: sysp.failed } : null,
+      plugins: plugs ? [
+        ...plugs.plugins.map((p) => row(p.name, { version: p.version, on: true, stale: p.current !== p.build, gone: p.current == null })),
+        ...plugs.added.map((n) => row(n, { on: true, later: true })),
+        ...(plugs.off ?? []).map((n) => row(n, { on: false }))] : null,
+      saving: plugSaving, running: info?.state === 'running', reloading: plugBusy || plugs?.pending,
+    };
   }
   const LATER = { instructions: '지시문', env: 'env', 'session.json': 'session.json', mcp: 'MCP', bin: 'bin', installed: '새로 설치함' };
   async function loadMcp() { if (!current || !ready?.mcp?.some((m) => m.status === 'failed')) return; try { mcp = await rpc('session.mcp', { id: current }); } catch { return; } renderSide(); }
@@ -2159,7 +2188,7 @@ export function mountAgentFront(root, transport, opts = {}) {
     else if (m.event === 'session.flow' && m.params.id === current) paintFlow(m.params.view);
     else if (m.event === 'session.queue' && m.params.id === current) paintQueue(m.params.items);
     else if (m.event === 'session.restored' && m.params.id === current) restoreInput(m.params.text, m.params.attachments);
-    else if (m.event === 'core.replaced') { loadCommands(); promptBusy = false; loadPlugins(); if (!switching) loadModels(); } // 새 벤더가 뜨지 못해 core 가 옛 벤더로 되돌렸을 때도 목록이 따라온다 // 옛 core 에서 받은 명령 목록을 새 core 의 것으로 — serve 가 다시 붙은 뒤에 알린다
+    else if (m.event === 'core.replaced') { loadCommands(); promptBusy = false; loadPlugins().then(() => { if (plugSaving) { plugSaving = false; renderSide(); } }); if (!switching) loadModels(); } // 새 벤더가 뜨지 못해 core 가 옛 벤더로 되돌렸을 때도 목록이 따라온다 // 옛 core 에서 받은 명령 목록을 새 core 의 것으로 — serve 가 다시 붙은 뒤에 알린다
     else if (m.event === 'session.closed' && m.params.id === current) paintQueue([]); // 큐는 메모리에만 있어 함께 사라진다. 나머지는 session.exit 이벤트가 이미 그렸다
     else if (m.event === 'settings.changed') setSettings(m.params);
   });

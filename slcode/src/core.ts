@@ -42,7 +42,7 @@ import { latestVersion, promptNames, sessionPrompt, type PromptRef } from './pro
 import { claudeSessionExists } from './vendor.js';
 import { claudeConnection, claudeThinking, codexProviderArgs, codexProviderEnv, getProvider, modelLimits, providerOpenError, readProviders, type Provider } from './provider.js';
 import { cachedModels, prefetchModels, saveModels } from './modelCache.js';
-import { agentPaths, currentBuilds, loadSessionPlugins, reloadSessionPlugins, SESSION_LINKS, unlinkSessionPlugins, type Loaded, type SessionPlugins } from 'slcode-plugin/agentPlugins';
+import { agentPaths, currentBuilds, loadSessionPlugins, reloadSessionPlugins, sessionCandidates, sessionLoads, SESSION_LINKS, unlinkSessionPlugins, type Loaded, type SessionPlugins } from 'slcode-plugin/agentPlugins';
 import { HookRunner, type LoadedCommand } from 'slcode-plugin/hookRunner';
 import { commandTable, completeInput, fullName, resolveCommand } from './pluginCommands.js';
 import { CoreError, ERR, FILES, PERMISSION_MODES, PROTOCOL_VERSION, TEAM_PRESETS, type AgentCommandEvent, type AgentHookEvent, type ApprovalRequest, type Attachment, type LoggedEvent, type Mail, type QueueItem, type MethodName, type TeamOptions, type TeamAgent, type Methods, type RequestFrame, type SessionInfo, type CoreEventBody, type PreviewBlock, type Vendor } from './protocol.js';
@@ -708,9 +708,42 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     },
     'session.plugins': (_c, p) => {
       mine(p?.id);
-      if (acp) return { profile: prof.name, plugins: [], added: [], pending: false };
-      const cur = currentBuilds(logFile.meta.agentPlugins ?? {}, P.dir, harness, profileNow(), params, env, BUILTIN_DIR);
-      return { profile: prof.name, plugins: agentLoaded.map((l) => ({ name: l.name, version: l.version, build: l.build, values: l.values, current: cur[l.name] ?? null })), added: Object.keys(cur).filter((n) => !agentLoaded.some((l) => l.name === n)), pending: reloadWanted };
+      if (acp) return { profile: prof.name, plugins: [], added: [], off: [], own: {}, profileOff: [], builtin: [], pending: false };
+      const vals = logFile.meta.agentPlugins ?? {};
+      const cur = currentBuilds(vals, P.dir, harness, profileNow(), params, env, BUILTIN_DIR), cand = sessionCandidates(P.dir, BUILTIN_DIR);
+      const own = Object.fromEntries(Object.entries(vals).flatMap(([n, v]) => (typeof v?.on === 'boolean' ? [[n, v.on]] : [])));
+      // off — 설치했지만 지금 설정(세션의 on, 없으면 프로필)으로는 싣지 않는 것 중 실려 있지 않은 것 (ticket slcode-session-config-session-tab)
+      const off = cand.map((c) => c.name).filter((n) => !(n in cur) && !agentLoaded.some((l) => l.name === n));
+      // profileOff — 이 세션의 선택이 없으면 싣지 않을 것. 화면이 '프로필대로' 를 저장하기 전에 켜짐·꺼짐을 보인다
+      const profileOff = cand.map((c) => c.name).filter((n) => !sessionLoads({}, profileNow(), n));
+      return { profile: prof.name, plugins: agentLoaded.map((l) => ({ name: l.name, version: l.version, build: l.build, values: l.values, current: cur[l.name] ?? null })), added: Object.keys(cur).filter((n) => !agentLoaded.some((l) => l.name === n)), off, own, profileOff, builtin: cand.filter((c) => c.builtin).map((c) => c.name), pending: reloadWanted };
+    },
+    // 이 세션만 에이전트 플러그인을 켜고 끈다 (ticket slcode-session-config-session-tab, 사용자 결정 2026-11-30) — 세션 구성 창의 '저장' 한 번에 여러 개. meta.agentPlugins.<이름>.on, null 은 프로필대로.
+    // 실을 것이 달라지면 setSystemPrompt 처럼 턴이 끝난 뒤 같은 대화로 core 를 다시 띄운다(지시문까지 다음 턴부터). 이미 다시 뜨기를 기다리는 중이면 값만 더한다
+    'session.setPlugins': (conn, p) => {
+      mine(p?.id);
+      if (acp) throw new CoreError(ERR.badRequest, `agent plugins are not loaded in ${acp.vendor} sessions`);
+      const set = p?.plugins;
+      if (!set || typeof set !== 'object' || Array.isArray(set) || !Object.keys(set).length) throw new CoreError(ERR.badRequest, 'plugins required: { <name>: true | false | null }');
+      const cand = sessionCandidates(P.dir, BUILTIN_DIR);
+      for (const [name, on] of Object.entries(set)) {
+        if (on !== null && typeof on !== 'boolean') throw new CoreError(ERR.badRequest, `${name}: on must be true, false or null`);
+        if (!cand.some((c) => c.name === name)) throw new CoreError(ERR.badRequest, `no agent plugin ${name}`);
+      }
+      const all = { ...logFile.meta.agentPlugins };
+      for (const [name, on] of Object.entries(set) as [string, boolean | null][]) {
+        const { on: _, ...rest } = all[name] ?? {};
+        all[name] = on === null ? rest : { ...rest, on };
+        if (!Object.keys(all[name]!).length) delete all[name];
+      }
+      logFile.updateMeta({ agentPlugins: all });
+      const changed = Object.keys(set).filter((n) => sessionLoads(all, profileNow(), n) !== agentLoaded.some((l) => l.name === n));
+      if (!changed.length || retire) return { ok: true, replace: !!retire };
+      if (owner && !owner.follows) throw new CoreError(ERR.badRequest, 'the session owner cannot follow a core replacement (an older slcode started it)');
+      log(`agent plugins ${changed.join(', ')} changed for this session — replacing this core`);
+      retire = { conn, pkg: PKG };
+      maybeRetire();
+      return { ok: true, replace: true };
     },
     // 이 세션의 system prompt (ticket slcode-prompt-library) — 새 판 알림·바꾸기는 사이드바. 세션은 스스로 따라가지 않는다(사용자 2026-11-17·18)
     'session.systemPrompt': (_c, p) => {
@@ -964,7 +997,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     return sendMail(P.sessionsDir, parentId, { from: sid, kind, body, ...(re ? { re } : {}) }).then(() => {}, (e) => log(`could not tell the leader (${kind}): ${(e as Error).message}`));
   }
   /** 리더가 지시하는 메서드 — 잠긴 동안 리더 밖의 연결은 거절, 끊은 뒤에는 리더를 거절 */
-  const LOCKED_METHODS = new Set(['session.send', 'session.interrupt', 'session.unqueue', 'session.setModel', 'session.setEffort', 'session.setVendor', 'session.setProfile', 'session.setSystemPrompt', 'session.setMode', 'session.rewind']);
+  const LOCKED_METHODS = new Set(['session.send', 'session.interrupt', 'session.unqueue', 'session.setModel', 'session.setEffort', 'session.setVendor', 'session.setProfile', 'session.setSystemPrompt', 'session.setPlugins', 'session.setMode', 'session.rewind']);
   function gate(conn: Conn, method: string) {
     if (!parentId) return;
     if (LOCKED_METHODS.has(method) && locked() && !conn.parent) throw new CoreError(ERR.locked, lockedWhy());
