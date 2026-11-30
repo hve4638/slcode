@@ -10,7 +10,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseAssignment } from 'slcode-plugin/agentFormat';
-import { agentPaths, locked, pluginManifest, readConfig, writeConfig, type AgentConfig, type PluginLayer } from 'slcode-plugin/agentPlugins';
+import { agentPaths, builtinPlugins, locked, pluginManifest, readConfig, writeConfig, type AgentConfig, type PluginLayer } from 'slcode-plugin/agentPlugins';
+import { BUILTIN_DIR } from './client.js';
 import { deletePrompt, latestVersion, movePrompt, promptNames } from './promptLibrary.js';
 
 /** Claude 가 읽을 것 — 끄면 그 출처의 CLAUDE.md·skill·플러그인·MCP·훅·권한이 함께 빠진다 (SDK settingSources). Md 는 CLAUDE.md 만 따로 끈다 */
@@ -163,15 +164,15 @@ function unassign(p: Profile, unset: string[], c: AgentConfig, ap: ReturnType<ty
     const plugin = dot < 0 ? key : key.slice(0, dot);
     const v = p.plugins[plugin];
     if (dot < 0) {
-      if (!v && !c.plugins[plugin]) throw new Error(`no agent plugin ${plugin} (slcode plugin list)`);
+      if (!v && !known(c, plugin)) throw new Error(`no agent plugin ${plugin} (slcode plugin list)`);
       if (v) delete v.on;
     } else {
       // 프로필에 남은 값은 플러그인을 지웠거나 manifest 에서 빠졌어도 지울 수 있다 — 그 밖의 키만 manifest 로 본다
       const k = key.slice(dot + 1);
       let kind: 'parts' | 'options' | null = v?.parts && k in v.parts ? 'parts' : v?.options && k in v.options ? 'options' : null;
       if (!kind) {
-        if (!c.plugins[plugin]) throw new Error(`no agent plugin ${plugin} (slcode plugin list)`);
-        const m = pluginManifest(ap, c, plugin);
+        if (!known(c, plugin)) throw new Error(`no agent plugin ${plugin} (slcode plugin list)`);
+        const m = pluginManifest(ap, c, plugin, BUILTIN_DIR);
         kind = k in m.parts ? 'parts' : k in m.options ? 'options' : null;
       }
       if (!kind) throw new Error(`${plugin} has no part or option named ${k}`);
@@ -182,6 +183,8 @@ function unassign(p: Profile, unset: string[], c: AgentConfig, ap: ReturnType<ty
   }
   return p;
 }
+/** 설치했거나 slcode 에 든(내장, ticket slcode-builtin-orchestrate) 플러그인 이름 — 프로필이 켜고 끌 수 있는 것 */
+const known = (c: AgentConfig, name: string) => !!c.plugins[name] || builtinPlugins(BUILTIN_DIR).some((b) => b.name === name);
 /** assignments 를 p 에 얹는다 (p 를 바꾼다). 틀린 값은 던진다 */
 function assign(p: Profile, assignments: string[], c: AgentConfig, ap: ReturnType<typeof agentPaths>): Profile {
   const onOff = (key: string, raw: string) => { if (raw !== 'on' && raw !== 'off') throw new Error(`${key} takes on|off`); return raw === 'on'; };
@@ -198,10 +201,10 @@ function assign(p: Profile, assignments: string[], c: AgentConfig, ap: ReturnTyp
     const dot = key.indexOf('.');
     const plugin = dot < 0 ? key : key.slice(0, dot);
     if (c.addons?.[plugin]) throw new Error(`${plugin} is an addon of ${c.addons[plugin].base} and loads with it: use ${c.addons[plugin].base}.<part>=on|off`);
-    if (!c.plugins[plugin]) throw new Error(`no agent plugin ${plugin} (slcode plugin list; claude keys: ${Object.keys(CLAUDE_KEYS).map((k) => `claude.${k}`).join(', ')}, ${PROMPT_KEY})`);
+    if (!known(c, plugin)) throw new Error(`no agent plugin ${plugin} (slcode plugin list; claude keys: ${Object.keys(CLAUDE_KEYS).map((k) => `claude.${k}`).join(', ')}, ${PROMPT_KEY})`);
     const v = (p.plugins[plugin] ??= {});
     if (dot < 0) { v.on = onOff(key, raw); continue; }
-    const r = parseAssignment(pluginManifest(ap, c, plugin), `${key.slice(dot + 1)}=${raw}`);
+    const r = parseAssignment(pluginManifest(ap, c, plugin, BUILTIN_DIR), `${key.slice(dot + 1)}=${raw}`);
     ((v[r.kind] ??= {}) as Record<string, unknown>)[r.key] = r.value;
   }
   return p;

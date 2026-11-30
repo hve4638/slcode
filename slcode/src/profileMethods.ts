@@ -1,6 +1,7 @@
 // 프로필 관리 화면의 요청 (ticket slcode-profile-manager, 사용자 2026-11-18: 시작 화면의 "system prompt" 단추 자리를 "프로필" 로) — 웹은 시작 화면 서버(startPage)의 api/,
 // superlite 카드는 `slcode start-call`. plugins.*·prompt.* 와 같은 길이다. 화면은 web/profiles.js. 고치는 요청은 CLI `slcode profile` 과 같은 함수를 부른다.
 import { listPlugins } from 'slcode-plugin/agentPlugins';
+import { BUILTIN_DIR } from './client.js';
 import { addProfile, listProfiles, profileSummary, removeProfile, renameProfile, setProfile } from './profiles.js';
 import { CoreError, ERR } from './protocol.js';
 
@@ -17,7 +18,7 @@ export async function profileMethod(dir: string, method: ProfileMethod, params: 
     return {
       profiles: listProfiles(dir).map((r) => ({ ...r, summary: profileSummary(r.profile) })),
       // part 의 on·옵션의 value 는 플러그인 자체 설정(plugin set) — 프로필이 정하지 않으면 이 값을 따른다
-      plugins: listPlugins(dir).map((x) => ({ name: x.name, version: x.version, parts: x.parts.map(({ name, on, required, default: d }) => ({ name, on, required, default: d })), options: x.options.map(({ name, type, value, default: d, label }) => ({ name, type, value, default: d, label })) })),
+      plugins: listPlugins(dir, BUILTIN_DIR).map((x) => ({ name: x.name, version: x.version, ...(x.builtin ? { builtin: true } : {}), parts: x.parts.map(({ name, on, required, default: d }) => ({ name, on, required, default: d })), options: x.options.map(({ name, type, value, default: d, label }) => ({ name, type, value, default: d, label })) })),
     };
   }
   try {

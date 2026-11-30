@@ -10,7 +10,7 @@ import { parseArgs } from 'node:util';
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { connectSession, diskBuild, type RpcClient } from './client.js';
+import { BUILTIN_DIR, connectSession, diskBuild, type RpcClient } from './client.js';
 import { sendMail, sessionMeta } from './mail.js';
 import { CLAUDE_PREFIX } from './claudePeer.js';
 import { EventLog } from './eventLog.js';
@@ -1060,7 +1060,7 @@ try {
       break;
     }
     // ---- 에이전트 플러그인 (ticket slcode-agent-plugin)
-    case 'plugin': { const [sub, ...args] = rest; const { pluginCommand } = await import('slcode-plugin/cli'); await pluginCommand(sub, args, flags, P.dir, usage, 'slcode'); break; } // slcode-plugin 과 같은 명령 (ticket slcode-plugin-split)
+    case 'plugin': { const [sub, ...args] = rest; const { pluginCommand } = await import('slcode-plugin/cli'); await pluginCommand(sub, args, flags, P.dir, usage, 'slcode', BUILTIN_DIR); break; } // slcode-plugin 과 같은 명령 (ticket slcode-plugin-split)
     case 'hook': { process.exitCode = await (await import('slcode-plugin/hookMain')).main(rest); break; } // export 한 hooks.json 은 상태 폴더의 런처로 hookMain.js 를 바로 부른다 (빨리 뜨게)
     // ---- 세션 시작 프로필 (ticket slcode-session-profile)
     case 'profile': {

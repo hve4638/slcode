@@ -1,4 +1,4 @@
-import { connectSession, diskBuild } from './client'
+import { BUILTIN_DIR, connectSession, diskBuild } from './client'
 import { sendMail, sessionMeta } from './mail'
 import { EventLog } from './eventLog'
 import { corePaths, readOrCreateToken } from './paths'

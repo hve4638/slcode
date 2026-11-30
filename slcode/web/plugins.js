@@ -117,7 +117,7 @@ export function pluginsPanel(call, { onChange } = {}) {
     root.replaceChildren(...[
       el('nav', { class: 'plist' }, ...(rows ?? []).map((r) => el('button', { class: 'pitem', 'aria-current': !showAdd && r.name === sel ? 'true' : null, onclick: () => { sel = r.name; add.open = false; draw(); } },
         el('span', { class: 'nm' }, r.name), el('span', { class: `grade ${r.grade}` }, r.grade),
-        el('span', { class: 'sub' }, [r.version, r.exports.length ? `export ${r.exports.map((h) => HARNESS[h]).join('·')}` : null].filter(Boolean).join(' · ')))),
+        el('span', { class: 'sub' }, [r.builtin ? '내장' : null, r.version, r.exports.length ? `export ${r.exports.map((h) => HARNESS[h]).join('·')}` : null].filter(Boolean).join(' · ')))),
         rows && !rows.length ? el('p', { class: 'none' }, '설치한 플러그인이 없습니다') : null,
         !rows && !error ? el('p', { class: 'none' }, '읽는 중…') : null,
         rows ? el('button', { class: 'add', 'aria-current': showAdd ? 'true' : null, onclick: () => { add.open = true; draw(); } }, plus(), '플러그인 추가') : null),
@@ -179,14 +179,16 @@ export function pluginsPanel(call, { onChange } = {}) {
 
   function plugin(r) {
     const s = of(r.name);
-    const off = !!s.busy;
+    // 내장 플러그인(ticket slcode-builtin-orchestrate)은 설치하지 않아 업데이트·설정·export 가 없다 — 보기만, 켜고 끄기는 프로필 화면
+    const off = !!s.busy || !!r.builtin;
     const lost = SHOWN.filter((h) => r.lost[h]?.length);
     return el('section', { class: 'plug' },
       el('header', {}, el('h3', {}, r.name), el('span', { class: 'ver' }, r.version),
         el('span', { class: `grade ${r.grade}` }, r.grade),
         s.busy ? el('span', { class: 'busy' }, `${s.busy}…`) : null),
       // 출처와 업데이트 (ticket slcode-plugin-manager-add) — 주소면 다시 받고 폴더면 다시 복사한다
-      el('div', { class: 'src' }, el('span', {}, '출처'), el('code', { title: r.source }, r.source),
+      r.builtin ? el('div', { class: 'src' }, el('span', {}, '출처'), el('span', {}, 'slcode 내장 — 켜고 끄기는 프로필에서'))
+      : el('div', { class: 'src' }, el('span', {}, '출처'), el('code', { title: r.source }, r.source),
         s.up?.msg ? el('span', { class: s.up.ok ? 'ok' : null }, s.up.msg) : null,
         el('button', { disabled: off, onclick: () => update(r) }, '업데이트')),
       lost.length ? el('div', { class: 'lost' }, ...lost.map((h) => fold(s, `lost.${h}`, `${HARNESS[h]} 에서 빠지는 것 ${r.lost[h].length}`, el('ul', {}, ...r.lost[h].map((x) => el('li', {}, x)))))) : null,
@@ -196,11 +198,11 @@ export function pluginsPanel(call, { onChange } = {}) {
       r.options.length ? el('div', { class: 'grp' }, el('h4', {}, '옵션'), ...r.options.map((o) => option(r, o, off))) : null,
       hasScripts(r) ? el('div', { class: 'grp' }, el('h4', {}, 'js/ts 훅·명령'),
         s.check == null ? el('p', { class: 'note' }, '확인하는 중…') : s.check.length ? el('ul', { class: 'warns' }, ...s.check.map((x) => el('li', {}, x.trim()))) : el('p', { class: 'note' }, '경고 없음')) : null,
-      el('div', { class: 'grp' }, el('h4', {}, '마지막 빌드'),
+      r.builtin ? null : el('div', { class: 'grp' }, el('h4', {}, '마지막 빌드'),
         ...SHOWN.map((h) => r.reports[h] ? fold(s, `rep.${h}`, el('span', {}, `${HARNESS[h]} `, el('code', {}, r.reports[h].build.slice(0, 12)), ' report.json'), el('pre', {}, JSON.stringify(r.reports[h], null, 2)))
           : el('div', { class: 'none' }, `${HARNESS[h]} 빌드 없음`))),
       // 터미널 하네스로 export (사용자 2026-11-01, 프로토타입 E1) — part·옵션과 다른 일이라 맨 아래 따로, 적용 막대와 상관없이 확인하면 바로 반영
-      el('div', { class: 'grp exp' }, el('h4', {}, '터미널로 export'),
+      r.builtin ? null : el('div', { class: 'grp exp' }, el('h4', {}, '터미널로 export'),
         ...SHOWN.map((h) => { const on = r.exports.includes(h); return line(HARNESS[h], h === 'codex' ? el('span', { class: 'restricted' }, 'restricted') : null,
           el('span', { class: 'ctl' }, on ? el('span', { class: 'st on' }, 'export 됨') : null,
             el('button', { class: on ? 'danger' : 'solid', disabled: off, onclick: () => confirmExport(r, h, on) }, on ? 'export 해제' : `${HARNESS[h]} 로 export`))); }),

@@ -70,7 +70,7 @@ function callNames(dir: string, m: Manifest): Map<string, string> {
 
 /** 베이스 name 과 거기 이어진 애드온을 합친다. dirOf 는 애드온 폴더 — add 가 아직 설치하지 않은 원본으로 미리 볼 때 바꾼다 */
 export function assemble(ap: AgentPaths, name: string, e: PluginEntry, addons: Addons = readAddons(ap), dirOf: (addon: string) => string = (n) => addonDir(ap, n)): Assembled {
-  const inst = path.join(ap.installed, name);
+  const inst = e.dir ?? path.join(ap.installed, name); // 내장 플러그인은 원본 폴더 그대로
   const base = readManifest(inst);
   const mine = Object.entries(addons).filter(([n]) => rootOf(n, { plugins: { [name]: e } }, addons) === name);
   if (!mine.length) return { m: base, hash: e.hash, values: e.values, addons: [], owners: {} };

@@ -123,7 +123,7 @@ export function profilesPanel(call, { openPrompt } = {}) {
           list.length ? list.map((y) => {
             const on = plugOn(p, y.name);
             return el('div', { class: `plug${on ? '' : ' off'}`, 'aria-current': String(y === x), onclick: () => { S.plug = y.name; draw(); } },
-              el('span', { class: 'nm' }, y.name), isSet(p.plugins[y.name]) ? el('span', { class: 'mark' }, '정함') : null,
+              el('span', { class: 'nm' }, y.name), y.builtin ? el('span', { class: 'mark' }, '내장') : null, isSet(p.plugins[y.name]) ? el('span', { class: 'mark' }, '정함') : null,
               sw(on, r.builtin, (e) => { e.stopPropagation(); S.plug = y.name; void set(r, `${y.name}=${onOff(!on)}`); }, y.name));
           }) : el('div', { class: 'none' }, '맞는 플러그인이 없습니다')),
         x ? pluginDetail(r, x) : el('div', { class: 'pd' })));

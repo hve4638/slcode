@@ -19,7 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { BUILD, connectSession, connectSock, diskBuild, PKG, VERSION, type RpcClient } from './client.js';
+import { BUILD, BUILTIN_DIR, connectSession, connectSock, diskBuild, PKG, VERSION, type RpcClient } from './client.js';
 import { corePaths, readOrCreateToken } from './paths.js';
 import { closedSessions, familySessions, isLoopback, spawnCore } from './live.js';
 import { readSettings, watchSettings, writeSettings } from './settings.js';
@@ -257,7 +257,7 @@ export const PLUGIN_METHODS = ['plugins.list', 'plugins.check', 'plugins.set', '
 export async function pluginMethod(dir: string, method: (typeof PLUGIN_METHODS)[number], params: unknown): Promise<unknown> {
   const p = (params ?? {}) as { name?: unknown; set?: unknown; to?: unknown; remove?: unknown; source?: unknown };
   switch (method) {
-    case 'plugins.list': return { plugins: listPlugins(dir) };
+    case 'plugins.list': return { plugins: listPlugins(dir, BUILTIN_DIR) };
     case 'plugins.check': {
       const row = listPlugins(dir).find((r) => r.name === p.name);
       if (!row) throw new CoreError(ERR.badRequest, `no agent plugin ${p.name}`);

@@ -19,7 +19,7 @@ import { AcpSession, acpRunnable, acpVendor } from './acp.js';
 import { CLAUDE_EFFORTS, PARAM_ENV, sessionEnvError, sessionParamsError, type AgentSession, type Command } from './base.js';
 import { EventLog, historyPage, outline, promptTurns, summarize, type SessionMeta, type SessionParent } from './eventLog.js';
 import { isLoopback, reachable, sockAlive, spawnCore } from './live.js';
-import { BUILD, PKG, VERSION, connectSession, replacing, replacingMark, type RpcClient } from './client.js';
+import { BUILD, BUILTIN_DIR, PKG, VERSION, connectSession, replacing, replacingMark, type RpcClient } from './client.js';
 import { corePaths, ensureDir, readOrCreateToken, sessionDir } from './paths.js';
 import { formatMail, newMail, parseMails, sendMail, sessionMeta } from './mail.js';
 import { CLAUDE_PREFIX, peerDir, peerName, startPeer } from './claudePeer.js';
@@ -320,7 +320,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   let agent: SessionPlugins | null = null, agentFailed: string | null = null;
   // 링크는 옛 폴더의 세션이어도 이 상태 폴더 쪽에 둔다 — 빌드 정리(gcBuilds)가 상태 폴더의 sessions 만 훑어, 옛 폴더의 링크로는 쓰는 빌드를 지키지 못한다 (옛 폴더 호환, 1.0.0 에서 지운다: ticket slcode-remove-legacy-state-dir)
   const linksDir = sessionDir(P.sessionsDir, cwd, logFile.meta.id);
-  if (!acp) try { agent = loadSessionPlugins(linksDir, env, logFile.meta.agentPlugins ?? {}, P.dir, harness, prof.profile, params); } catch (e) { agentFailed = (e as Error).message; }
+  if (!acp) try { agent = loadSessionPlugins(linksDir, env, logFile.meta.agentPlugins ?? {}, P.dir, harness, prof.profile, params, BUILTIN_DIR); } catch (e) { agentFailed = (e as Error).message; }
   const load = !claude ? undefined : claudeLoad(prof.profile.claude, cwd, env, (agent?.loaded ?? []).map((l, i) => ({ name: l.name, path: agent!.plugins[i].path })));
   let agentLoaded: Loaded[] = agent?.loaded ?? [];
   // team new --flow (ticket slcode-team-new-flow, 사용자 2026-11-30) — 플러그인 flow 도 찾게 플러그인을 실은 뒤, 벤더를 띄우기 전에 거절을 가린다. 거절이면 팀원은 뜨지 않는다
@@ -709,7 +709,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     'session.plugins': (_c, p) => {
       mine(p?.id);
       if (acp) return { profile: prof.name, plugins: [], added: [], pending: false };
-      const cur = currentBuilds(logFile.meta.agentPlugins ?? {}, P.dir, harness, profileNow(), params, env);
+      const cur = currentBuilds(logFile.meta.agentPlugins ?? {}, P.dir, harness, profileNow(), params, env, BUILTIN_DIR);
       return { profile: prof.name, plugins: agentLoaded.map((l) => ({ name: l.name, version: l.version, build: l.build, values: l.values, current: cur[l.name] ?? null })), added: Object.keys(cur).filter((n) => !agentLoaded.some((l) => l.name === n)), pending: reloadWanted };
     },
     // 이 세션의 system prompt (ticket slcode-prompt-library) — 새 판 알림·바꾸기는 사이드바. 세션은 스스로 따라가지 않는다(사용자 2026-11-17·18)
@@ -986,7 +986,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   async function reloadPlugins() {
     reloadWanted = false;
     try {
-      const r = reloadSessionPlugins(linksDir, agentLoaded, env, logFile.meta.agentPlugins ?? {}, P.dir, harness, profileNow(), params);
+      const r = reloadSessionPlugins(linksDir, agentLoaded, env, logFile.meta.agentPlugins ?? {}, P.dir, harness, profileNow(), params, BUILTIN_DIR);
       for (const n of r.notes) session.notice(`에이전트 플러그인을 싣지 못했습니다 — ${n}`);
       if (session instanceof CodexSession) {
         await session.setSkillRoots(r.roots);

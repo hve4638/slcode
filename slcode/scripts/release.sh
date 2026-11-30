@@ -6,7 +6,7 @@
 #   scripts/release.sh --upload        release/ 의 zip 을 GitHub release v<버전> 에 올린다 (gh 로그인·origin 필요, 시험판 판은 prerelease)
 #
 # zip 안 (최상위): manifest.json {version, platform, node}, bin/slcode(sh)·bin/slcode.cmd, runtime/node(.exe),
-# dist/, web/, node_modules/ (prod 의존성 — Agent SDK 는 그 플랫폼 패키지 하나만, slcode-plugin 은 커밋한 dist 복사본), package.json.
+# dist/, web/, builtin/(내장 에이전트 플러그인, ticket slcode-builtin-orchestrate), node_modules/ (prod 의존성 — Agent SDK 는 그 플랫폼 패키지 하나만, slcode-plugin 은 커밋한 dist 복사본), package.json.
 # esbuild 는 넣지 않는다 — js/ts 훅을 처음 묶을 때 slcode-plugin 이 그 플랫폼 것을 받는다 (ticket slcode-plugin-split).
 # 플러그인(slcode-plugin-selfinstall)은 자산 이름 slcode-<ver>-<platform>.zip 과 bin/ 진입만 안다 — 바꾸면 그쪽도 바꾼다.
 set -euo pipefail
@@ -53,7 +53,7 @@ build() { # $1 = 플랫폼
   (cd "$OUT" && rm -rf "stage-$plat")
   st=$OUT/stage-$plat
   mkdir -p "$st/bin" "$st/runtime"
-  cp -r "$ROOT/dist" "$ROOT/web" "$ROOT/package.json" "$ROOT/pnpm-lock.yaml" "$st/"
+  cp -r "$ROOT/dist" "$ROOT/web" "$ROOT/builtin" "$ROOT/package.json" "$ROOT/pnpm-lock.yaml" "$st/"
   mkdir -p "$st/slcode-plugin" && cp -r "$ROOT/slcode-plugin/package.json" "$ROOT/slcode-plugin/dist" "$st/slcode-plugin/" # link 의존 — 설치 뒤 복사본으로 바꾼다
 
   # 대상 플랫폼 의존성 — lockfile 그대로, hoisted(심링크 없는 평평한 node_modules — zip·Windows 에서 안전)

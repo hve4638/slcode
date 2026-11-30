@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { CoreError, isEvent, type EventFrame, type Methods, type ResponseFrame } from './protocol.js';
 
 export const PKG = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+/** 내장 에이전트 플러그인 폴더 (ticket slcode-builtin-orchestrate) — 소스 체크아웃은 slcode/builtin, 릴리스 zip 은 풀린 폴더의 builtin/. slcode-plugin 에 builtinRoot 로 준다 */
+export const BUILTIN_DIR = path.join(PKG, 'builtin');
 export const VERSION: string = JSON.parse(fs.readFileSync(path.join(PKG, 'package.json'), 'utf8')).version;
 /** 지금 디스크에 있는 이 설치의 버전·빌드 — build 는 dist/cli.js 의 mtime(ms)이라 같은 버전을 다시 빌드해도 바뀐다.
  *  떠 있는 프로세스의 것(VERSION·BUILD)과 견줘 새 코드가 깔렸는지 안다 (업데이트 확인, ticket slcode-core-serve-split 2단계) */

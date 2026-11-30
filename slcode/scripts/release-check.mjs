@@ -7,7 +7,7 @@
 // plugin.json binary.version(^<새 판>, 시험판은 판 그대로)을 고친다. 커밋·태그는 하지 않는다.
 // superlite 데모·실제 벤더가 드는 e2e 확인은 넣지 않는다(사용자 결정 2026-11-17). 새 기능의 동작은 pnpm test 가 본다.
 // 항목별 출력은 release/check-<새 판>/ 에 남는다. 모두 PASS 면 exit 0.
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { stepRun } from './workflowStep.mjs';
@@ -112,7 +112,8 @@ item(4, '빌드', () => {
   return `zip ${PLATS.length}개, dist 대조 일치 (${Math.round((Date.now() - t) / 1000)}초)`;
 });
 
-// 5. zip — manifest 판·플랫폼, 동봉 node, 플랫폼별 claude 실행 파일, 이 머신 플랫폼 zip 의 연기 검사
+// 5. zip — manifest 판·플랫폼, 동봉 node, 플랫폼별 claude 실행 파일, 내장 플러그인의 manifest(ticket slcode-builtin-orchestrate), 이 머신 플랫폼 zip 의 연기 검사
+const BUILTIN = readdirSync(SL + 'builtin').filter((n) => existsSync(`${SL}builtin/${n}/slcode-plugin.json`)).map((n) => `builtin/${n}/slcode-plugin.json`);
 const noBuild = () => stopped ? '판 번호가 FAIL 이라 건너뜀' : !built && 'release.sh 가 실패해 건너뜀';
 item(5, 'zip', () => {
   const sdk = { 'linux-x64': 'linux-x64', 'linux-arm64': 'linux-arm64', 'win-x64': 'win32-x64' };
@@ -124,7 +125,7 @@ item(5, 'zip', () => {
     const names = new Set(ls.stdout.split('\n'));
     const m = JSON.parse(sh('unzip', ['-p', zip, 'manifest.json']).stdout || '{}');
     if (m.version !== NEW || m.platform !== p) errs.push(`${p}: manifest ${m.version}/${m.platform}`);
-    for (const f of [`runtime/node${exe}`, 'bin/slcode', 'bin/slcode.cmd', `node_modules/@anthropic-ai/claude-agent-sdk-${sdk[p]}/claude${exe}`, 'node_modules/slcode-plugin/dist/hookMain.js']) {
+    for (const f of [`runtime/node${exe}`, 'bin/slcode', 'bin/slcode.cmd', `node_modules/@anthropic-ai/claude-agent-sdk-${sdk[p]}/claude${exe}`, 'node_modules/slcode-plugin/dist/hookMain.js', ...BUILTIN]) {
       if (!names.has(f)) errs.push(`${p}: ${f} 없음`);
     }
   }
