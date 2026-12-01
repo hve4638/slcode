@@ -18,6 +18,8 @@ const DEFAULT_NAME = 'SLCode'; // 이름 없는 세션의 카드 제목 (slcode 
 const PICK_NAME = 'Resume'; // 고르기 전 resume 카드의 제목
 const START_NAME = 'Start'; // 시작 화면 카드의 제목
 const FAR = Number.MAX_SAFE_INTEGER; // attach since — 이력은 화면이 그린다, 여기선 pending 만
+// superlite plugin-api 의 오류 코드 — 백엔드 연결이 끊겨 실패한 호출. 기동 실패가 아니라 다시 붙으면 이어 붙는다 (ticket slcode-card-backend-drop-notice)
+const BACKEND_DISCONNECTED = 'BACKEND_DISCONNECTED';
 const ALIVE_MS = 60_000, ALIVE_SECS = 180; // 동그라미(idle·running) 다시 보내기 주기와 그 알림의 duration — 이 화면이 죽으면 duration 뒤 비활성
 // 이 화면의 표 — 카드 서비스의 stdio 는 같은 폴더를 연 모든 superlite 창에 방송된다. 요청 id 앞에 붙여 다른 창의 응답을 가려낸다
 const WIN = Math.random().toString(36).slice(2, 8);
@@ -374,17 +376,17 @@ export function mount(el, ctx) {
         c.note = null;
         c.hello = false; c.fatal = null;
         // 곧바로 끝난 프로세스(실행 파일 없음 등)는 붙기 전에 사라져 open 이 거절한다 — superlite 의 문구("실행 중이 아니다")보다 실제 사유를
-        const conn = await ctx.services.open(SVC, { owner, command }).catch(async (e) => { throw new Error(await exitReason(String(e?.message ?? e))); });
+        const conn = await ctx.services.open(SVC, { owner, command }).catch(async (e) => { if (e?.code === BACKEND_DISCONNECTED) throw e; throw new Error(await exitReason(String(e?.message ?? e))); });
         c.conn = conn; c.lost = false;
-        conn.onClose((reason) => {
+        conn.onClose((reason, code) => {
           c.conn = null; c.attached = false; c.url = null; c.lost = true; dropped = true; dot();
           portStatus(false); // 카드 모드 화면은 그대로 두고 끊겼다고만 — 다시 붙으면 같은 포트로 이어진다
           // 기다리던 응답(server.info·session.attach)은 이 연결로 오지 않는다 — 풀지 않으면 ensure 가 끝나지 않아 다시 붙지 못했다
           for (const p of c.pending.values()) p.reject(new Error('연결이 끊겼습니다'));
           c.pending.clear();
           // 서비스가 응답하기 전에 끝났다 — 다시 띄워도 같은 오류로 끝나 카드가 "띄우는 중" 에 머물렀다. {fatal} 이 있으면 바로, 없으면 한 번 더 띄워 보고 사유를 보인다.
-          // 한 번은 봐주는 것은 끝나 가던 서비스에 붙은 경우가 있어서다. reason 이 null 이면 이 카드가 스스로 끊은 것이다
-          if (reason !== null && !alive && !c.hello && (c.fatal || ++c.early > 1)) void exitReason('slcode 프로세스가 세션을 시작하기 전에 끝났습니다').then((why) => { c.web = null; c.url = null; startFailed(why); });
+          // 한 번은 봐주는 것은 끝나 가던 서비스에 붙은 경우가 있어서다. reason 이 null 이면 이 카드가 스스로 끊은 것이고, BACKEND_DISCONNECTED 면 서비스는 살아 있다
+          if (reason !== null && code !== BACKEND_DISCONNECTED && !alive && !c.hello && (c.fatal || ++c.early > 1)) void exitReason('slcode 프로세스가 세션을 시작하기 전에 끝났습니다').then((why) => { c.web = null; c.url = null; startFailed(why); });
           else setTimeout(resume, 1000);
         });
         if (!c.hello) { // 떠 있던 서비스에 붙었다 — hello 는 지나갔다. 세션 id 는 server.info 로
@@ -402,6 +404,8 @@ export function mount(el, ctx) {
         if (!c.attached) await attach(); // 연결마다 한 번 — 이벤트 구독은 새 연결에 걸어야 한다
       } catch (e) {
         if (dropped) return; // 붙는 도중 연결이 끊겼다 — onClose 의 resume 이 다시 붙는다
+        // 연결을 열기 전에 백엔드가 끊겼다 — 끊긴 동안 보낸 요청은 superlite 가 큐에 두었다 다시 붙으면 보내므로, 다음 시도는 백엔드가 돌아올 때 이어진다
+        if (e?.code === BACKEND_DISCONNECTED) { c.lost = true; setTimeout(resume, 1000); return; }
         startFailed(c.fatal ?? String(e?.message ?? e));
       } finally { c.starting = null; }
     })();
