@@ -405,12 +405,12 @@ export const enterText = (flow: string, text: string) => `<slcode-flow-enter:${f
 
 /** CLI 와 FlowSelect 도구가 보이는 글 — 에이전트가 읽는다. self 는 보는 세션 — 팀원 노드를 맡은 팀원이면 그 노드의 guide·선을 보인다.
  *  resumed 는 stop 으로 맨 위를 빼고 이어진 바깥 flow (ticket slcode-flow-stack) */
-export function flowText(r: { view: FlowView | null; decided?: string; wait?: boolean; resumed?: FlowView; trail?: FlowTrail; back?: FlowView }, self?: string): string {
+export function flowText(r: { view: FlowView | null; decided?: string; wait?: boolean; resumed?: FlowView; trail?: FlowTrail; back?: FlowView }, self?: string, tagGuide = false): string {
   const v = r.view;
   if (!v) return '';
   // 동기 노드만 지나 멈췄다 — 메시지로 갈 글을 그대로 (ticket slcode-builtin-orchestrate)
   if (r.trail) return trailText(v.flow, r.trail, v, r.back);
-  const text = viewText(r, v, self);
+  const text = viewText(r, v, self, tagGuide);
   // 바깥 flow 가 기다리는 것을 맨 위의 글 끝에 (사용자 결정 2026-11-29)
   const going = v.state === 'waiting' || v.state === 'running' || v.state === 'blocked';
   const outer = going && !r.wait && r.decided === undefined && v.outer[0] ? `\nWhen ${v.flow} ends or is stopped, flow ${v.outer[0].flow} resumes at [${v.outer[0].node}].` : '';
@@ -418,7 +418,7 @@ export function flowText(r: { view: FlowView | null; decided?: string; wait?: bo
   return `${text}${outer}${back ? `\n${backText(back)}` : ''}`;
 }
 
-function viewText(r: { decided?: string; wait?: boolean }, v: FlowView, self?: string): string {
+function viewText(r: { decided?: string; wait?: boolean }, v: FlowView, self?: string, tagGuide = false): string {
   if (r.wait) return `${r.decided !== undefined ? `[${v.node}] took ${r.decided}` : `flow ${v.flow} started at [${v.node}]`}. slcode runs the flow from here, and the result comes to this session as a message. End your turn now.`;
   if (r.decided !== undefined) return `[${v.node}] took ${r.decided}. The flow goes on in the session that started you; your part is done, and this session closes when this turn ends.`;
   if (v.state === 'ended') return `[${v.node}] flow ${v.flow} ended.`;
@@ -432,9 +432,16 @@ function viewText(r: { decided?: string; wait?: boolean }, v: FlowView, self?: s
   }
   const out = [`[${v.node}] ${v.kind === 'team' ? 'teammate' : 'main'} · visit ${v.visits[v.node] ?? 0}/${v.maxVisits[v.node]}`];
   if (v.notice) out.push(v.notice);
-  if (v.guide) out.push(v.guide);
+  if (v.guide) out.push(tagGuide ? `<slcode-guide-message>\n${v.guide}\n</slcode-guide-message>` : v.guide);
   out.push(`Exits:\n${exitList(v.flow, v.exits)}`);
   return out.join('\n');
+}
+
+/** `slcode flow status` 가 진행 중인 flow 에 보이는 글 (ticket slcode-flow-self-locate, 사용자 결정 2026-12-02) — 에이전트가 자기 위치와 지금 노드의 안내를 언제든 다시 본다.
+ *  첫 줄에 flow 와 노드, 그 아래는 flowText 그대로이되 노드의 guide 만 태그로 감싼다 — slcode 가 붙인 줄과 flow 가 준 안내를 가른다.
+ *  노드에 닿을 때의 메시지·도구 결과는 감싸지 않는다 — 웹 flow 카드가 그 꼴을 읽는다 */
+export function whereText(v: FlowView, self?: string): string {
+  return `You are in flow ${v.flow} at [${v.node}].\n${flowText({ view: v }, self, true)}`;
 }
 
 /** 바깥 flow 로 돌아왔다 — 끝 메시지와 stop 출력이 같이 쓴다 (ticket slcode-flow-stack) */

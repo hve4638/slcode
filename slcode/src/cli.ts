@@ -28,7 +28,7 @@ import { providerMethod, PROVIDER_METHODS, type ProviderMethod } from './provide
 import { findAgent, listAgents, modelVendor, type AgentDef } from './teamAgents.js';
 import { createWorktree, removeWorktree, worktreeLoss, type Loss } from './worktree.js';
 import { summarize } from './activity.js';
-import { enterText, flowText, parseSelectArgs } from './flow.js';
+import { enterText, flowText, parseSelectArgs, whereText } from './flow.js';
 import { isFlowPath } from './flowDef.js';
 import type { Worktree } from './worktree.js';
 import { CoreError, ERR, FILES, PERMISSION_MODES, TEAM_PRESETS, type ApprovalRequest, type BgTask, type LoggedEvent, type Methods, type SessionInfo, type Vendor } from './protocol.js';
@@ -140,7 +140,7 @@ flow 절차 (세션 안의 에이전트가 친다 — Claude 세션은 같은 �
 * flow select <flow>:<선> [--<인자> <값>]...
                                  맨 위 flow 의 지금 에이전트 노드에서 선을 고른다. 곧 돌아오고, 그 길의 스크립트 노드를 core 가 실행해
                                  다음 에이전트 노드나 끝에서 멈추면 결과가 메시지로 온다. 거절(맨 위가 아닌 flow, 선·인자 틀림)은 종료 코드 2
-* flow status                    맨 위 flow 의 노드·방문 수·나가는 선 (flow 가 없으면 쓸 수 있는 flow 목록)
+* flow status                    지금 위치 — flow 와 노드, 그 노드의 방문 수·안내·나가는 선 (flow 가 없으면 쓸 수 있는 flow 목록)
 * flow stop                      맨 위 flow 를 끝낸다 (도는 스크립트는 끈다)
 에이전트 플러그인 (Claude·Codex 세션에 싣는다. 바꾼 설정은 새 세션부터, 떠 있는 세션은 사이드바의 다시 싣기로 — Codex 는 skill 만)
   plugin add <folder|github url> slcode-plugin.json(애드온은 slcode-addon.json)이 있는 원본 폴더를 설치한다. 같은 내용이면 아무것도 하지 않는다
@@ -338,7 +338,8 @@ async function bg(rest: string[]) {
   } finally { client.close(); }
 }
 /** `slcode flow start|select|status|stop` (ticket slcode-flow-core, 사용자 결정 2026-11-28; select·경로는 ticket slcode-flow-stack 2026-11-29) — 자기 세션 core 의 session.flow*. 거절(flow_refused)·틀린 인자는 종료 코드 2.
- *  글에는 자기 세션 id 를 준다 — 팀원 노드를 맡은 팀원은 그 노드의 guide·선을 본다 (ticket slcode-flow-team-node) */
+ *  글에는 자기 세션 id 를 준다 — 팀원 노드를 맡은 팀원은 그 노드의 guide·선을 본다 (ticket slcode-flow-team-node).
+ *  status 는 진행 중인 flow 면 지금 위치(flow.whereText)를 찍는다 — 에이전트가 자리와 안내를 다시 본다 (ticket slcode-flow-self-locate, 사용자 결정 2026-12-02) */
 async function flowCmd(argv: string[]) {
   const sid = inSession();
   const [sub, ...args] = argv;
@@ -357,7 +358,7 @@ async function flowCmd(argv: string[]) {
       const { view, flows } = await client.request('session.flowStatus', { id: sid });
       const going = view && (view.state === 'waiting' || view.state === 'running' || view.state === 'blocked');
       const list = flows.length ? flows.map((f) => `  ${f.name}  ${f.error ? `(error: ${f.error})` : f.description || '-'}  ${f.plugin ? `plugin ${f.plugin}` : f.file}`).join('\n') : '  (none — add .slcode/flows/<name>/FLOW.yaml)';
-      console.log(going ? flowText({ view }, sid) : `${view ? flowText({ view }, sid) : 'no flow is running.'}\nFlows (slcode flow start <name>):\n${list}`);
+      console.log(going ? whereText(view, sid) : `${view ? flowText({ view }, sid) : 'no flow is running.'}\nFlows (slcode flow start <name>):\n${list}`);
     }
   } catch (e) {
     if (!(e instanceof CoreError) || e.code !== ERR.flowRefused) throw e;

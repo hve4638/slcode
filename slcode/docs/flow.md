@@ -5,13 +5,33 @@ flow 는 세션 안의 에이전트가 따르는 절차다. 노드와 선으로 
 ```
 slcode flow start <flow | 경로>                # 시작한다. 맨 위 flow 가 메인 노드에서 기다리면 그 위에 쌓인다
 slcode flow select <flow>:<선> [--<인자> <값>]  # 맨 위 flow 의 지금 노드에서 선을 고른다. 결과는 메시지로 온다
-slcode flow status                             # 맨 위 flow 의 노드와 선, flow 가 없으면 쓸 수 있는 목록
+slcode flow status                             # 지금 위치, flow 가 없으면 쓸 수 있는 목록
 slcode flow stop                               # 맨 위 flow 를 끝낸다
 ```
 
 Claude 세션에는 `slcode flow select` 와 같은 일을 하는 FlowSelect 도구가 있다. 거절은 종료 코드 2 이고, 글에 칠 수 있는 명령이 들어 있다.
 
 `slcode team new --flow <flow | 경로>` 로 띄운 팀원은 뜨자마자 그 flow 를 시작한다. 이름은 팀원 폴더(`--worktree` 면 그 worktree)에서 찾는다. 에이전트 정의의 frontmatter `flow:` 가 기본값이고, 그 경로는 정의 파일 폴더 기준이다. 시작하지 못하면 팀원은 뜨지 않고 `team new` 가 같은 거절 글로 종료 코드 2 를 낸다. `--wait` 와는 쓰지 않는다.
+
+## 지금 위치 다시 보기
+
+노드의 안내는 닿을 때 한 번 온다. 대화가 길어지거나 compact 되면 에이전트가 그 글을 잃는다. `slcode flow status` 는 언제든 지금 위치를 다시 보인다. 세션 지시도 자리를 잊으면 이 명령을 치라고 알린다.
+
+```
+You are in flow release at [work].
+[work] main · visit 2/10
+<slcode-guide-message>
+변경을 만든다. 커밋은 commit 선으로 한다.
+</slcode-guide-message>
+Exits:
+  slcode flow select release:commit --message <text>   → lint: lint 뒤 커밋
+  slcode flow select release:finish                    → done
+When release ends or is stopped, flow orchestrator resumes at [orchestrate].
+```
+
+첫 줄은 flow 이름과 지금 노드다. 그 아래는 노드에 닿을 때 받는 글과 같고, 노드의 `guide` 만 `<slcode-guide-message>` 로 감싸 보인다.
+
+팀원 노드를 맡은 팀원이 치면 리더 flow 의 그 노드를 본다. 스크립트가 도는 중이거나 팀원을 기다리는 중이면 첫 줄 아래에 그 상태가 나온다. 끝났거나 멈춘 flow 는 위치 대신 한 줄과 쓸 수 있는 flow 목록을 보인다.
 
 ## 찾는 곳
 
