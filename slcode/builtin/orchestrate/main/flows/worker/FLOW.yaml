@@ -1,0 +1,26 @@
+# worker flow (ticket slcode-builtin-orchestrate, 데모판 사용자 2026-11-30) — leader·orchestrator 가 `slcode team new --flow worker -- <지시>` 로 띄운 팀원, 또는 `/roleas worker` 를 친 세션.
+# 데모판: git·worktree 없이 부모와 같은 폴더에서 일하고, land 는 부모에게 끝났다고 메일하고 자기 세션을 닫는 것뿐이다. 제대로 된 flow 는 flow 기능을 써 본 뒤 다시 짠다(사용자).
+# 역할 안내는 노드 guide 에 둔다 — 노드에 닿을 때마다 다시 오므로 긴 대화가 압축되어도 남는다.
+description: Do one task, then land (tell your leader and close this session)
+# 팀원으로 띄울 때 쓰는 flow 라 세션 지시의 flow 목록에서 뺀다 — 맨 위 세션이 스스로 들어가지 않게 (사용자 2026-12-01)
+hidden: true
+start: work
+nodes:
+  work:
+    agent: main
+    max-visits: 50
+    guide: >-
+      You are a worker: you own one task. Your leader (the session that started you) or the user gave it to you.
+      Do the work in this folder. Ask the user, not your leader, about anything only the user can decide. When the
+      task is done, take land with a short summary of what you did: it tells your leader and closes this session.
+    exits:
+      land: { to: land, args: [summary], guide: the task is done }
+  land:
+    # 스스로 닫을 수 없는 세션(사용자가 연 세션·selfEnd 없는 팀원)이면 메일도 보내지 않고 되돌아간다 (사용자 2026-12-01).
+    # 메일을 보낸 뒤 닫기는 조금 늦춰 따로 — flow 가 end 에 닿은 뒤 세션이 닫힌다
+    run: |
+      if [ "${SLCODE_SELF_END:-}" != 1 ]; then echo "This session cannot close itself (the user opened it, or it was started without selfEnd). Tell the user the work is done instead; the user closes it."; exit 1; fi
+      if [ -n "${SLCODE_PARENT_ID:-}" ]; then slcode mail leader "landed: $ARG_summary"; else echo "no leader to tell (not a teammate): $ARG_summary"; fi
+      setsid -f sh -c 'sleep 1; slcode close "$0"' "$SLCODE_SESSION_ID" >/dev/null 2>&1
+    on: { ok: end, fail: work }
+  end: { end: true }

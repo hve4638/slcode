@@ -1,7 +1,7 @@
 import { parse } from 'yaml'
 import { FlowEntry } from './protocol'
 
-role: flow 정의 형식 (ticket slcode-flow-core, 사용자 결정 2026-11-28; 형식 확정 ticket slcode-flow-plugin 2026-11-29 — 사람이 읽는 원본은 slcode repo docs/flow.md, 칸 이름·짧은 꼴·검사 규칙은 코드에서 이 모듈에만 둔다. 바꿀 때 이 모듈·flow.flowText 의 안내 꼴·docs/flow.md 를 같이 고친다). 파일은 `<flows 폴더>/<플로우명>/FLOW.yaml` — 찾는 곳은 세션 폴더에서 위로 올라가며 각 폴더의 .slcode/flows/, 그다음 상태 폴더의 flows/, 그다음 세션에 실린 에이전트 플러그인(설치 순서)의 flows/(ticket slcode-flow-plugin, 사용자 결정 2026-11-29 — 플러그인 part 의 flows/ 를 빌드가 그대로 플러그인 폴더에 복사하므로 세션의 플러그인 링크 아래에서 읽는다, 앞머리 없이 같은 이름은 가까운 것이 이긴다 — repo 가 플러그인 절차를 바꿔 쓰는 길, 가려진 것은 경로로 시작한다 — teamAgents 와 같은 규칙). flow 폴더(FLOW.yaml 이 든 폴더)는 놓인 곳(repo·상태 폴더·플러그인·경로)과 상관없이 똑같이 돈다 — 스크립트의 SLCODE_FLOW_DIR, 팀원 정의의 <flow 폴더>/agents/ (flow.ts). 등록하지 않은 파일도 경로로 시작할 수 있다(ticket slcode-flow-stack, 사용자 결정 2026-11-29 — 에이전트가 즉석에서 짠 flow): 그때 flow 이름은 FLOW.yaml 이면 그 폴더 이름, 아니면 확장자를 뺀 파일 이름. 플로우명은 영숫자로 시작, 영숫자·.·_·-, 64자까지. 칸: description?(목록에 보인다)·start(시작 노드)·max-visits?(노드마다 들어가는 횟수의 상한, 생략하면 DEFAULT_MAX_VISITS 10)·nodes. 노드는 셋 중 하나 — 에이전트 노드 `agent: main` {guide?, max-visits?, exits: {<선>: <가는 노드> | {to, args?: [<인자>], guide?}}}, 팀원 노드 `agent: team`(ticket slcode-flow-team-node, 사용자 결정 2026-11-28 — 칸은 에이전트 노드와 같고 as?(팀원 정의 이름, teamAgents 의 이름 규칙 — 파일이 있는지는 flow 가 start 때 본다)·model?(team new -m 처럼 읽는다)을 더한다), 스크립트 노드 {run: <bash 명령>, max-visits?, on: {ok, fail}}(둘 다 필수), 끝 노드 {end: true}(max-visits 를 받지 않는다 — 닿으면 끝나므로 뜻이 없다, 사용자 결정 2026-11-29. 안의 maxVisits 는 맨 위 값). 노드·선 이름은 [a-z0-9] 로 시작하는 [a-z0-9-], 인자 이름은 [a-z] 로 시작하는 [a-z0-9_](env ARG_<이름> 이 셸에서 읽히게). 검사(parseFlow 가 던지는 글에 파일 경로를 붙인다): 없는 노드를 가리키는 start·선·on, 종류가 없거나 둘인 노드, 모르는 칸, 에이전트·팀원 노드에 선이 없음, 메인 노드의 as·model, 이름 규칙 위반, 에이전트·팀원 노드를 거치지 않는 고리(스크립트 노드끼리 도는 고리 — next 한 번에 노드 한 번 규칙을 정의 단계에서 막는다)
+role: flow 정의 형식 (ticket slcode-flow-core, 사용자 결정 2026-11-28; 형식 확정 ticket slcode-flow-plugin 2026-11-29 — 사람이 읽는 원본은 slcode repo docs/flow.md, 칸 이름·짧은 꼴·검사 규칙은 코드에서 이 모듈에만 둔다. 바꿀 때 이 모듈·flow.flowText 의 안내 꼴·docs/flow.md 를 같이 고친다). 파일은 `<flows 폴더>/<플로우명>/FLOW.yaml` — 찾는 곳은 세션 폴더에서 위로 올라가며 각 폴더의 .slcode/flows/, 그다음 상태 폴더의 flows/, 그다음 세션에 실린 에이전트 플러그인(설치 순서)의 flows/(ticket slcode-flow-plugin, 사용자 결정 2026-11-29 — 플러그인 part 의 flows/ 를 빌드가 그대로 플러그인 폴더에 복사하므로 세션의 플러그인 링크 아래에서 읽는다, 앞머리 없이 같은 이름은 가까운 것이 이긴다 — repo 가 플러그인 절차를 바꿔 쓰는 길, 가려진 것은 경로로 시작한다 — teamAgents 와 같은 규칙). flow 폴더(FLOW.yaml 이 든 폴더)는 놓인 곳(repo·상태 폴더·플러그인·경로)과 상관없이 똑같이 돈다 — 스크립트의 SLCODE_FLOW_DIR, 팀원 정의의 <flow 폴더>/agents/ (flow.ts). 등록하지 않은 파일도 경로로 시작할 수 있다(ticket slcode-flow-stack, 사용자 결정 2026-11-29 — 에이전트가 즉석에서 짠 flow): 그때 flow 이름은 FLOW.yaml 이면 그 폴더 이름, 아니면 확장자를 뺀 파일 이름. 플로우명은 영숫자로 시작, 영숫자·.·_·-, 64자까지. 칸: description?(목록에 보인다)·hidden?(true 만 — 세션 지시의 flow 목록에서 뺀다, ticket slcode-builtin-orchestrate 사용자 결정 2026-12-01)·start(시작 노드)·max-visits?(노드마다 들어가는 횟수의 상한, 생략하면 DEFAULT_MAX_VISITS 10)·nodes. 노드는 셋 중 하나 — 에이전트 노드 `agent: main` {guide?, max-visits?, exits: {<선>: <가는 노드> | {to, args?: [<인자>], guide?}}}, 팀원 노드 `agent: team`(ticket slcode-flow-team-node, 사용자 결정 2026-11-28 — 칸은 에이전트 노드와 같고 as?(팀원 정의 이름, teamAgents 의 이름 규칙 — 파일이 있는지는 flow 가 start 때 본다)·model?(team new -m 처럼 읽는다)을 더한다), 스크립트 노드 {run: <bash 명령>, max-visits?, sync?(true 면 동기 노드 — 메인 바로 뒤에 이어질 때 select 가 기다린다, flow.ts. ticket slcode-builtin-orchestrate 사용자 결정 2026-12-01, 기본 false), on: {ok, fail}}(둘 다 필수), 끝 노드 {end: true}(max-visits 를 받지 않는다 — 닿으면 끝나므로 뜻이 없다, 사용자 결정 2026-11-29. 안의 maxVisits 는 맨 위 값). 노드·선 이름은 [a-z0-9] 로 시작하는 [a-z0-9-], 인자 이름은 [a-z] 로 시작하는 [a-z0-9_](env ARG_<이름> 이 셸에서 읽히게). 검사(parseFlow 가 던지는 글에 파일 경로를 붙인다): 없는 노드를 가리키는 start·선·on, 종류가 없거나 둘인 노드, 모르는 칸, 에이전트·팀원 노드에 선이 없음, 메인 노드의 as·model, 이름 규칙 위반, 에이전트·팀원 노드를 거치지 않는 고리(스크립트 노드끼리 도는 고리 — next 한 번에 노드 한 번 규칙을 정의 단계에서 막는다)
 
 export val FLOW_FILE
 export val DEFAULT_MAX_VISITS
@@ -12,14 +12,14 @@ val FLOW_NAME
 val NODE_NAME
 val ARG_NAME
 export fn parseFlow(text, file) -> FlowDef {
-  role: YAML 글을 검사해 FlowDef 로 — 노드는 kind agent|team|script|end(team 은 as?·model? 을 더 가진다), 선은 {name, to, args, guide} 목록(적은 순), 노드별 상한은 maxVisits 로 채운다. 틀리면 `<파일>: <까닭>` 으로 던진다
+  role: YAML 글을 검사해 FlowDef 로 — 노드는 kind agent|team|script|end(team 은 as?·model? 을, script 는 sync 를 더 가진다 — true 가 아닌 값은 던진다), 선은 {name, to, args, guide} 목록(적은 순), 노드별 상한은 maxVisits 로 채운다. 틀리면 `<파일>: <까닭>` 으로 던진다
 }
 export type FlowPlugin
 fn flowDirs(cwd, dir, plugins) -> FlowSource[] {
   role: 찾을 폴더 순서 — cwd 부터 루트까지 각 .slcode/flows, 그다음 <dir>/flows, 마지막에 플러그인마다(준 순서) <플러그인 폴더>/flows (출처에 플러그인 이름)
 }
 export fn listFlows(cwd, dir, plugins?) -> FlowEntry[] {
-  role: 가까운 것이 이긴 flow 목록(이름·파일·description, 플러그인 flow 면 plugin), 이름순. 읽지 못하거나 틀린 파일은 error 에 그 까닭을 둔다
+  role: 가까운 것이 이긴 flow 목록(이름·파일·description, hidden 이면 hidden, 플러그인 flow 면 plugin), 이름순. 읽지 못하거나 틀린 파일은 error 에 그 까닭을 둔다
 }
 export fn findFlow(cwd, dir, name, plugins?) -> Text? {
   role: 그 이름의 가장 가까운 FLOW.yaml 경로, 없으면 null

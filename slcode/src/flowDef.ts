@@ -16,9 +16,11 @@ export type FlowNode =
   | { kind: 'agent'; guide: string; maxVisits: number; exits: FlowExit[] }
   /** 팀원 노드 (ticket slcode-flow-team-node) — as 는 팀원 정의(.slcode/agents/<as>.md), model 은 team new -m 처럼 */
   | { kind: 'team'; guide: string; maxVisits: number; exits: FlowExit[]; as?: string; model?: string }
-  | { kind: 'script'; run: string; maxVisits: number; ok: string; fail: string }
+  /** sync 는 동기 노드 — 메인 바로 뒤에 이어지면 select 가 기다린다 (flow.ts, ticket slcode-builtin-orchestrate 사용자 결정 2026-12-01) */
+  | { kind: 'script'; run: string; maxVisits: number; sync: boolean; ok: string; fail: string }
   | { kind: 'end'; maxVisits: number };
-export type FlowDef = { description: string; start: string; nodes: Record<string, FlowNode> };
+/** hidden 은 세션 지시의 flow 목록에서 뺀다 — 팀원으로 띄울 때 쓰는 flow (prompt.familyPrompt, ticket slcode-builtin-orchestrate 사용자 결정 2026-12-01) */
+export type FlowDef = { description: string; hidden: boolean; start: string; nodes: Record<string, FlowNode> };
 /** 세션에 실린 에이전트 플러그인 — dir 은 그 플러그인 폴더(세션 링크). part 의 flows/ 를 빌드가 그대로 복사한다 (ticket slcode-flow-plugin) */
 export type FlowPlugin = { name: string; dir: string };
 
@@ -39,7 +41,8 @@ export function parseFlow(text: string, file: string): FlowDef {
   if (!isObj(doc)) bad('the file must be a mapping with start and nodes');
   const top = doc as Obj;
   const only = (o: Obj, keys: string[], where: string) => { for (const k of Object.keys(o)) if (!keys.includes(k)) bad(`${where}: unknown field '${k}' (${keys.join(', ')})`); };
-  only(top, ['description', 'start', 'max-visits', 'nodes'], 'top level');
+  only(top, ['description', 'hidden', 'start', 'max-visits', 'nodes'], 'top level');
+  if (top.hidden !== undefined && top.hidden !== true) bad('top level: hidden must be true (leave it out to list the flow for the agent)');
   const visits = (v: unknown, where: string): number | undefined => {
     if (v === undefined) return undefined;
     if (!Number.isInteger(v) || (v as number) < 1) bad(`${where}: max-visits must be a positive integer`);
@@ -82,11 +85,12 @@ export function parseFlow(text: string, file: string): FlowDef {
         ? { kind: 'team', guide, maxVisits, exits, ...(n.as !== undefined ? { as: n.as as string } : {}), ...(n.model !== undefined ? { model: str(n.model, `${at} model`) } : {}) }
         : { kind: 'agent', guide, maxVisits, exits };
     } else if (kinds[0] === 'run') {
-      only(n, ['run', 'max-visits', 'on'], at);
+      only(n, ['run', 'max-visits', 'sync', 'on'], at);
+      if (n.sync !== undefined && n.sync !== true) bad(`${at}: sync must be true (leave it out for a node that runs in the background)`);
       if (!isObj(n.on)) bad(`${at}: on must be { ok: <node>, fail: <node> }`);
       only(n.on as Obj, ['ok', 'fail'], `${at} on`);
       const on = n.on as Obj;
-      nodes[name] = { kind: 'script', run: str(n.run, `${at} run`), maxVisits, ok: nodeName(on.ok, `${at} on.ok`), fail: nodeName(on.fail, `${at} on.fail`) };
+      nodes[name] = { kind: 'script', run: str(n.run, `${at} run`), maxVisits, sync: n.sync === true, ok: nodeName(on.ok, `${at} on.ok`), fail: nodeName(on.fail, `${at} on.fail`) };
     } else {
       only(n, ['end'], at); // 닿으면 끝나므로 상한이 뜻이 없다 (사용자 결정 2026-11-29)
       if (n.end !== true) bad(`${at}: end must be true`);
@@ -111,7 +115,7 @@ export function parseFlow(text: string, file: string): FlowDef {
     state.set(name, 'done');
   };
   for (const name of Object.keys(nodes)) walk(name, []);
-  return { description: typeof top.description === 'string' ? top.description.trim() : '', start, nodes };
+  return { description: typeof top.description === 'string' ? top.description.trim() : '', hidden: top.hidden === true, start, nodes };
 }
 
 function flowDirs(cwd: string, dir: string, plugins: FlowPlugin[]): { dir: string; plugin?: string }[] {
@@ -132,7 +136,7 @@ export function listFlows(cwd: string, dir: string, plugins: FlowPlugin[] = []):
       const file = path.join(d, name, FLOW_FILE);
       if (!FLOW_NAME.test(name) || seen.has(name) || !fs.existsSync(file)) continue;
       const from = plugin ? { plugin } : {};
-      try { seen.set(name, { name, file, description: parseFlow(fs.readFileSync(file, 'utf8'), file).description, ...from }); }
+      try { const def = parseFlow(fs.readFileSync(file, 'utf8'), file); seen.set(name, { name, file, description: def.description, ...(def.hidden ? { hidden: true as const } : {}), ...from }); }
       catch (e) { seen.set(name, { name, file, description: '', error: (e as Error).message, ...from }); }
     }
   }

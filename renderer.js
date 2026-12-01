@@ -25,13 +25,21 @@ export function activate(api) {
   /** 카드 열기 — 있는 세션이면 그 카드를 활성화, 없으면 새 카드(spawn 이면 새 세션, id 면 resume, pick 이면 꺼진 세션 고르기, start 면 그 폴더의 시작 화면).
    *  tmux(요청자 터미널)가 있으면 새 카드는 그 deck 끝에 조용히 붙이고 포커스는 옮기지 않는다 (ticket slcode-new-card-no-focus, 사용자 2026-10-25 —
    *  orchestrate 가 워커 카드를 열 때마다 보던 카드에서 포커스가 빠져서. 2026-10-07 의 "그 카드로 포커스" 를 뒤집음). focus(사람이 친 slcode new)면
-   *  superlite focus — 사용자가 그 순간 요청자 터미널을 보고 있을 때만 새 카드를 보인다 */
-  async function open({ key, id = null, spawn, pick, start, title, tmux, focus, seen, opener, reveal } = {}) {
+   *  superlite focus — 사용자가 그 순간 요청자 터미널을 보고 있을 때만 새 카드를 보인다.
+   *  parent(팀원을 띄운 리더 세션 id)면 새 카드를 이 창에 열린 리더 카드 아래에 묶는다 (superlite views.open child, ticket slcode-builtin-orchestrate,
+   *  사용자 2026-12-01 — orchestrator → leader → worker 가 card 목록에 계층으로). 리더 카드가 이 창에 없으면 지금처럼 열고, 리더 카드가 보관소에 없어
+   *  superlite 가 거절하면 묶지 않고 리더 카드의 deck 끝에 연다 */
+  async function open({ key, id = null, spawn, pick, start, title, tmux, focus, seen, opener, reveal, parent } = {}) {
     if (!key && id) key = await keyOf(id);
+    const under = !key && parent ? tabs.get(await keyOf(parent)) : undefined; // 이미 카드가 있으면 활성화만이라 묶지 않는다
     key ??= newKey();
     const state = pick ? { key, id: null, pick } : start ? { key, id: null, start } : spawn ? { key, id: null, spawn } : { key, id, ...(seen ? { seen: true } : {}) };
     const at = { as: 'card', key, title: title ?? (pick ? PICK_NAME : start ? START_NAME : DEFAULT_NAME), preserve: true };
-    await api.views.open(VIEW, state, { ...(tmux ? { ...at, opener: tmux, end: true, ...(focus ? { focus: true } : {}) } : at), ...(opener ? { opener, focus: true } : {}), ...(reveal ? { reveal: true } : {}) });
+    const opts = { ...(tmux ? { ...at, opener: tmux, end: true, ...(focus ? { focus: true } : {}) } : at), ...(opener ? { opener, focus: true } : {}), ...(reveal ? { reveal: true } : {}) };
+    if (under) {
+      try { await api.views.open(VIEW, state, { ...at, opener: under, child: true }); } // 조용히 — 포커스를 옮기지 않는다
+      catch { await api.views.open(VIEW, state, { ...at, opener: under, end: true }); }
+    } else await api.views.open(VIEW, state, opts);
     if (id) void api.views.post({ type: 'revive', key }); // 닫힌 세션의 카드가 남아 있다 — 활성화만 하면 "세션이 닫혔습니다" 그대로라 다시 띄운다
   }
 

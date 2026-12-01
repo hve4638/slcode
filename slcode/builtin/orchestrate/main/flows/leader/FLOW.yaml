@@ -1,0 +1,33 @@
+# leader flow (ticket slcode-builtin-orchestrate, 데모판 사용자 2026-11-30) — orchestrator 가 `slcode team new --flow leader -- <지시>` 로 띄운 팀원, 또는 `/roleas leader` 를 친 세션.
+# worker 를 띄울 수 있고 land 한다. 데모판이라 git·worktree 없이, land 는 부모에게 메일하고 자기 세션을 닫는 것뿐이다(worker flow 와 같은 land).
+# worker 는 worker 선으로 띄운다 — 스크립트가 --flow worker 를 붙인다(orchestrator flow 와 같은 까닭, 사용자 2026-12-01).
+description: Lead one piece of work through workers, then land (tell your leader and close this session)
+# 팀원으로 띄울 때 쓰는 flow 라 세션 지시의 flow 목록에서 뺀다 — 맨 위 세션이 스스로 들어가지 않게 (사용자 2026-12-01)
+hidden: true
+start: lead
+nodes:
+  lead:
+    agent: main
+    max-visits: 50
+    guide: >-
+      You are a leader: you own one piece of work and hand its tasks to workers. Start each worker with the worker
+      exit; it starts one worker and comes back here. Start workers only through this exit, never with
+      `slcode team new` or the Subagent tool. Put everything a worker needs in the instructions; it knows nothing of
+      this conversation. A worker tells you by message when it lands. Ask the user about anything only the user can
+      decide. When the whole piece is done, take land with a short summary: it tells your leader and closes this
+      session.
+    exits:
+      worker: { to: start-worker, args: [name, instructions], guide: start a worker for one task }
+      land: { to: land, args: [summary], guide: the whole piece is done }
+  start-worker:
+    run: slcode team new --flow worker -n "$ARG_name" -- "$ARG_instructions"
+    sync: true
+    on: { ok: lead, fail: lead }
+  land:
+    # 스스로 닫을 수 없는 세션이면 메일도 보내지 않고 되돌아간다 (worker flow 와 같다)
+    run: |
+      if [ "${SLCODE_SELF_END:-}" != 1 ]; then echo "This session cannot close itself (the user opened it, or it was started without selfEnd). Tell the user the work is done instead; the user closes it."; exit 1; fi
+      if [ -n "${SLCODE_PARENT_ID:-}" ]; then slcode mail leader "landed: $ARG_summary"; else echo "no leader to tell (not a teammate): $ARG_summary"; fi
+      setsid -f sh -c 'sleep 1; slcode close "$0"' "$SLCODE_SESSION_ID" >/dev/null 2>&1
+    on: { ok: end, fail: lead }
+  end: { end: true }

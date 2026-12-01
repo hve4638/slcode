@@ -134,7 +134,13 @@ export function mount(el, ctx) {
   }
   function onEvent(event, p) {
     if (event === 'session.changed') { c.state = p.state; c.title = p.title; applyTitle(); dot(); return; }
-    if (event === 'session.closed') { c.state = 'exited'; dot(); countLive(); return; }
+    if (event === 'session.closed') {
+      c.state = 'exited'; dot(); countLive();
+      // 카드 밖에서 닫혔다(land 한 팀원의 slcode close, 리더가 닫은 팀원) — "연결 끊김" 으로 남기지 않고 닫기 요청([D], 사용자가 확인한다).
+      // 벤더가 죽은 것은 남겨 본다. 카드에서 닫는 길(closing)은 그쪽이 이미 건다 (ticket slcode-builtin-orchestrate, 사용자 2026-12-01)
+      if (p?.reason === 'closed by client' && !c.closing && ctx.tabId) void ctx.verbs.run('card.close', [ctx.tabId]).catch(() => {});
+      return;
+    }
     if (event !== 'session.event') return;
     const ev = p.ev;
     if (ev.kind === 'approval.requested') ask(ev);

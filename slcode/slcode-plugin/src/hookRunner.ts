@@ -80,6 +80,9 @@ export type RunnerOpts = {
   harness?: 'claude' | 'codex';
   /** 세션 인자 — hook.session.params (ticket slcode-agent-plugin-part-when). slcode core 가 주고, export 의 중간 프로세스는 주지 않는다({}) */
   params?: Record<string, string>;
+  /** worker 의 process.env — 훅·명령의 exec 가 물려받는다. slcode core 는 세션 env(PATH 앞의 그 판 bin/slcode·SLCODE_SESSION_ID·SLCODE_PARENT_ID 등, 에이전트의 셸·flow 스크립트와 같다)를 준다
+   *  (ticket slcode-builtin-orchestrate — /roleas 가 명령 안에서 `slcode flow start` 를 부른다). 주지 않으면 이 프로세스의 env */
+  env?: NodeJS.ProcessEnv;
 };
 /** 콜백의 실패·경고 한 줄씩 — export 쪽은 이것을 하네스 화면(systemMessage)에 보인다 */
 export type Notes = string[];
@@ -289,7 +292,7 @@ export class HookRunner {
   }
   private startCompleter(p: Plugin): Completer {
     const init: WorkerInit = { slcodeHooks: true, role: 'complete', methods: METHODS, matchers: MATCHER_EVENTS, vars: { harness: this.opts.harness ?? 'claude' }, scripts: [], commands: p.commands.map((c) => ({ name: c.name, src: c.src, js: path.join(p.dir, c.js) })), states: {}, completeMax: COMPLETE_MAX };
-    const w = new Worker(WORKER_URL, { workerData: init, execArgv: [...process.execArgv, '--enable-source-maps'] });
+    const w = new Worker(WORKER_URL, { workerData: init, execArgv: [...process.execArgv, '--enable-source-maps'], ...(this.opts.env ? { env: this.opts.env } : {}) });
     let settle: () => void = () => {};
     const cp: Completer = { worker: w, ready: new Promise<void>((r) => { settle = r; }), pending: new Map() };
     p.completer = cp;
@@ -341,7 +344,7 @@ export class HookRunner {
       commands: p.commands.map((c) => ({ name: c.name, src: c.src, js: path.join(p.dir, c.js) })),
       states: Object.fromEntries([...p.states].map(([k, m]) => [k, Object.fromEntries([...m].map(([kk, j]) => [kk, JSON.parse(j)]))])),
     };
-    const w = new Worker(WORKER_URL, { workerData: init, execArgv: [...process.execArgv, '--enable-source-maps'] });
+    const w = new Worker(WORKER_URL, { workerData: init, execArgv: [...process.execArgv, '--enable-source-maps'], ...(this.opts.env ? { env: this.opts.env } : {}) });
     p.worker = w;
     let settle: (r: Reg[]) => void = () => {};
     p.ready = new Promise<Reg[]>((r) => { settle = r; });

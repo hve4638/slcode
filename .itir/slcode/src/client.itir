@@ -1,6 +1,6 @@
 import { CoreError, isEvent } from './protocol'
 
-role: JSON 줄 RPC 클라이언트 — 세션 소켓(sessions/<슬러그>/<id>/sock, Methods)에 붙는다. 세션 소켓은 띄우지 않는다 — core 는 serve 가 띄운다 (serve.spawnCore) BUILTIN_DIR 은 내장 에이전트 플러그인 폴더 <PKG>/builtin(ticket slcode-builtin-orchestrate) — 소스 체크아웃은 slcode/builtin, 릴리스 zip 은 풀린 폴더의 builtin/. slcode-plugin 의 세션 싣기·목록·manifest 조회에 builtinRoot 로 준다.
+role: JSON 줄 RPC 클라이언트 — 세션 소켓(sessions/<슬러그>/<id>/sock, Methods)에 붙는다. 세션 소켓은 띄우지 않는다 — core 는 serve 가 띄운다 (serve.spawnCore) BUILTIN_DIR 은 내장 에이전트 플러그인 폴더 <PKG>/builtin(ticket slcode-builtin-orchestrate, env SLCODE_BUILTIN_DIR 이 있으면 그 폴더 — 시험용, scripts/test-env.mjs 가 없는 폴더를 주어 시험 세션에 내장이 끼지 않게) — 소스 체크아웃은 slcode/builtin, 릴리스 zip 은 풀린 폴더의 builtin/. slcode-plugin 의 세션 싣기·목록·manifest 조회에 builtinRoot 로 준다.
 
 export val PKG
 export val BUILTIN_DIR

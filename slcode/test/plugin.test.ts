@@ -192,14 +192,16 @@ test('main command: 카드 서비스 명령 — new 는 폴더·옵션, resume �
 });
 
 // ---- 셸 동사 — main 이 요청자 터미널의 메인 창 renderer(slcode/cards)에 카드를 열게 한다
-test('slcode.resume 동사: --id 는 그 세션 카드를 요청자 창에 열고 id 를 돌려준다, 없으면 그 폴더의 꺼진 세션을 고르는 카드', async () => {
+test('slcode.resume 동사: --id 는 그 세션 카드를 요청자 창에 열고 id 를 돌려준다(--parent 는 리더 카드 아래로), 없으면 그 폴더의 꺼진 세션을 고르는 카드', async () => {
   const files = { 'plugin.json': PLUGIN_JSON };
   const calls = await withMain(files, { tmuxWin: true }, async ({ verbs }) => {
     assert.equal(await verbs['slcode.resume']({ id: 'sess-1' }, { cwd: '/home', tmux: '$3' }), 'sess-1');
+    assert.equal(await verbs['slcode.resume']({ id: 'sess-2', parent: 'lead-1' }, { cwd: '/home', tmux: '$3' }), 'sess-2');
     assert.equal(await verbs['slcode.resume']({ cwd: '/w s' }, { cwd: '/home', tmux: null }), undefined);
     assert.equal(await verbs['slcode.resume']({}, { cwd: '/home/me', tmux: '$3' }), undefined);
   });
   assert.ok(calls.includes('call w$3 slcode/cards.open {"id":"sess-1","tmux":"$3"}'));
+  assert.ok(calls.includes('call w$3 slcode/cards.open {"id":"sess-2","tmux":"$3","parent":"lead-1"}'), 'team new 가 넘긴 리더');
   assert.ok(calls.includes('call wmain slcode/cards.open {"pick":"/w s","tmux":null}'), 'tmux 없는 요청자는 이 머신의 메인 창');
   assert.ok(calls.includes('call w$3 slcode/cards.open {"pick":"/home/me","tmux":"$3"}'), '폴더 기본값은 요청자 cwd');
 });
@@ -218,7 +220,7 @@ test('slcode.team 동사: --leader 를 SLCODE_SESSION_ID 로 slcode team new 를
   const team = runs.find((r) => r.cmd.includes(" 'team' 'new'"))!;
   assert.equal(team.cmd, "SLCODE_SESSION_ID='L1' SUPERLITE_SOCK= '/remote/cache/slcode/abc123/bin/slcode' 'team' 'new' '--teammate' '--worktree' 'feat/x' '--name' 'w 1' '--options' '{\"notifyEnd\":false}' '--env' 'A=1' '--env' 'B=2' '--param' 'P=v' -- 'it'\\''s go'");
   assert.equal(team.cwd, '/w s', '요청자 cwd 에서 — --worktree 는 그 checkout 의 HEAD, 상대 --cwd 의 기준');
-  assert.ok(calls.includes('call w$3 slcode/cards.open {"id":"ab12cd34","tmux":"$3"}'), '카드는 요청자 deck 에');
+  assert.ok(calls.includes('call w$3 slcode/cards.open {"id":"ab12cd34","tmux":"$3","parent":"L1"}'), '카드는 요청자 deck 의 리더 카드 아래에');
 });
 
 test('slcode.team 동사: CLI 가 거절하면 그 사유로 throw 하고 카드를 열지 않는다. 카드를 못 열어도 id 를 돌려주고 알린다', async () => {

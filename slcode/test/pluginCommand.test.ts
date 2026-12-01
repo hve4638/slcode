@@ -79,7 +79,7 @@ test('core: /roleas 는 턴 없이 돌아 state 를 바꾸고, 보관한 컨텍�
     'main/commands/roleas/COMMAND.ts': `import { slcode } from 'slcode/api';
       slcode.command({ description: '역할을 정한다', argumentHint: '<역할>',
         complete: (c) => ['orchestrator', 'worker'].filter((r) => r.startsWith(c.value)),
-        run: (cmd) => { cmd.state.role = cmd.args; cmd.context(\`ROLE-CONTEXT \${cmd.args}\`); cmd.message(\`역할: \${cmd.args}\`); } });`,
+        run: async (cmd) => { const sid = (await cmd.exec('sh', ['-c', 'printf %s "$SLCODE_SESSION_ID"'])).stdout; cmd.state.role = cmd.args; cmd.state.sid = sid; cmd.context(\`ROLE-CONTEXT \${cmd.args}\`); cmd.message(\`역할: \${cmd.args}\`); } });`,
     'main/commands/compact/COMMAND.ts': `import { slcode } from 'slcode/api'; slcode.command({ description: 'x', run: (cmd) => { cmd.state.compacted = true; } });`,
   };
   for (const [rel, body] of Object.entries(files)) { const f = path.join(src, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, body); }
@@ -157,5 +157,6 @@ test('core: /roleas 는 턴 없이 돌아 state 를 바꾸고, 보관한 컨텍�
   }
   const sessions = path.join(dir, 'sessions');
   const stateFile = fs.readdirSync(sessions).flatMap((s) => fs.readdirSync(path.join(sessions, s)).map((i) => path.join(sessions, s, i, 'agent-state', 'orch.json'))).find((f) => fs.existsSync(f))!;
-  assert.deepEqual(JSON.parse(fs.readFileSync(stateFile, 'utf8')), { role: 'worker' });
+  // exec 는 세션 env 를 받는다 — SLCODE_SESSION_ID 등 (ticket slcode-builtin-orchestrate: /roleas 가 명령 안에서 slcode flow start 를 부른다)
+  assert.deepEqual(JSON.parse(fs.readFileSync(stateFile, 'utf8')), { role: 'worker', sid: id });
 });

@@ -80,7 +80,7 @@ const HELP = `usage: slcode [옵션] | slcode <동사> ...   (<s>·<to> 는 세�
   list [--all] [--json]          살아 있는 세션 — 줄마다 id·벤더·상태·제목·폴더, 팀원은 leader <id>, 세션 안이면 자기 줄 끝에 <- you
                                  (--all 은 꺼진 세션까지, --json 이면 JSON)
   rename <s> <title> | close <s> [--force] | delete <s>
-                                 --force 는 3초 안에 닫히지 않으면 세션 프로세스를 kill 한다
+                                 --force 는 3초 안에 닫히지 않으면 세션 프로세스를 kill 한다. 자기 세션은 selfEnd 팀원만 닫는다
 대화
   prompt <s> <text>              턴을 넣는다
   interrupt <s>
@@ -113,7 +113,7 @@ const HELP = `usage: slcode [옵션] | slcode <동사> ...   (<s>·<to> 는 세�
                                  --subagent: 리더가 입력을 쥐고 답을 받는다, 답하면 닫히고 다시 시키면 다시 뜬다, 리더가 닫히면 같이 닫힌다, 질문 도구·팀원 만들기는 못 한다.
                                  --wait: 첫 지시의 답을 기다려 id 대신 그 답을 출력한다 (답을 받는 팀원만).
                                  --teammate(기본): 첫 지시 뒤에는 메시지로만 주고받고 리더가 닫혀도 산다. --detached: 리더와 상관없는 세션.
-                                 -s·-t·-d 는 관계 프리셋, -o 는 그 위에 얹는 옵션 (true|false): link inputControl outputToLeader askToLeader endWithLeader endWithAnswer noTeam cleanWithLeader notifyEnd.
+                                 -s·-t·-d 는 관계 프리셋, -o 는 그 위에 얹는 옵션 (true|false): link inputControl outputToLeader askToLeader endWithLeader endWithAnswer noTeam cleanWithLeader notifyEnd selfEnd.
                                  notifyEnd: 리더가 닫지 않았는데 팀원이 끝나면 리더에게 kind=closed 메시지 (--subagent 기본 켜짐).
                                  cleanWithLeader: 리더가 닫힐 때 worktree 를 잃을 작업이 없으면 지운다 (endWithLeader 가 있어야, --subagent 기본 켜짐).
                                  -m 은 모델 이름 또는 anthropic:<모델>·openai:<모델>. 주지 않은 모델·effort·권한 모드는 리더를 따른다.
@@ -413,7 +413,8 @@ async function teamNew(args: string[]): Promise<void> {
     err((e as Error).message); process.exit(1);
   }
   const where = `${cwd}${wt ? ` on branch ${wt.branch}` : ''}${teamFlow !== undefined ? ` with flow ${flags.flow ?? def!.flow}` : ''}`;
-  if (process.env.SUPERLITE_SOCK) spawnSync('superlite', ['slcode.resume', '--id', id], { encoding: 'utf8' });
+  // 카드는 리더 카드 아래에 묶인다 (--parent, ticket slcode-builtin-orchestrate 사용자 2026-12-01)
+  if (process.env.SUPERLITE_SOCK) spawnSync('superlite', ['slcode.resume', '--id', id, '--parent', me], { encoding: 'utf8' });
   if (flags.wait) {
     // id 는 기다리기 전에 stderr 로 — MCP 도구가 멈출 때(Esc) 팀원의 턴도 멈추려고 읽는다
     err(`teammate ${id} started in ${where} — waiting for its answer`);
@@ -915,6 +916,12 @@ try {
       break;
     }
     case 'close': {
+      // 자기 세션 닫기는 selfEnd 팀원만 (ticket slcode-builtin-orchestrate, 사용자 2026-12-01) — 사용자가 연 세션·detached 팀원이 뜻하지 않게 스스로 닫히지 않게
+      const me = process.env.SLCODE_SESSION_ID;
+      if (me && resolve(rest[0]) === me && !sessionMeta(P.sessionsDir, me)?.team?.selfEnd) {
+        err(`session ${me} cannot close itself: only a teammate started with selfEnd (on for --subagent and --teammate) can. Tell the user instead; they close it`);
+        process.exit(2);
+      }
       if (flags.force) { print(await forceClose(openLog(rest[0]))); break; }
       const child = await viaParent(rest[0], 'session.close');
       if (child) { print(child.result); break; }

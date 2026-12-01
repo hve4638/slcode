@@ -333,10 +333,10 @@ export function activate(api) {
     await w.call(CARDS, 'open', { start: a.cwd ?? ctx.cwd, tmux: ctx.tmux, focus: true });
   });
   // 셸 동사 — `slcode resume`·`continue` (ticket slcode-resume-like-new). --id 면 그 세션의 카드를 활성화하고 없으면 요청자 deck 에
-  // resume 카드로. --id 가 없으면 그 폴더의 꺼진 세션을 고르는 카드. 기동을 기다리지 않는다
+  // resume 카드로. --id 가 없으면 그 폴더의 꺼진 세션을 고르는 카드. 기동을 기다리지 않는다. --parent 는 team new 가 넘기는 리더 세션 — 카드를 리더 카드 아래에 묶는다
   api.verbs.handle('slcode.resume', async (a, ctx) => {
     const w = await windowFor(ctx.tmux);
-    if (a.id) { await w.call(CARDS, 'open', { id: a.id, tmux: ctx.tmux }); return a.id; }
+    if (a.id) { await w.call(CARDS, 'open', { id: a.id, tmux: ctx.tmux, ...(a.parent ? { parent: a.parent } : {}) }); return a.id; }
     await w.call(CARDS, 'open', { pick: a.cwd ?? ctx.cwd, tmux: ctx.tmux });
   });
 
@@ -358,7 +358,7 @@ export function activate(api) {
     if (r.code !== 0) throw new Error(r.stderr.trim().replace(/^\[slcode\] /, '') || `exit ${r.code}`);
     const id = r.stdout.trim();
     // 카드를 못 열어도 팀원은 돈다 — id 를 돌려주고 알린다
-    try { await (await windowFor(ctx.tmux)).call(CARDS, 'open', { id, tmux: ctx.tmux }); }
+    try { await (await windowFor(ctx.tmux)).call(CARDS, 'open', { id, tmux: ctx.tmux, parent: a.leader }); }
     catch (e) { api.notify(`팀원 ${id} 의 카드를 열지 못했습니다: ${e?.message ?? e}`, { color: 'orange', ...(ctx.tmux ? { tmux: ctx.tmux } : {}) }).catch(() => {}); }
     return id;
   });

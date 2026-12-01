@@ -100,6 +100,9 @@ export type TeamOptions = {
   /** 끝남 알림 (ticket slcode-team-plugin-verb, 사용자 2026-11-11) — 리더가 닫지 않았는데 이 팀원이 끝나면 리더에게 kind=closed 메시지. 답하고 닫힌 것에는 가지 않는다.
    *  subagent 만 기본으로 켠다(답을 기다리는 리더가 알아야 한다). 없는 옛 meta 는 켜짐(전에는 모든 link 팀원에게 갔다) */
   notifyEnd: boolean;
+  /** 스스로 닫기 (ticket slcode-builtin-orchestrate, 사용자 2026-12-01) — 이 팀원이 `slcode close <자기 id>` 로 자기 세션을 닫을 수 있다(flow 의 land).
+   *  subagent·teammate 프리셋은 켜고 detached 는 끈다. 팀원이 아닌 세션(사용자가 연 세션)은 스스로 닫지 못한다 — 의도하지 않은 종료를 막으려고 */
+  selfEnd: boolean;
   /** 사용자가 화면에서 끊었다 (일방향) — 입력 제어·출력 수신·질문 수신·답하면 닫힘이 꺼진 뒤다 */
   cut?: boolean;
 };
@@ -107,9 +110,9 @@ export type TeamOptions = {
 export type TeamAgent = { name: string; instructions: string };
 /** 관계 프리셋 — `slcode team new --subagent|--teammate|--detached`. 정해진 모드가 아니라 옵션 기본값이다 (사용자 2026-11-07) */
 export const TEAM_PRESETS = {
-  subagent: { link: true, inputControl: true, outputToLeader: true, askToLeader: false, endWithLeader: true, endWithAnswer: true, noTeam: true, cleanWithLeader: true, notifyEnd: true },
-  teammate: { link: true, inputControl: false, outputToLeader: false, askToLeader: false, endWithLeader: false, endWithAnswer: false, noTeam: false, cleanWithLeader: false, notifyEnd: false },
-  detached: { link: false, inputControl: false, outputToLeader: false, askToLeader: false, endWithLeader: false, endWithAnswer: false, noTeam: false, cleanWithLeader: false, notifyEnd: false },
+  subagent: { link: true, inputControl: true, outputToLeader: true, askToLeader: false, endWithLeader: true, endWithAnswer: true, noTeam: true, cleanWithLeader: true, notifyEnd: true, selfEnd: true },
+  teammate: { link: true, inputControl: false, outputToLeader: false, askToLeader: false, endWithLeader: false, endWithAnswer: false, noTeam: false, cleanWithLeader: false, notifyEnd: false, selfEnd: true },
+  detached: { link: false, inputControl: false, outputToLeader: false, askToLeader: false, endWithLeader: false, endWithAnswer: false, noTeam: false, cleanWithLeader: false, notifyEnd: false, selfEnd: false },
 } as const satisfies Record<string, TeamOptions>;
 
 /** inspect 기록의 호출 하나 요약 (inspect/inspect.db 의 calls 한 행). at 은 요청이 들어온 시각, ms 는 응답이 끝날 때까지 */
@@ -423,12 +426,14 @@ export type Methods = {
   //      스택 (ticket slcode-flow-stack, 사용자 결정 2026-11-29): 맨 위가 메인 노드에서 기다릴 때의 start 는 그 위에 쌓고, select·status·stop 은 맨 위에만.
   //      거절(맨 위가 메인 노드에서 기다리지 않는데 start, 같은 이름이 쌓였는데 start, 맨 위가 아닌 flow 의 선, waiting 이 아닌데 select, 선·인자 틀림)은 flow_refused — 글에 칠 수 있는 명령을 넣는다
   /** flow 는 이름 또는 절대 경로 — FLOW.yaml 을 찾아 검사하고 시작 노드에 들어간다.
-   *  처음 노드가 에이전트 노드면 그 view, 스크립트·팀원 노드면 곧 wait 로 답하고 select 처럼 이어 간다 */
-  'session.flowStart': { params: { id: string; flow: string }; result: { view: FlowView; wait?: boolean } };
+   *  처음 노드가 에이전트 노드면 그 view, 스크립트·팀원 노드면 select 와 같은 규칙으로 답하고 이어 간다 */
+  'session.flowStart': { params: { id: string; flow: string }; result: { view: FlowView; wait?: boolean; trail?: FlowTrail; back?: FlowView } };
   /** 선을 받으면 곧 decided(고른 선)로 답하고, 그 선을 따라 스크립트 노드를 실행하며 에이전트 노드·팀원 노드·끝에서 멈춘다. flow 는 그 선이 속한 flow — 맨 위가 아니면 거절한다.
    *  메인의 select 는 wait — 지나온 길은 메인에게 할 일이 생길 때(에이전트 노드·끝·막힘) 메시지(kind=flow, from flow:<이름>)로 간다 (사용자 결정 2026-11-29).
+   *  동기 노드 (ticket slcode-builtin-orchestrate, 사용자 결정 2026-12-01): 고른 선 바로 뒤가 sync 스크립트 노드면 답을 미루고, sync 노드만 지나 멈추면 메시지 없이 trail(지나온 길)·back(끝나서 이어진 바깥 flow)과 멈춘 곳의 view 로 답한다.
+   *  sync 아닌 노드에 들어가거나 30초가 지나거나 요청 연결이 끊기면 그때 wait 로 답하고 결과는 메시지로 (flow.ts)
    *  teammate 는 팀원 노드를 맡은 팀원의 판정 (ticket slcode-flow-core·slcode-flow-team-node) — 팀원 core 가 리더 core 에 넘길 때 붙인다 */
-  'session.flowSelect': { params: { id: string; flow: string; exit: string; args?: Record<string, string>; teammate?: string }; result: { view: FlowView; decided?: string; wait?: boolean } };
+  'session.flowSelect': { params: { id: string; flow: string; exit: string; args?: Record<string, string>; teammate?: string }; result: { view: FlowView; decided?: string; wait?: boolean; trail?: FlowTrail; back?: FlowView } };
   /** 지금 flow(없으면 null — 끝난 flow 도 다음 start 까지 보인다)와 이 세션에서 쓸 수 있는 flow 목록. teammate 면 목록 없이 */
   'session.flowStatus': { params: { id: string; teammate?: string }; result: { view: FlowView | null; flows: FlowEntry[] } };
   /** 맨 위 flow 를 끝낸다 — 도는 스크립트가 있으면 끈다. resumed 는 그 아래에서 이어진 바깥 flow (ticket slcode-flow-stack) */
@@ -560,7 +565,7 @@ export type FlowTrailStep =
   | { node: string; teammate: string; as?: string; exit: string; args: Record<string, string>; ms: number };
 /** 쓸 수 있는 flow — 읽지 못하거나 틀린 파일이면 error */
 /** plugin 은 그 flow 를 실은 에이전트 플러그인 (ticket slcode-flow-plugin) */
-export type FlowEntry = { name: string; file: string; description: string; error?: string; plugin?: string };
+export type FlowEntry = { name: string; file: string; description: string; /** 세션 지시의 flow 목록에서 빠진다 (FLOW.yaml hidden) */ hidden?: true; error?: string; plugin?: string };
 
 export type Mail = { id: string; from: string; to: string; ts: number; kind: string; body: unknown; /** 답장이 가리키는 원 메시지 id (kind=reply) */ re?: string; via?: string; /** 받는 세션이 idle 이 된 뒤에 넣는다 — 없으면 받는 즉시 (ticket slcode-team-agent) */ lazy?: boolean };
 

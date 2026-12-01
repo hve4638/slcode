@@ -1,0 +1,7 @@
+{
+  "name": "orchestrate",
+  "version": "0.1.0",
+  "parts": {
+    "main": {}
+  }
+}

@@ -28,6 +28,7 @@ import { familyPrompt, SLCODE_PROMPT } from './prompt.js';
 import { listAgents, modelVendor } from './teamAgents.js';
 import { FLOW_SELECT_TOOL, TEAM_TOOL_NAMES, slcodeMcp } from './teamTools.js';
 import { enterText, Flow, FLOW_DIR, flowText, type Prepared } from './flow.js';
+import { listFlows, type FlowPlugin } from './flowDef.js';
 import { Background, BG_DIR, BG_STOP_TOOL, endText } from './background.js';
 import { blockInspect, CODEX_ROUTE, codexArgs, codexUpstream, inspectBlocked, inspectEnv, keepsFirstParty, sdkVersion, startInspect, turnCalls, upstreamOf, type InspectProxy } from './inspect.js';
 import { InspectStore, maybeSweep } from './inspectDb.js';
@@ -209,12 +210,12 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   const params = logFile.meta.params ?? {};
   // 팀원 세션 (ticket slcode-team-agent, 사용자 결정 2026-11-07~08) — 리더 core 가 띄운 팀원은 meta.team 에 관여 옵션, link 팀원은 meta.parent {kind: child}.
   // 옵션은 끊기(session.unlock)로 바뀌므로 쓸 때마다 meta 에서 읽는다 (team()). 팀원을 만들 수 있는지는 meta.noTeam — 설정의 "새 세션 팀원" 이나 noTeam 팀원.
-  // link 팀원의 벤더 env 에는 SLCODE_PARENT_ID(`slcode mail leader`) — 물려받은 값은 지운다
+  // link 팀원의 벤더 env 에는 SLCODE_PARENT_ID(`slcode mail leader`), selfEnd 팀원에는 SLCODE_SELF_END=1(flow 스크립트가 닫기 전에 본다) — 물려받은 값은 지운다
   const team = () => teamOf(logFile.meta);
   const parentId = team()?.link && logFile.meta.parent?.kind === 'child' ? logFile.meta.parent.id : null;
   const canTeam = !logFile.meta.noTeam;
-  const shell = Object.fromEntries(Object.entries(SDK_ENV).filter(([k]) => !k.toUpperCase().startsWith(PARAM_ENV) && k !== 'SLCODE_PARENT_ID'));
-  const env: NodeJS.ProcessEnv = withBinPath({ ...shell, ...logFile.meta.env, ...Object.fromEntries(Object.entries(params).map(([k, v]) => [PARAM_ENV + k, v])), SLCODE_SESSION_ID: logFile.meta.id, ...(parentId ? { SLCODE_PARENT_ID: parentId } : {}) }, PKG);
+  const shell = Object.fromEntries(Object.entries(SDK_ENV).filter(([k]) => !k.toUpperCase().startsWith(PARAM_ENV) && k !== 'SLCODE_PARENT_ID' && k !== 'SLCODE_SELF_END'));
+  const env: NodeJS.ProcessEnv = withBinPath({ ...shell, ...logFile.meta.env, ...Object.fromEntries(Object.entries(params).map(([k, v]) => [PARAM_ENV + k, v])), SLCODE_SESSION_ID: logFile.meta.id, ...(parentId ? { SLCODE_PARENT_ID: parentId } : {}), ...(team()?.selfEnd ? { SLCODE_SELF_END: '1' } : {}) }, PKG);
   // background 실행 (ticket slcode-background-run-tool, 사용자 결정 2026-11-23) — 명령은 벤더 env 로. 스스로 끝나면 메일로 스스로 받는다 (idle 이면 턴이 열린다).
   // 교체 때는 손만 떼고(release) 새 core 가 이어 맡는다(adopt). 닫기에는 끈다
   const bgs: Background = new Background({ dir: path.join(logFile.dir, BG_DIR), env, log, onEnd: (t) => take(newMail({ from: `bg:${t.id}`, to: sid, kind: 'exited', body: endText(t) })),
@@ -235,8 +236,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       },
       close: (id) => children.call(id, 'session.close').then(() => {}),
     },
-    // 플러그인 flow (ticket slcode-flow-plugin) — 지금 실린 플러그인의 세션 링크. 다시 싣기 뒤에는 새 목록
-    plugins: () => agentLoaded.map((l) => ({ name: l.name, dir: path.join(linksDir, SESSION_LINKS, l.name) })),
+    plugins: () => flowPlugins(),
     tell: (from, text) => take(newMail({ from, to: sid, kind: 'flow', body: text })),
     onChange: (view) => { if (!closed) broadcast('session.flow', { id: sid, view }); }, // 화면의 flow 알약 (ticket slcode-flow-status-line)
   });
@@ -250,6 +250,9 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     catch { throw new CoreError(ERR.flowRefused, `the session that started you (${flowLeader}) is not running, so its flow cannot hear from you now`); }
     try { return await c.request(method, { ...params, id: flowLeader!, teammate: sid } as Methods[K]['params']); } finally { c.close(); }
   }
+  /** 요청 연결이 끊기면 끊기는 signal — 동기 노드를 기다리던 flow select·start 가 풀려 결과가 메시지로 간다 (ticket slcode-builtin-orchestrate, 사용자 결정 2026-12-01) */
+  const gone = new WeakMap<Conn, AbortController>();
+  const goneSignal = (c: Conn) => { let a = gone.get(c); if (!a) gone.set(c, (a = new AbortController())); return a.signal; };
   const notForTeammate = () => { if (flowLeader) throw new CoreError(ERR.flowRefused, `this session works on node [${logFile.meta.flowNode}] of the flow of session ${flowLeader}; only that session starts or stops flows. Decide with slcode flow select <flow>:<exit>.`); };
   // inspect (ticket slcode-inspect-proxy·slcode-inspect-default-on) — 켜져 있으면 벤더를 띄우기 전에 proxy 를 세우고 벤더 env 의 ANTHROPIC_BASE_URL 을 그리로.
   // 기록은 세션 폴더 inspect/inspect.db. proxy 를 띄운 core 는 3일마다 상태 폴더의 꺼진 세션 raw 를 정리한다 (기록이 늘어나는 것은 proxy 가 떠 있을 때뿐)
@@ -323,6 +326,8 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   if (!acp) try { agent = loadSessionPlugins(linksDir, env, logFile.meta.agentPlugins ?? {}, P.dir, harness, prof.profile, params, BUILTIN_DIR); } catch (e) { agentFailed = (e as Error).message; }
   const load = !claude ? undefined : claudeLoad(prof.profile.claude, cwd, env, (agent?.loaded ?? []).map((l, i) => ({ name: l.name, path: agent!.plugins[i].path })));
   let agentLoaded: Loaded[] = agent?.loaded ?? [];
+  // flow 를 싣는 플러그인 (ticket slcode-flow-plugin) — 지금 실린 플러그인의 세션 링크. 다시 싣기 뒤에는 새 목록. flow 엔진과 세션 지시의 flow 목록이 같이 본다
+  function flowPlugins(): FlowPlugin[] { return agentLoaded.map((l) => ({ name: l.name, dir: path.join(linksDir, SESSION_LINKS, l.name) })); }
   // team new --flow (ticket slcode-team-new-flow, 사용자 2026-11-30) — 플러그인 flow 도 찾게 플러그인을 실은 뒤, 벤더를 띄우기 전에 거절을 가린다. 거절이면 팀원은 뜨지 않는다
   let entering: Prepared | null = null;
   if (!opts.resume && opts.flow) {
@@ -339,7 +344,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   // js/ts 훅 (ticket slcode-agent-plugin-hooks) — Claude 만. 플러그인을 하나라도 실었으면 디스패처를 건다(다시 싣기로 훅이 생겨도 받게). 세션이 생기기 전의 기록은 모았다가 낸다
   let hookQueue: (AgentHookEvent | AgentCommandEvent)[] | null = [];
   const hooks = claude && agentLoaded.length
-    ? new HookRunner({ sessionDir: logFile.dir, buildDir: agentPaths(P.dir).build, sessionId: logFile.meta.id, params, emit: (ev) => { if (hookQueue) hookQueue.push(ev); else (session as ClaudeSession).emitHook(ev); } })
+    ? new HookRunner({ sessionDir: logFile.dir, buildDir: agentPaths(P.dir).build, sessionId: logFile.meta.id, params, env: { ...env, ...agent?.env, ...load?.env }, emit: (ev) => { if (hookQueue) hookQueue.push(ev); else (session as ClaudeSession).emitHook(ev); } })
     : null;
   hooks?.load(agentLoaded);
   // 기록된 Claude 대화가 없으면 resume 하지 않고 새 대화로 (ticket slcode-resume-empty-claude, 사용자 결정 2026-11-08) — 0.5.8 까지는 첫 프롬프트 전의 id 를 남겼고(빈 세션),
@@ -366,7 +371,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   // worktree 의 가른 브랜치 (git config slcodeparent) — 지시문의 사실 (ticket slcode-team-worktree-self)
   const wtNow = logFile.meta.worktree, wtParent = wtNow && !wtNow.removedAt ? parentBranch(wtNow) : null;
   // 팀 지시 — Codex 는 팀원 도구가 없다 (tools false). ACP 세션은 stdio MCP 서버(mcpMain)로 같은 도구를 받는다
-  const family = familyPrompt({ team: canTeam, leader: parentId, options: team(), tools: !codex && canTeam, agent: logFile.meta.agent, agents: canTeam ? listAgents(cwd, P.dir) : [], worktree: logFile.meta.worktree, parentBranch: wtParent, ...(acp ? { subagentTool: 'mcp_slcode_Subagent' } : {}) });
+  const family = familyPrompt({ team: canTeam, leader: parentId, options: team(), tools: !codex && canTeam, agent: logFile.meta.agent, agents: canTeam ? listAgents(cwd, P.dir) : [], flows: listFlows(cwd, P.dir, flowPlugins()).filter((f) => !f.hidden && !f.error), worktree: logFile.meta.worktree, parentBranch: wtParent, ...(acp ? { subagentTool: 'mcp_slcode_Subagent' } : {}) });
   // ACP 세션의 slcode 도구 — 에이전트가 이 판의 dist/mcpMain.js 를 stdio MCP 서버로 띄운다. 도구 이름은 mcp_slcode_<도구> (agy 1.5.16 실측).
   // Claude 가 묻지 않는 것(팀원 도구·BackgroundStop·FlowSelect)은 모드와 상관없이 허락한다 — BackgroundRun 은 Bash 처럼 모드대로
   const acpAllow = [...(canTeam ? TEAM_TOOL_NAMES : []), BG_STOP_TOOL, FLOW_SELECT_TOOL].map((n) => n.replace(/^mcp__slcode__/, 'mcp_slcode_'));
@@ -863,14 +868,14 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     'session.bgList': (_c, p) => { mine(p?.id); return { tasks: bgs.list() }; },
     'session.bgTail': (_c, p) => { mine(p?.id); return bgs.tail(String(p.task ?? ''), Number(p.from) || 0, typeof p.before === 'number' ? p.before : undefined); },
     // ---- flow (ticket slcode-flow-core) — 거절은 flow_refused
-    'session.flowStart': (_c, p) => { mine(p?.id); notForTeammate(); if (typeof p.flow !== 'string' || !p.flow) throw new CoreError(ERR.badRequest, 'flow required'); return flow.start(p.flow); },
-    'session.flowSelect': (_c, p) => {
+    'session.flowStart': (c, p) => { mine(p?.id); notForTeammate(); if (typeof p.flow !== 'string' || !p.flow) throw new CoreError(ERR.badRequest, 'flow required'); return flow.start(p.flow, goneSignal(c)); },
+    'session.flowSelect': (c, p) => {
       mine(p?.id);
       const args = p.args ?? {};
       if (typeof args !== 'object' || Array.isArray(args) || Object.values(args).some((v) => typeof v !== 'string')) throw new CoreError(ERR.badRequest, 'args must map names to text');
       if (typeof p.flow !== 'string' || !p.flow || typeof p.exit !== 'string' || !p.exit) throw new CoreError(ERR.badRequest, 'flow and exit required');
       if (typeof p.teammate === 'string') return flow.select(p.flow, p.exit, args, p.teammate); // 이 세션 flow 의 팀원이 넘긴 판정
-      if (!flowLeader) return flow.select(p.flow, p.exit, args);
+      if (!flowLeader) return flow.select(p.flow, p.exit, args, undefined, goneSignal(c));
       return toLeader('session.flowSelect', { flow: p.flow, exit: p.exit, args }).then((r) => { if (r.decided !== undefined) flowDecided = true; return r; });
     },
     'session.flowStatus': (_c, p) => { mine(p?.id); return typeof p.teammate === 'string' ? flow.status(p.teammate) : flowLeader ? toLeader('session.flowStatus', {}) : flow.status(); },
@@ -1141,7 +1146,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     sock.setEncoding('utf8'); // 청크 경계에 걸린 한글이 깨지지 않게 — 웹·stdio 프레임이 모두 이 스트림을 거친다
     sock.on('data', (d: string) => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 1); if (l.trim()) void onLine(conn, l); } });
     sock.on('close', () => {
-      socks.delete(sock); conn.detach?.(); conns.delete(conn); dropWait(conn);
+      socks.delete(sock); conn.detach?.(); conns.delete(conn); dropWait(conn); gone.get(conn)?.abort();
       if (owner === conn) { owner = null; armOwnerGrace(); }
       if (retire?.conn === conn && !retiring) { retire = null; log('replacement cancelled: the requester is gone'); }
     });

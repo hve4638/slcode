@@ -60,7 +60,8 @@
       "help": "Open a saved slcode session as a card in the deck of this terminal; without --id, pick a closed session of --cwd",
       "args": [
         { "name": "id", "kind": "option", "help": "session id" },
-        { "name": "cwd", "kind": "option", "value": "dir", "help": "folder whose closed sessions to pick from (default: this shell's cwd)" }
+        { "name": "cwd", "kind": "option", "value": "dir", "help": "folder whose closed sessions to pick from (default: this shell's cwd)" },
+        { "name": "parent", "kind": "option", "help": "with --id: the leader session that started it; its card goes under the leader's card" }
       ]
     }
   ],

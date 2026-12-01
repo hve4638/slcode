@@ -317,7 +317,19 @@ test('team new (기본 link): 첫 지시 뒤에는 메시지로만 — 잠기지
   }
   const [quiet, loud] = ids;
   assert.deepEqual([meta(dir, quiet).team!.notifyEnd, meta(dir, loud).team!.notifyEnd], [false, true]);
-  for (const k of ids) {
+  // 스스로 닫기 — selfEnd 팀원만(teammate·subagent 프리셋 켜짐). 사용자가 연 세션·detached 팀원은 거절 (ticket slcode-builtin-orchestrate, 사용자 2026-12-01)
+  const det = dup.out.trim();
+  assert.deepEqual([meta(dir, quiet).team!.selfEnd, meta(dir, det).team!.selfEnd], [true, false]);
+  for (const s of [lid, det]) {
+    const r = await cli(dir, s, ['close', s]);
+    assert.equal(r.code, 2, s);
+    assert.match(r.err, /cannot close itself/);
+    assert.ok(await sockAlive(sockOf(dir, s)), s);
+  }
+  const self = await cli(dir, quiet, ['close', quiet]);
+  assert.equal(self.code, 0, self.err);
+  await until(async () => !(await sockAlive(sockOf(dir, quiet))));
+  for (const k of [loud]) {
     const kc = await connectSession(sockOf(dir, k));
     await kc.request('session.close', { id: k }).catch(() => {});
     kc.close();

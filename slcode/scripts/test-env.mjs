@@ -3,6 +3,8 @@
 process.env.SLCODE_CLAUDE_PEER ??= '0';
 // 새 세션이 뒤에서 다른 벤더의 모델 목록을 받아 두는 일(modelCache.prefetchModels)도 끈다 — 세션마다 Claude Code·codex 가 한 번 더 뜬다. 그것을 보는 테스트는 직접 켠다
 process.env.SLCODE_MODEL_PREFETCH ??= '0';
+// 내장 에이전트 플러그인(builtin/)도 끈다 — 시험이 띄운 세션의 플러그인·flow·명령 목록에 끼지 않게. 내장을 보는 시험은 PKG/builtin 을 직접 본다 (client.ts BUILTIN_DIR)
+process.env.SLCODE_BUILTIN_DIR ??= '/nonexistent/slcode-test-no-builtin';
 
 // 테스트가 os.tmpdir() 바로 아래 만든 임시 폴더는 그 테스트 파일 프로세스가 끝날 때 지운다 (ticket slcode-tests-flaky-under-load).
 // 파일마다 지우는 코드를 두면 실패·시간 초과 경로에서 빠져 /tmp 에 수십만 개가 남았다. 프로세스가 끝나면 그 파일의 core·벤더도 내려간 뒤다

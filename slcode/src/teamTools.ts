@@ -134,14 +134,15 @@ export function teamTools(o: TeamToolsOptions) {
 
 /** MCP 서버 slcode — 팀원 도구는 team 일 때만, background 도구(background.bgTools, ticket slcode-background-run-tool)는 모든 Claude 세션에 */
 /** FlowSelect (ticket slcode-flow-core, 사용자 2026-11-28) — `slcode flow select` 를 부른다. 곧 돌아오고 결과는 메시지로 온다 (사용자 결정 2026-11-29).
+ *  고른 선 뒤에 동기 노드가 이어지면 최대 30초 기다렸다가 지나온 길과 다음 노드를 결과로 준다 (ticket slcode-builtin-orchestrate, 사용자 결정 2026-12-01). 중단하면 CLI 가 끊겨 core 가 메시지로 넘긴다.
  *  선은 <flow>:<선> — 바깥 flow 에 대고 고른 선이 맨 위의 같은 이름 선을 타지 않게 (ticket slcode-flow-stack, 사용자 결정 2026-11-29) */
 export function flowTools(o: TeamToolsOptions) {
   const select = tool(
     'FlowSelect',
     'Take an exit of the current slcode flow node, the same as the shell command `slcode flow select <flow>:<exit> [--<arg> <value>]`. '
-      + 'It returns at once; slcode then runs the script nodes on that path itself (judged by their exit codes) and any teammate nodes, '
-      + 'and when the flow reaches your next node or the end, what ran and that node\'s guide and exits come to this session as a message. '
-      + 'End your turn after taking an exit.',
+      + 'slcode then runs the script nodes on that path itself (judged by their exit codes) and any teammate nodes. '
+      + 'If the path goes only through sync steps, the result shows what ran and your next node\'s guide and exits: continue with that node in this turn. '
+      + 'Otherwise it says the result will come as a message: end your turn and wait for it.',
     {
       exit: z.string().describe('The flow name and the exit name joined by a colon, exactly as the exits list shows them, for example "release:commit"'),
       args: z.record(z.string(), z.string()).optional().describe('The arguments the exit takes, for example {"message": "fix: …"}'),

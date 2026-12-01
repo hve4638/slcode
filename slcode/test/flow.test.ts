@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, execFile } from 'node:child_process';
+import { familyPrompt } from '../src/prompt.ts';
 import { parseFlow, listFlows, findFlow, flowAt, isFlowPath, type FlowPlugin } from '../src/flowDef.ts';
 import { enterText, Flow, flowText, parseSelectArgs, type FlowTeam } from '../src/flow.ts';
 import { connectSession } from '../src/client.ts';
@@ -54,8 +55,8 @@ function project(def = SHIP, name = 'ship') {
   const session = tmp('slcode-flow-s-');
   const noTeam: FlowTeam = { start: async () => { throw new Error('no teammates in this test'); }, close: async () => {} };
   const told: { from: string; text: string }[] = [];
-  const make = (o: { team?: FlowTeam; onChange?: (v: FlowView | null) => void; plugins?: FlowPlugin[] } = {}) =>
-    new Flow({ dir: path.join(session, 'flow'), cwd: work, stateDir: path.join(session, 'state'), env: process.env, log: () => {}, team: o.team ?? noTeam, plugins: () => o.plugins ?? [], tell: (from, text) => { told.push({ from, text }); }, onChange: o.onChange });
+  const make = (o: { team?: FlowTeam; onChange?: (v: FlowView | null) => void; plugins?: FlowPlugin[]; syncWaitMs?: number } = {}) =>
+    new Flow({ dir: path.join(session, 'flow'), cwd: work, stateDir: path.join(session, 'state'), env: process.env, log: () => {}, team: o.team ?? noTeam, plugins: () => o.plugins ?? [], tell: (from, text) => { told.push({ from, text }); }, onChange: o.onChange, syncWaitMs: o.syncWaitMs });
   const ran = () => { try { return fs.readFileSync(path.join(work, 'ran'), 'utf8').trim().split('\n'); } catch { return []; } };
   /** 메인의 select(맨 위 flow 의 선) — 곧 돌아온 답(r)과, 메인에게 할 일이 생겨 온 메시지 (사용자 결정 2026-11-29: select 는 언제나 바로 돌아온다) */
   const step = async (f: Flow, exit: string, args?: Record<string, string>) => {
@@ -101,7 +102,7 @@ test('parseFlow: 예시 2 를 읽는다 — 짧은 꼴 선, 인자, 노드별 �
   ]);
   assert.equal(w.maxVisits, 20);
   assert.equal(d.nodes.lint.maxVisits, 10);
-  assert.deepEqual(d.nodes.lint, { kind: 'script', run: 'echo lint >> ran; [ ! -e LINT ]', maxVisits: 10, ok: 'commit-do', fail: 'work' });
+  assert.deepEqual(d.nodes.lint, { kind: 'script', run: 'echo lint >> ran; [ ! -e LINT ]', maxVisits: 10, sync: false, ok: 'commit-do', fail: 'work' });
   assert.deepEqual(d.nodes.done, { kind: 'end', maxVisits: 10 });
 });
 
@@ -138,6 +139,25 @@ test('listFlows·findFlow: 폴더에서 위로, 그다음 상태 폴더 — 가�
   assert.equal(findFlow(sub, state, 'ship'), path.join(sub, '.slcode', 'flows', 'ship', 'FLOW.yaml'));
   assert.equal(findFlow(sub, state, 'none'), null);
   assert.equal(findFlow(sub, state, '../ship'), null);
+});
+
+test('hidden: 목록에는 hidden 으로 실리고 세션 지시의 flow 목록에서는 빠진다 — 팀과 상관없이 모든 세션에, true 만 받는다 (ticket slcode-builtin-orchestrate, 사용자 2026-12-01)', () => {
+  const root = tmp('slcode-flow-h-'), state = path.join(root, 'state');
+  const put = (name: string, text: string) => { fs.mkdirSync(path.join(root, '.slcode', 'flows', name), { recursive: true }); fs.writeFileSync(path.join(root, '.slcode', 'flows', name, 'FLOW.yaml'), text); };
+  put('lead', 'description: talk and hand work out\nstart: a\nnodes:\n  a: { end: true }\n');
+  put('plain', 'start: a\nnodes:\n  a: { end: true }\n');
+  put('work', 'description: one task\nhidden: true\nstart: a\nnodes:\n  a: { end: true }\n');
+  put('broken', 'start: a\nnodes: 3\n');
+  const l = listFlows(root, state);
+  assert.deepEqual(l.map((f) => [f.name, f.hidden]), [['broken', undefined], ['lead', undefined], ['plain', undefined], ['work', true]]);
+  assert.throws(() => parseFlow('hidden: false\nstart: a\nnodes:\n  a: { end: true }\n', 'F'), /F: top level: hidden must be true/);
+  const shown = l.filter((f) => !f.hidden && !f.error);
+  for (const team of [true, false]) {
+    const p = familyPrompt({ team, leader: null, options: null, tools: false, flows: shown });
+    assert.match(p, /# slcode flows\n.*slcode flow start <name>.*\n- lead: talk and hand work out\n- plain$/m, `team ${team}`);
+    assert.doesNotMatch(p, /- work|- broken/);
+  }
+  assert.doesNotMatch(familyPrompt({ team: false, leader: null, options: null, tools: false, flows: [] }), /slcode flows/);
 });
 
 test('listFlows·findFlow: 플러그인 flow — repo·상태 폴더 다음, 플러그인끼리는 준 순서. 앞머리 없이 가까운 것이 이기고 목록에 plugin (ticket slcode-flow-plugin)', () => {
@@ -752,4 +772,126 @@ test('Flow: prepare 는 찾기·읽기·정의 검사만 — start 는 prepare �
   const r = await f.start(p);
   assert.equal(r.view.node, 'implement');
   assert.equal(enterText('review', flowText(r)), `<slcode-flow-enter:review>\n${flowText(r)}\n</slcode-flow-enter:review>`);
+});
+
+/** 동기 노드 (ticket slcode-builtin-orchestrate, 사용자 결정 2026-12-01) — sync 는 메인 바로 뒤에 이어질 때만 select 가 기다린다 */
+const SYNC = `start: work
+nodes:
+  work:
+    agent: main
+    exits: { both: a, mixed: b, late: c, slow: s, fin: f }
+  a:  { run: 'echo a >> ran', sync: true, on: { ok: a2, fail: work } }
+  a2: { run: 'echo a2 >> ran', sync: true, on: { ok: work, fail: work } }
+  b:  { run: 'echo b >> ran', sync: true, on: { ok: b2, fail: work } }
+  b2: { run: 'sleep 0.4; echo b2 >> ran', on: { ok: work, fail: work } }
+  c:  { run: 'echo c >> ran', on: { ok: c2, fail: work } }
+  c2: { run: 'echo c2 >> ran', sync: true, on: { ok: work, fail: work } }
+  s:  { run: 'sleep 1; echo s >> ran', sync: true, on: { ok: work, fail: work } }
+  f:  { run: 'echo f >> ran', sync: true, on: { ok: done, fail: work } }
+  done: { end: true }
+`;
+
+test('flow 정의: sync 는 스크립트 노드에만, 값은 true 만', () => {
+  const d = parseFlow(SYNC, 'F');
+  assert.deepEqual([d.nodes.a, d.nodes.c].map((n) => n.kind === 'script' && n.sync), [true, false]);
+  assert.throws(() => parseFlow(SYNC.replace("echo a >> ran', sync: true", "echo a >> ran', sync: false"), 'F'), /F: node a: sync must be true/);
+  assert.throws(() => parseFlow(SYNC.replace('agent: main', 'agent: main\n    sync: true'), 'F'), /unknown/);
+});
+
+test('동기 노드: main → sync → sync → main 은 메시지 없이 지나온 길을 select 의 답으로, 끝 노드도 같다', async () => {
+  const { make, ran, told } = project(SYNC, 'sy');
+  const f = make();
+  await f.start('sy');
+  const r = await f.select('sy', 'both');
+  assert.deepEqual(ran(), ['a', 'a2'], '답이 올 때는 이미 다 돌았다');
+  assert.equal(r.wait, undefined);
+  assert.equal(r.view.node, 'work');
+  assert.match(flowText(r), /^flow sy: \[work\] took both\n\[a\] echo a >> ran → exit 0 in \d+s \(output: .*0001-a\.log\)\n\[a2\] .* → exit 0 in \d+s \(output: .*0002-a2\.log\)\n\[work\] main · visit 2\/10\nExits:\n/);
+  const e = await f.select('sy', 'fin');
+  assert.equal(e.view.state, 'ended');
+  assert.match(flowText(e), /^flow sy: \[work\] took fin\n\[f\] .*\n\[done\] flow sy ended\.$/);
+  await sleep(100);
+  assert.deepEqual(told, [], '메시지는 보내지 않는다');
+});
+
+test('동기 노드: main → sync → async 는 async 에 들어갈 때 풀리고, main → async → sync 의 sync 는 뜻이 없다 — 결과는 메시지로 한 번', async () => {
+  const { make, ran, told, step } = project(SYNC, 'sy');
+  const f = make();
+  await f.start('sy');
+  const m = await step(f, 'mixed');
+  assert.deepEqual([m.r.wait, m.r.decided, m.r.view.node], [true, 'mixed', 'work']);
+  assert.equal(flowText(m.r), '[work] took mixed. slcode runs the flow from here, and the result comes to this session as a message. End your turn now.');
+  assert.match(m.text, /^flow sy: \[work\] took mixed\n\[b\] .*\n\[b2\] .*\n\[work\] main/, '메시지에는 sync 였던 b 까지 지나온 길 전체');
+  assert.deepEqual(ran(), ['b', 'b2']);
+  const l = await step(f, 'late');
+  assert.equal(l.r.wait, true, '바로 뒤가 async 면 곧 돌아온다');
+  assert.match(l.text, /^flow sy: \[work\] took late\n\[c\] .*\n\[c2\] .*\n\[work\] main/);
+  await sleep(100);
+  assert.equal(told.length, 2);
+});
+
+test('동기 노드: 30초(시험은 짧게) 가 지나거나 signal 이 끊기면 풀리고 결과는 메시지로, stop 은 기다리던 select 에 멈춘 것을 답한다', async () => {
+  const { make, told, step } = project(SYNC, 'sy');
+  const f = make({ syncWaitMs: 150 });
+  // 상한
+  await f.start('sy');
+  let t0 = Date.now();
+  const w = await step(f, 'slow');
+  assert.ok(w.r.wait && Date.now() - t0 >= 900, '답은 상한에, 메시지는 끝난 뒤에');
+  assert.match(w.text, /^flow sy: \[work\] took slow\n\[s\] /);
+  // 끊김
+  const ac = new AbortController();
+  t0 = Date.now();
+  const p = f.select('sy', 'slow', {}, undefined, ac.signal);
+  setTimeout(() => ac.abort(), 50);
+  const a = await p;
+  assert.ok(a.wait && Date.now() - t0 < 900, '끊기면 곧 풀린다');
+  const n = told.length;
+  await until(() => told[n]);
+  // stop
+  const q = f.select('sy', 'slow');
+  await sleep(100);
+  await f.stop();
+  const s = await q;
+  assert.equal(s.view.state, 'stopped');
+  assert.match(flowText(s), /^flow sy was stopped at \[s\] while it ran\.$/);
+  await sleep(100);
+  assert.equal(told.length, n + 1, 'stop 은 메시지를 보내지 않는다');
+});
+
+test('동기 노드: 처음 노드가 sync 스크립트면 start 도 기다려 지나온 길로 답한다', async () => {
+  const { make, told } = project(SYNC.replace('start: work', 'start: a'), 'sy');
+  const f = make();
+  const r = await f.start('sy');
+  assert.equal(r.wait, undefined);
+  assert.match(flowText(r), /^flow sy started at \[a\]\n\[a\] .*\n\[a2\] .*\n\[work\] main · visit 1\/10\n/);
+  await sleep(100);
+  assert.deepEqual(told, []);
+});
+
+test('slcode flow 동기 노드: 세션 안의 select 가 지나온 길을 출력하고 메시지 턴은 없다, 기다리던 요청 연결이 끊기면 결과는 메시지 턴으로', { timeout: 60000 }, async (t) => {
+  const dir = tmp('slcode-flowy-');
+  const { work } = project(SYNC, 'sy');
+  const child = spawn(process.execPath, ['--import', TSX, CLI, 'new', work, '--no-web', '--vendor', 'codex', '--mode', 'default'], { env: baseEnv(dir), stdio: ['ignore', 'pipe', 'ignore'] });
+  child.stdout!.setEncoding('utf8');
+  await new Promise<void>((resolve) => { child.stdout!.on('data', (d: string) => { if (d.includes('\n')) resolve(); }); });
+  const [m] = EventLog.list(corePaths(dir).sessionsDir);
+  const sock = new EventLog(corePaths(dir).sessionsDir, m).sockPath;
+  t.after(async () => {
+    if (child.exitCode === null) child.kill('SIGKILL');
+    if (await sockAlive(sock)) { const c = await connectSession(sock); await c.request('session.close', { id: m.id }).catch(() => {}); c.close(); }
+  });
+  const id = m.id;
+  assert.equal((await cli(dir, id, ['flow', 'start', 'sy'])).code, 0);
+  const b = await cli(dir, id, ['flow', 'select', 'sy:both']);
+  assert.equal(b.code, 0, b.err);
+  assert.match(b.out, /^flow sy: \[work\] took both\n\[a\] .*\n\[a2\] .*\n\[work\] main · visit 2\/10\nExits:\n/);
+  // 끊김 — 기다리던 연결을 닫으면 core 가 풀고 메시지로
+  const c = await connectSession(sock);
+  void c.request('session.flowSelect', { id, flow: 'sy', exit: 'slow' }).catch(() => {});
+  await sleep(200);
+  c.close();
+  const told = await until(() => mailTurns(dir, id, 'flow')[0]);
+  assert.match(told, /\nflow sy: \[work\] took slow\n\[s\] .*\n\[work\] main · visit 3\/10\n/);
+  assert.equal(mailTurns(dir, id, 'flow').length, 1, 'both 의 결과는 메시지로 오지 않았다');
 });
