@@ -67,7 +67,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   // 세션 종료 (사용자 2026-10-11) — 카드는 두고 세션만 끈다(카드를 제거하면 세션도 끝난다). 꺼진 세션은 resume 으로 다시 띄운다.
   // 자리는 설정 창 맨 아래 줄의 빨간 '종료', 누르면 확인 창을 한 번 더 (사용자 2026-10-16 — 전엔 헤더 사이드바 버튼 옆)
   const endSession = () => { if (current) rpc('session.close', { id: current }).catch((e) => push(h('div', { class: 'meta err' }, e.message))); };
-  const settingsUi = settingsDialog(h, (patch) => rpc('settings.set', { settings: patch }).then(setSettings), endSession, (m, p) => rpc(m, p), opts.translator);
+  const settingsUi = settingsDialog(h, (patch) => rpc('settings.set', { settings: patch }).then(setSettings), endSession, (m, p) => rpc(m, p), opts.translator, () => void restart());
   const gearBtn = h('button', { class: 'ico gear', title: '설정', 'aria-label': '설정', onclick: () => settingsUi.open() });
   // 업데이트 — 헤더 오른쪽, 설정 버튼 왼쪽 (ticket slcode-core-serve-split 2단계, 사용자 2026-10-19). 누를 때만 새 버전을 확인한다(폴링 없음).
   // 새 버전이 있으면 'restart required' — 누르면 serve 를 바꾼다. 웹은 serve 가 확인하고 같은 주소로 다시 붙은 뒤 새로고침된다(아래 onStatus 의 serve.info),
@@ -106,6 +106,8 @@ export function mountAgentFront(root, transport, opts = {}) {
     try { await (viaHost ? askHost('slcode.restart', 15000) : rpc('serve.restart')); }
     catch (e) { updBtn.disabled = false; flashUpd('재시작 실패', e.message); return; }
     if (viaHost) { updBtn.disabled = false; paintUpd(); } // 새 카드가 열렸다 — 옮겨지면 이 화면은 플러그인이 덮는다
+    // 새 serve 가 이미 새 연결을 받는다 — 같은 판이면 다시 붙어도 build 가 같아 새로고침하지 않으므로 여기서 (설정의 다시 실행, ticket slcode-settings-restart)
+    else (opts.reload ?? (() => location.reload()))();
   }
   paintUpd();
   let settings = DEFAULTS;

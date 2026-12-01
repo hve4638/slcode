@@ -149,10 +149,13 @@ test('codex: thread/start 의 id 는 첫 turn/start 뒤에 남긴다, 없어진 
     const c = await connectSession(h.sock);
     await c.request('session.attach', { id });
     await c.request('session.send', { id, text: 'auth-fail' }); // 승인 없이 끝나는 턴
-    // 10초 상한으로 조용히 지나가던 대기 — 부하에서 턴이 늦게 끝나면 id 를 남기기 전에 단언했다 (ticket slcode-tests-flaky-under-load)
-    for (const t0 = Date.now(); !EventLog.open(corePaths(dir).sessionsDir, id)!.all.some((x) => x.ev.kind === 'turn.end'); await sleep(100)) if (Date.now() - t0 > 60000) throw new Error('auth-fail turn did not end');
+    // 10초 상한으로 조용히 지나가던 대기 — 부하에서 턴이 늦게 끝나면 id 를 남기기 전에 단언했다 (ticket slcode-tests-flaky-under-load).
+    // turn.end 만 기다리면 안 된다 — 가짜 codex 는 turn/start 응답과 turn/completed 를 한 번에 보내, core 는 turn.end 를 적은 뒤 응답의 await 가 이어질 때 id 를 적는다.
+    // core 는 다른 프로세스라 그 두 쓰기 사이를 읽으면 null 이었다 (ticket slcode-codex-test-thread-id-flaky). id 가 적히기를 기다린다
+    const log = () => EventLog.open(corePaths(dir).sessionsDir, id)!;
+    for (const t0 = Date.now(); !log().all.some((x) => x.ev.kind === 'turn.end') || !log().meta.vendorSessionId; await sleep(100)) if (Date.now() - t0 > 60000) throw new Error(`auth-fail turn did not end with a thread id (${log().meta.vendorSessionId})`);
     c.close();
-    assert.equal(EventLog.open(corePaths(dir).sessionsDir, id)!.meta.vendorSessionId, 'thr-1');
+    assert.equal(log().meta.vendorSessionId, 'thr-1');
   } finally { await h.close('test'); }
   // 없어진 thread — 지난 턴이 있던 세션이면 알리고 새 thread, 죽은 id 는 지운다
   process.env.FAKE_CODEX_LOST = '1';

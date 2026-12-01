@@ -62,8 +62,8 @@ const CLEANS = [
 
 /** 설정 창 — <dialog>. set(patch) 는 settings.set 을 부르고, 바뀐 값은 settings.changed 로 와서 update 가 다시 그린다.
  *  end 는 세션 종료 (확인 창에서 '종료'를 눌렀을 때), rpc 는 serve 요청 (inspect 캐시). h 는 app.js 의 요소 도우미.
- *  translator 는 superlite 카드만 준다 (views/session.js) — 있으면 superlite 하위 창을 둔다 */
-export function settingsDialog(h, set, end, rpc, translator) {
+ *  translator 는 superlite 카드만 준다 (views/session.js) — 있으면 superlite 하위 창을 둔다. restart 는 업데이트 단추의 다시 띄우기(serve 교체)와 같은 길 */
+export function settingsDialog(h, set, end, rpc, translator, restart) {
   const close = h('button', { class: 'ghost x', title: '닫기', 'aria-label': '닫기', onclick: () => dlg.close() }, glyph('x'));
   const err = h('div', { class: 'meta err', hidden: '' });
   /** 설정 한 줄 — [이름 ··· 버튼] (사용자 2026-10-20) */
@@ -186,6 +186,9 @@ export function settingsDialog(h, set, end, rpc, translator) {
     h('button', { class: 'danger solid', onclick: () => { confirmEnd.close(); dlg.close(); end(); } }, '종료')));
   closeOnBackdrop(confirmEnd);
   const endRow = h('section', { class: 'end' }, row(h('h3', {}, '세션 종료'), h('button', { class: 'danger solid', onclick: () => confirmEnd.showModal() }, '종료')));
+  // 다시 실행 — 세션 종료 줄 바로 위 (ticket slcode-settings-restart, 사용자 결정 2026-12-02). 새 버전이 없어도 같은 판의 화면 서버(serve)를 다시 띄운다.
+  // 세션(core)과 도는 턴은 그대로라 확인 창 없이 바로. 진행·실패는 머리줄 업데이트 단추에 보인다. 끝난 세션이면 종료 줄과 함께 숨긴다
+  const restartRow = h('section', { class: 'restart' }, row(h('h3', {}, 'slcode 다시 실행'), h('button', { onclick: () => { dlg.close(); restart(); } }, '다시 실행')));
 
   // 버전 — 맨 아래 오른쪽 구석에 흐리게 (사용자 2026-10-18, ticket slcode-web-version-display). 화면(serve)과 세션(core)이 같으면 하나, 다르면 core 를 괄호로 (사용자 2026-10-18 — '화면·세션' 이름은 뺐다).
   // 업데이트는 떠 있는 core 를 두므로 다시 연 카드가 옛 세션에 붙으면 갈린다. 벤더(Claude Code·Codex) 버전과 디스크 최신 안내는 두지 않는다 (사용자 결정)
@@ -202,6 +205,7 @@ export function settingsDialog(h, set, end, rpc, translator) {
     h('section', {}, h('label', { class: 'switch' }, h('h3', {}, '새 세션 팀원'), team), teamNote),
     h('section', { class: 'nav' }, h('button', { class: 'nav', onclick: () => show('inspect') }, h('h3', {}, 'inspect'), h('span', { class: 'go' }, inspState, glyph('next')))),
     translator ? h('section', { class: 'nav' }, h('button', { class: 'nav', onclick: () => show('superlite') }, h('h3', {}, 'superlite'), h('span', { class: 'go' }, glyph('next')))) : null,
+    restartRow,
     endRow,
     err,
     ver);
@@ -241,5 +245,5 @@ export function settingsDialog(h, set, end, rpc, translator) {
     insp.disabled = !!inspBlocked;
     if (inspBlocked) { insp.checked = false; inspState.textContent = '꺼짐'; inspNote.textContent = `이 Claude Code(Agent SDK ${inspBlocked})는 inspect proxy 를 1st party 로 보지 않아 프롬프트 캐시 등 일부 기능이 꺼집니다. 그래서 이 버전에서는 inspect 를 켜지 않습니다.`; }
   };
-  return { el: dlg, open: (view = 'main') => { showCat(catOf(cur)); show(view); dlg.showModal(); }, update, endable: (on) => { endRow.hidden = !on; }, version, inspectBlocked };
+  return { el: dlg, open: (view = 'main') => { showCat(catOf(cur)); show(view); dlg.showModal(); }, update, endable: (on) => { endRow.hidden = restartRow.hidden = !on; }, version, inspectBlocked };
 }

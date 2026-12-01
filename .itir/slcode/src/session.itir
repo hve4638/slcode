@@ -48,7 +48,7 @@ export class ClaudeSession {
     role: 되돌리기 창 확인 단계 — rewind 와 같은 턴·유지 지점을 보고 파일은 SDK rewindFiles dryRun 으로만 잰다. 체크포인트가 없으면 files null, 가져온 대화 앞이면 conversation false. 대화 되돌리기의 재기동 중이면 끝나길 기다린다
   }
   export fn queued() -> Int {
-    role: 보냈지만 아직 turn.end 가 오지 않은 턴 수 — idle 경계에서도 다음 턴이 줄 서 있을 수 있다. 턴 중에 넣어 같은 턴에서 처리된 메시지는 SDK 의 command_lifecycle completed(맨 앞이 아닌 uuid)로 뺀다 — 그 메시지에는 따로 result 가 오지 않는다
+    role: 보냈지만 아직 어느 턴도 받지 않은 메시지 수 — idle 경계에서도 다음 턴이 줄 서 있을 수 있다. 턴이 끝나면(result) 그 턴이 받은 메시지를 모두 뺀다(SDK 의 user_message_uuids — 턴 끝에 줄 서 한 턴으로 합쳐진 것과 도구 결과와 함께 들어간 것까지). 하나씩 빼면 합쳐진 턴마다 하나가 남아 core 가 계속 턴 중으로 보고 사람 메시지를 대기에 묶어 뒀다 (ticket slcode-queue-while-idle, 2026-12-02)
   }
   export fn reopen(env, connection) {
     role: custom provider 세션이면 connection(새 주소 — inspect proxy 를 켜고 끈 값)도 바꾼다. idle(또는 첫 프롬프트 전 starting)이고 줄 선 턴이 없을 때만(있으면 옛 프로세스와 함께 사라져 turn.end 가 오지 않는다 — 리뷰 2026-10-19) — 큐를 먼저 새로 바꾸고(내려가는 사이 온 프롬프트는 새 프로세스가 받는다) 생성기를 닫고(restarting) 기다린 뒤, 그사이 닫혔으면 그만두고 아니면 같은 벤더 세션으로 run 을 env 만 바꿔 재기동한다. inspect 토글이 쓴다 (ticket slcode-inspect-proxy). 세션 한정 승인 규칙(remember)은 rewind 처럼 잃는다

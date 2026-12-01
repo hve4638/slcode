@@ -130,7 +130,7 @@ export class ClaudeSession extends AgentSession {
   private restart: Promise<void> = Promise.resolve();
   /** 대화 되돌리기: 다음 run 의 resumeSessionAt */
   private resumeAt: string | null = null;
-  /** 보낸 순서대로의 사용자 메시지 uuid (우리가 정해 보낸다 — SDK 의 submitMessage options.uuid 와 같은 자리). 턴이 끝날 때 하나씩 꺼낸다 */
+  /** 보냈는데 아직 어느 턴도 받지 않은 사용자 메시지 uuid (우리가 정해 보낸다 — SDK 의 submitMessage options.uuid 와 같은 자리). 턴이 끝날 때 그 턴이 받은 것을 뺀다 */
   private turnUuids: string[] = [];
   private lastUuid: string | null = null;
   /** 이 턴의 벤더 오류 — 본문 assistant 메시지의 error 칸(SDKAssistantMessageError)과 그 synthetic 문구. result 때 turn.end 로 옮기고 비운다 */
@@ -557,7 +557,6 @@ export class ClaudeSession extends AgentSession {
       }
       case 'assistant':
         if (typeof (m as any).uuid === 'string') this.lastUuid = (m as any).uuid;
-        if (typeof (m as any).user_message_uuid === 'string') this.turnUuids[0] = (m as any).user_message_uuid; // 벤더가 확정한 값이 우선
         const synthetic = (m as any).message?.model === '<synthetic>';
         // 인증 실패·API 오류는 error 칸이 붙은 synthetic 메시지로 온다 ("Not logged in · Please run /login", 2026-10-15 실측) — 답변이 아니라 이 턴의 실패 사유다
         if (typeof (m as any).error === 'string' && !parentOf(m).parent) {
@@ -574,14 +573,6 @@ export class ClaudeSession extends AgentSession {
           else if (parent.parent && b.type === 'thinking' && b.thinking) this.emit({ kind: 'thinking.delta', text: b.thinking, ...parent }, raw);
         }
         return;
-      // 턴 중에 넣은 메시지를 SDK 가 같은 턴에서 처리했다 — 그 메시지에는 따로 result 가 오지 않으니 줄 선 턴에서 뺀다 (맨 앞은 지금 턴, result 가 뺀다).
-      // 실측(2026-11-07): 도구 결과와 함께 들어가면 completed 가 지금 턴의 result 보다 먼저, 턴 뒤 새 턴이면 앞 턴의 result 뒤에 온다. 0.3.282 의 SDKMessage 타입에는 없다
-      case 'command_lifecycle' as SDKMessage['type']: {
-        const c: any = m;
-        const i = c.state === 'completed' ? this.turnUuids.indexOf(c.command_uuid) : -1;
-        if (i > 0) this.turnUuids.splice(i, 1);
-        return;
-      }
       case 'user': {
         const c = (m as any).message?.content;
         if (Array.isArray(c)) for (const b of c) if (b.type === 'tool_result') this.emit({ kind: 'tool.end', toolUseId: b.tool_use_id, ok: !b.is_error, summary: summarize(b.content), ...parentOf(m) }, raw);
@@ -590,7 +581,11 @@ export class ClaudeSession extends AgentSession {
       }
       case 'result': {
         const r: any = m;
-        const base = { costUsd: r.total_cost_usd ?? null, durationMs: r.duration_ms ?? null, usage: usageOf(r.usage), userUuid: this.turnUuids.shift() ?? null, uuid: this.lastUuid };
+        // 이 턴이 받은 사용자 메시지 전부 — 턴 끝에 줄 서 한 턴으로 합쳐진 것과 도구 결과와 함께 들어간 것까지 (SDK 0.3.322 의 user_message_uuids).
+        // 하나씩 꺼내면 합쳐진 턴마다 하나가 남아 core 가 끝없이 턴 중으로 보고 사람 메시지를 대기에 묶어 뒀다 (ticket slcode-queue-while-idle, 2026-12-02)
+        const took: string[] = r.user_message_uuids ?? [];
+        this.turnUuids = this.turnUuids.filter((u) => !took.includes(u));
+        const base = { costUsd: r.total_cost_usd ?? null, durationMs: r.duration_ms ?? null, usage: usageOf(r.usage), userUuid: r.user_message_uuid ?? null, uuid: this.lastUuid };
         const te = this.turnError; this.turnError = null;
         // subtype 은 인증 실패에도 success 다 (is_error true, 2026-10-15 실측) — 성공은 is_error·error 칸이 둘 다 없을 때만
         if (r.subtype === 'success' && !r.is_error && !te) this.emit({ kind: 'turn.end', ok: true, error: null, interrupted: false, ...base }, raw);

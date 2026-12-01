@@ -133,7 +133,27 @@ test('claude: 턴 중 메시지는 도구 결과에 끼지 않고 대기에 보�
     assert.equal((await s.c.request('session.attach', { id })).draft, 'BACK-C', '입력 초안에도 붙는다');
     await s.c.request('session.setDraft', { id, text: 'typing' });
 
-    // 4. 닫기 — 남은 대기 메시지는 초안 앞으로, 다시 열면 입력창에(보내지 않는다)
+    // 4. 턴 끝에 줄 선 메일 둘은 SDK 가 한 턴으로 합친다 — 그 뒤에도, /compact 뒤에도 사람 메시지는 대기에 남지 않고 바로 턴이 된다 (ticket slcode-queue-while-idle)
+    const human = async (text: string) => {
+      const n = ends();
+      await s.c.request('session.send', { id, text });
+      assert.deepEqual(s.queues.at(-1), [], `${text} 는 대기에 들어가지 않는다`);
+      await s.until(() => ends() > n && idle(), text);
+    };
+    await human('PLAIN'); // 앞 단계의 중단된 도구 결과가 다음 요청 꼬리에 붙지 않게
+    await s.c.request('session.send', { id, text: 'SLOW mail' });
+    await s.until(() => api.turns.at(-1)?.includes('SLOW mail'), 'SLOW mail request');
+    // 팀원 메일(origin)은 core 대기를 거치지 않고 벤더에 바로 들어가 지금 턴 뒤에 줄 선다
+    await s.c.request('session.send', { id, text: 'MAIL-A', origin: 'mail' });
+    await s.c.request('session.send', { id, text: 'MAIL-B', origin: 'mail' });
+    await s.until(() => ends() === 9 && idle(), 'mail turn');
+    assert.deepEqual(api.turns.at(-1), ['MAIL-A\nMAIL-B'], '한 턴으로 합쳐졌다');
+    assert.ok(s.evs.filter((e) => e.kind === 'turn.end').slice(-2).every((e) => e.userUuid), '턴마다 되돌리기 기준 uuid');
+    await human('HUMAN');
+    await human('/compact');
+    await human('AFTER');
+
+    // 5. 닫기 — 남은 대기 메시지는 초안 앞으로, 다시 열면 입력창에(보내지 않는다)
     await s.c.request('session.send', { id, text: 'TOOL four' });
     await s.until(() => s.evs.filter((e) => e.kind === 'tool.start').length === 3);
     await s.c.request('session.send', { id, text: 'LEFT-D' });

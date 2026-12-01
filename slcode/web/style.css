@@ -583,7 +583,7 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 /* 세션 종료 — 설정 맨 아래 줄: 왼쪽 이름, 오른쪽 끝 빨간 '종료'. 누르면 확인 창 (사용자 2026-10-16, 전엔 헤더) */
 .acf button.danger.solid { background: var(--acf-err); border-color: var(--acf-err); color: #fff; }
 .acf button.danger.solid:hover { background: var(--acf-err); filter: brightness(1.08); }
-.acf dialog.settings section.end[hidden] { display: none; }
+.acf dialog.settings section.end[hidden], .acf dialog.settings section.restart[hidden] { display: none; }
 /* 설정 한 줄 — [이름 ··· 버튼] (사용자 2026-10-20). 캐시 정리 줄은 이름 아래 지울 양 */
 .acf dialog.settings .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .acf dialog.settings .row h3 { margin: 0; }
