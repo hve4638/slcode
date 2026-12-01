@@ -1091,7 +1091,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   function flowHalt(lines) {
     const rest = lines.filter((l) => !FLOW_OUTER.test(l)), now = /^\[(\S+)\] (main|teammate) · visit (\d+)\/(\d+)$/.exec(rest[0] ?? '');
     if (now) {
-      const x = rest.indexOf('Exits:');
+      const x = rest.findIndex((l) => /^Exits( \(.*\))?:$/.test(l));
       return { kind: 'node', node: now[1], visit: `${now[3]}/${now[4]}`, guide: rest.slice(1, x < 0 ? undefined : x).join('\n') };
     }
     if (/^\[\S+\] flow \S+ ended\.$/.test(rest[0] ?? '')) return { kind: 'ended' };

@@ -714,7 +714,7 @@ test('team new --worktree x --flow w: 팀원이 자기 worktree 에서 찾은 fl
   assert.match(a.err, new RegExp(`started in ${wt} on branch feat/w with flow w`));
   const first = await until(() => log(dir, kid).find((e) => e.ev.kind === 'turn.start'));
   assert.equal(first.ev.kind === 'turn.start' && first.ev.text,
-    `<slcode-flow-enter:w>\n[work] main · visit 1/10\n이슈를 고친다.\nExits:\n  slcode flow select w:done   → mark\n</slcode-flow-enter:w>\n\nfix it`);
+    `<slcode-flow-enter:w>\n[work] main · visit 1/10\n이슈를 고친다.\nExits (the flow goes on only when you take one):\n  slcode flow select w:done   → mark\n</slcode-flow-enter:w>\n\nfix it`);
   // 선을 고르면 스크립트가 팀원의 worktree 에서, flow 폴더도 worktree 의 것으로 돈다. 끝은 팀원에게 메시지로
   assert.match(await until(() => mailTurns(dir, kid, 'flow')[0]?.ev.kind === 'turn.start' && (mailTurns(dir, kid, 'flow')[0].ev as { text: string }).text), /\[mark\] .* → exit 0 in \d+s .*\n\[end\] flow w ended\./);
   assert.equal(fs.readFileSync(path.join(wt, 'marked'), 'utf8'), `${wt} ${path.join(wt, '.slcode', 'flows', 'w')}\n`);

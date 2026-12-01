@@ -433,7 +433,7 @@ function viewText(r: { decided?: string; wait?: boolean }, v: FlowView, self?: s
   const out = [`[${v.node}] ${v.kind === 'team' ? 'teammate' : 'main'} · visit ${v.visits[v.node] ?? 0}/${v.maxVisits[v.node]}`];
   if (v.notice) out.push(v.notice);
   if (v.guide) out.push(tagGuide ? `<slcode-guide-message>\n${v.guide}\n</slcode-guide-message>` : v.guide);
-  out.push(`Exits:\n${exitList(v.flow, v.exits)}`);
+  out.push(`Exits (the flow goes on only when you take one):\n${exitList(v.flow, v.exits)}`);
   return out.join('\n');
 }
 

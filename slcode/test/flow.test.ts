@@ -209,7 +209,7 @@ test('Flow: 선을 고르면 곧 돌아오고, 그 길의 스크립트를 실행
   const s = await f.start('ship');
   assert.equal(s.wait, undefined, '처음이 에이전트 노드면 그 안내를 곧 준다');
   assert.equal(s.view.node, 'work'); assert.equal(s.view.state, 'waiting');
-  assert.match(flowText(s), /^\[work\] main · visit 1\/20\n변경을 만든다\.\nExits:\n {2}slcode flow select ship:commit --message <text> {3}→ lint: lint 뒤 커밋\n {2}slcode flow select ship:merge {21}→ test\n {2}slcode flow select ship:finish {20}→ done$/);
+  assert.match(flowText(s), /^\[work\] main · visit 1\/20\n변경을 만든다\.\nExits \(the flow goes on only when you take one\):\n {2}slcode flow select ship:commit --message <text> {3}→ lint: lint 뒤 커밋\n {2}slcode flow select ship:merge {21}→ test\n {2}slcode flow select ship:finish {20}→ done$/);
   await assert.rejects(f.start('ship'), refused(/flow ship is already in progress in this session \(at \[work\]\); a flow cannot start on top of itself\./));
   await assert.rejects(f.select('other', 'commit'), refused(/^no flow other in this session; the current flow is ship\. Exits of \[work\] of ship:\n {2}slcode flow select ship:commit/));
   await assert.rejects(f.select('ship', 'push'), refused(/no exit 'push'/));
@@ -221,7 +221,7 @@ test('Flow: 선을 고르면 곧 돌아오고, 그 길의 스크립트를 실행
   assert.deepEqual([c.r.decided, c.r.wait, c.r.view.node], ['commit', true, 'work']);
   assert.equal(flowText(c.r), '[work] took commit. slcode runs the flow from here, and the result comes to this session as a message. End your turn now.');
   assert.equal(c.from, 'flow:ship');
-  assert.match(c.text, /^flow ship: \[work\] took commit --message "it's done"\n\[lint\] echo lint >> ran; \[ ! -e LINT \] → exit 0 in \d+s \(output: .*0001-lint\.log\)\n\[commit-do\] .* → exit 0 in \d+s \(output: .*0002-commit-do\.log\)\n\[work\] main · visit 2\/20\n변경을 만든다\.\nExits:\n/);
+  assert.match(c.text, /^flow ship: \[work\] took commit --message "it's done"\n\[lint\] echo lint >> ran; \[ ! -e LINT \] → exit 0 in \d+s \(output: .*0001-lint\.log\)\n\[commit-do\] .* → exit 0 in \d+s \(output: .*0002-commit-do\.log\)\n\[work\] main · visit 2\/20\n변경을 만든다\.\nExits \(the flow goes on only when you take one\):\n/);
   assert.ok(c.text.includes(`(output: ${path.join(session, 'flow', '0001-lint.log')})`));
   assert.deepEqual(ran(), ['lint', "commit it's done"]);
   assert.equal(c.view.node, 'work'); assert.equal(c.view.visits.work, 2);
@@ -380,9 +380,9 @@ test('Flow: 스택 — 메인 노드에서 기다릴 때의 start 는 위에 쌓
   const h = await f.start(hot);
   assert.equal(h.view.flow, 'hotfix'); assert.equal(h.view.file, hot);
   assert.deepEqual(h.view.outer, [{ flow: 'orch', node: 'delegate' }]);
-  assert.match(flowText(h), /^\[build\] main · visit 1\/10\n판을 만든다\.\nExits:\n {2}slcode flow select hotfix:ok {3}→ test\nWhen hotfix ends or is stopped, flow orch resumes at \[delegate\]\.$/);
+  assert.match(flowText(h), /^\[build\] main · visit 1\/10\n판을 만든다\.\nExits \(the flow goes on only when you take one\):\n {2}slcode flow select hotfix:ok {3}→ test\nWhen hotfix ends or is stopped, flow orch resumes at \[delegate\]\.$/);
   // status 의 글 (ticket slcode-flow-self-locate) — flow 와 노드 한 줄, 그 아래 지금까지의 글. 안내만 태그로 감싼다
-  assert.equal(whereText(h.view), 'You are in flow hotfix at [build].\n[build] main · visit 1/10\n<slcode-guide-message>\n판을 만든다.\n</slcode-guide-message>\nExits:\n  slcode flow select hotfix:ok   → test\nWhen hotfix ends or is stopped, flow orch resumes at [delegate].');
+  assert.equal(whereText(h.view), 'You are in flow hotfix at [build].\n[build] main · visit 1/10\n<slcode-guide-message>\n판을 만든다.\n</slcode-guide-message>\nExits (the flow goes on only when you take one):\n  slcode flow select hotfix:ok   → test\nWhen hotfix ends or is stopped, flow orch resumes at [delegate].');
   // 안내가 보이지 않는 상태(스크립트가 도는 중)나 안내가 없는 노드에는 태그가 없다
   assert.equal(whereText({ ...h.view, state: 'running' }), 'You are in flow hotfix at [build].\n[build] is running. The result comes to this session as a message.\nWhen hotfix ends or is stopped, flow orch resumes at [delegate].');
   assert.equal(whereText({ ...h.view, guide: '' }), `You are in flow hotfix at [build].\n${flowText({ view: { ...h.view, guide: '' } })}`);
@@ -395,7 +395,7 @@ test('Flow: 스택 — 메인 노드에서 기다릴 때의 start 는 위에 쌓
   seen.length = 0;
   const r = await step(f, 'ok');
   assert.equal(r.from, 'flow:hotfix');
-  assert.match(r.text, /^flow hotfix: \[build\] took ok\n\[test\] echo hotfix-test >> ran → exit 0 in \d+s \(output: .*0001-test\.log\)\n\[done\] flow hotfix ended\.\nBack in flow orch at \[delegate\]\.\n\[delegate\] main · visit 1\/10\n다음 ticket 을 맡긴다\.\nExits:\n {2}slcode flow select orch:ok {5}→ delegate\n {2}slcode flow select orch:done {3}→ wrap$/);
+  assert.match(r.text, /^flow hotfix: \[build\] took ok\n\[test\] echo hotfix-test >> ran → exit 0 in \d+s \(output: .*0001-test\.log\)\n\[done\] flow hotfix ended\.\nBack in flow orch at \[delegate\]\.\n\[delegate\] main · visit 1\/10\n다음 ticket 을 맡긴다\.\nExits \(the flow goes on only when you take one\):\n {2}slcode flow select orch:ok {5}→ delegate\n {2}slcode flow select orch:done {3}→ wrap$/);
   assert.deepEqual(seen.map((v) => [v!.flow, v!.state, v!.outer.length]), [['hotfix', 'running', 1], ['hotfix', 'ended', 1], ['orch', 'waiting', 0]], '빠지는 flow 의 마지막 view, 그다음 바깥');
   assert.deepEqual(seen[1]!.trail?.steps.map((x) => x.node), ['test']);
   assert.equal(r.view.flow, 'orch'); assert.deepEqual(r.view.outer, []);
@@ -486,7 +486,7 @@ test('slcode flow: 세션 안에서 start·select·status·stop — select 는 �
   assert.deepEqual(flowEvents.map((v) => v!.trail?.steps.map((s) => s.node)), [undefined, [], ['lint'], ['lint', 'commit-do']], '지나온 길은 session.flow 의 view.trail 로 — 화면이 명령 아래 카드를 채운다');
   const st = await cli(dir, id, ['flow', 'status']);
   // 진행 중이면 지금 위치 — 첫 줄에 flow 와 노드, 안내는 태그 안에 (ticket slcode-flow-self-locate)
-  assert.match(st.out, /^You are in flow ship at \[work\]\.\n\[work\] main · visit 2\/20\n<slcode-guide-message>\n.*\n<\/slcode-guide-message>\nExits:\n/s);
+  assert.match(st.out, /^You are in flow ship at \[work\]\.\n\[work\] main · visit 2\/20\n<slcode-guide-message>\n.*\n<\/slcode-guide-message>\nExits \(the flow goes on only when you take one\):\n/s);
   // FlowSelect 도구 — 같은 CLI 를 부른다. 거절은 isError
   const [select] = flowTools({ cli: path.resolve(import.meta.dirname, '..', 'dist', 'cli.js'), env: baseEnv(dir, { SLCODE_SESSION_ID: id }) as NodeJS.ProcessEnv, cwd: work });
   const bad = await select.handler({ exit: 'ship:push' }, {});
@@ -613,7 +613,7 @@ test('Flow: 팀원 노드 — 들어갈 때마다 새 팀원, 닿을 때는 메�
   assert.match(flowText({ view: v }), /^\[inspect\] teammate reviewer \(t1\) is working on it and decides with slcode flow select\. The result comes to this session as a message, so end your turn and wait\. To talk to it: slcode mail t1 <text>\.$/);
   assert.equal(started[0].node, 'inspect'); assert.equal(started[0].as, 'reviewer');
   assert.match(started[0].prompt, /^You work on node \[inspect\] of the slcode flow review for the session that started you\.\n변경을 점검한다\.\n.*closes after the turn.*\nExits:\n {2}slcode flow select review:ok {21}→ done\n {2}slcode flow select review:redo --reason <text> {3}→ implement$/s);
-  assert.match(flowText({ view: v }, 't1'), /^\[inspect\] teammate · visit 1\/10\n변경을 점검한다\.\nExits:\n/, '맡은 팀원은 guide·선을 본다');
+  assert.match(flowText({ view: v }, 't1'), /^\[inspect\] teammate · visit 1\/10\n변경을 점검한다\.\nExits \(the flow goes on only when you take one\):\n/, '맡은 팀원은 guide·선을 본다');
   await assert.rejects(f.select('review', 'ok'), refused(/^\[inspect\] waits for teammate reviewer \(t1\); .*slcode mail t1 <text>/));
   await assert.rejects(f.select('review', 'ok', {}, 't9'), refused(/no longer works on a node of flow review/));
   await assert.rejects(f.select('review', 'redo', {}, 't1'), refused(/exit redo needs --reason <text>/));
@@ -740,7 +740,7 @@ test('slcode flow: 팀원 노드 — 예시 1 의 두 점검을 차례로. 팀�
   const wait = await run(id, ['flow', 'select', 'review:ok']);
   assert.equal(wait.code, 2); assert.match(wait.err, new RegExp(`waits for teammate reviewer \\(${kid}\\)`));
   const ks = await run(kid, ['flow', 'status']);
-  assert.match(ks.out, /^You are in flow review at \[inspect\]\.\n\[inspect\] teammate · visit 1\/10\n<slcode-guide-message>\n변경을 점검한다\.\n<\/slcode-guide-message>\nExits:\n {2}slcode flow select review:ok /, ks.err);
+  assert.match(ks.out, /^You are in flow review at \[inspect\]\.\n\[inspect\] teammate · visit 1\/10\n<slcode-guide-message>\n변경을 점검한다\.\n<\/slcode-guide-message>\nExits \(the flow goes on only when you take one\):\n {2}slcode flow select review:ok /, ks.err);
   const kstart = await run(kid, ['flow', 'start', 'review']);
   assert.equal(kstart.code, 2); assert.match(kstart.err, /only that session starts or stops flows/);
   assert.equal((await run(kid, ['flow', 'stop'])).code, 2);
@@ -812,7 +812,7 @@ test('동기 노드: main → sync → sync → main 은 메시지 없이 지나
   assert.deepEqual(ran(), ['a', 'a2'], '답이 올 때는 이미 다 돌았다');
   assert.equal(r.wait, undefined);
   assert.equal(r.view.node, 'work');
-  assert.match(flowText(r), /^flow sy: \[work\] took both\n\[a\] echo a >> ran → exit 0 in \d+s \(output: .*0001-a\.log\)\n\[a2\] .* → exit 0 in \d+s \(output: .*0002-a2\.log\)\n\[work\] main · visit 2\/10\nExits:\n/);
+  assert.match(flowText(r), /^flow sy: \[work\] took both\n\[a\] echo a >> ran → exit 0 in \d+s \(output: .*0001-a\.log\)\n\[a2\] .* → exit 0 in \d+s \(output: .*0002-a2\.log\)\n\[work\] main · visit 2\/10\nExits \(the flow goes on only when you take one\):\n/);
   const e = await f.select('sy', 'fin');
   assert.equal(e.view.state, 'ended');
   assert.match(flowText(e), /^flow sy: \[work\] took fin\n\[f\] .*\n\[done\] flow sy ended\.$/);
@@ -891,7 +891,7 @@ test('slcode flow 동기 노드: 세션 안의 select 가 지나온 길을 출�
   assert.equal((await cli(dir, id, ['flow', 'start', 'sy'])).code, 0);
   const b = await cli(dir, id, ['flow', 'select', 'sy:both']);
   assert.equal(b.code, 0, b.err);
-  assert.match(b.out, /^flow sy: \[work\] took both\n\[a\] .*\n\[a2\] .*\n\[work\] main · visit 2\/10\nExits:\n/);
+  assert.match(b.out, /^flow sy: \[work\] took both\n\[a\] .*\n\[a2\] .*\n\[work\] main · visit 2\/10\nExits \(the flow goes on only when you take one\):\n/);
   // 끊김 — 기다리던 연결을 닫으면 core 가 풀고 메시지로
   const c = await connectSession(sock);
   void c.request('session.flowSelect', { id, flow: 'sy', exit: 'slow' }).catch(() => {});

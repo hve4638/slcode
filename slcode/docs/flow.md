@@ -23,7 +23,7 @@ You are in flow release at [work].
 <slcode-guide-message>
 변경을 만든다. 커밋은 commit 선으로 한다.
 </slcode-guide-message>
-Exits:
+Exits (the flow goes on only when you take one):
   slcode flow select release:commit --message <text>   → lint: lint 뒤 커밋
   slcode flow select release:finish                    → done
 When release ends or is stopped, flow orchestrator resumes at [orchestrate].
