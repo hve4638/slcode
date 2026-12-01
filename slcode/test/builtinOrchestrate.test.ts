@@ -86,3 +86,10 @@ test('팀원 띄우기는 선으로: orchestrator 의 leader·worker, leader 의
     await f.close();
   }
 });
+
+test('팀원 띄우기 노드의 방문 한도는 그 선을 고르는 노드의 한도보다 작지 않다 — 작으면 leader 가 11번째 worker 를 띄울 때 flow 가 blocked 가 되어 land 도 못 한다 (ticket slcode-flow-superlite-robustness)', () => {
+  for (const [name, main, spawns] of [['orchestrator', 'orchestrate', ['start-leader', 'start-worker']], ['leader', 'lead', ['start-worker']]] as const) {
+    const nodes = parseFlow(fs.readFileSync(flowFile(name), 'utf8'), flowFile(name)).nodes;
+    for (const s of spawns) assert.ok(nodes[s].maxVisits >= nodes[main].maxVisits, `${name} ${s}: ${nodes[s].maxVisits} < ${main} ${nodes[main].maxVisits}`);
+  }
+});

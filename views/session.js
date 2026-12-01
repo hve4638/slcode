@@ -93,18 +93,14 @@ export function mount(el, ctx) {
 
   // ---- 세션 id → 카드 key (storage 'owners') — 같은 세션을 다시 열 때 다른 브라우저가 연 그 카드를 renderer 가 활성화한다
   // 세션 id → 서비스 owner(카드 id, storage 'cards') — 사이드바 "이 세션" 이 지금 superlite 세션의 서비스 목록(owner)에서 세션을 고른다 (ticket slcode-sidebar-orca)
-  const remember = async () => {
-    const m = (await ctx.storage.get('owners')) ?? {};
-    if (m[c.id] !== c.key) { m[c.id] = c.key; await ctx.storage.set('owners', m); }
-    const o = (await ctx.storage.get('cards')) ?? {};
-    if (o[c.id] !== owner) { o[c.id] = owner; await ctx.storage.set('cards', o); }
-  };
+  // 기록은 renderer 가 쓴다 — 화면마다 따로 읽고 고쳐 쓰면 한꺼번에 뜬 카드의 기록이 서로를 덮었다 (ticket slcode-flow-superlite-robustness)
+  const remember = () => void ctx.post({ type: 'known', id: c.id, key: c.key, owner });
   /** 사이드바에서 눌러 이 카드가 실제로 앞에 보였다 — 활동 기록에 강한 신호를 남겨 "봤다"로 (ticket slcode-sidebar-orca, 사용자 2026-10-28) */
   const seenNow = () => { if (c.id) void request('session.signal', { id: c.id, strength: 'strong', what: 'sidebar-open' }).then(countLive, () => {}); };
   /** 세션 id 를 알았다 — card state {key, id}(새로고침 복원, 보존 card 라 모든 브라우저가 같이 본다), slcode.new 면 main 에 */
   function known() {
     if (!c.id) return;
-    void remember().catch(() => {});
+    remember();
     if (c.spawn) { c.spawn = null; void host('started', c.key, c.id).catch(() => {}); }
     if (c.savedId !== c.id) { c.savedId = c.id; void ctx.setState({ key: c.key, id: c.id }); }
   }
@@ -424,7 +420,17 @@ export function mount(el, ctx) {
     return r?.status === 'failed' ? r.reason : otherwise;
   }
   /** 끊긴 카드 다시 붙기 — 이 화면이 떠 있는 동안(배경 세션이어도 카드 세션의 연결로 붙는다) */
-  function resume() { if (c.lost && !c.conn && c.state !== 'exited' && !c.closing && !c.moved) void ensure(); }
+  function resume() { if (c.lost && !c.conn && c.state !== 'exited' && !c.closing && !c.moved) void reattach(); }
+  /** 스스로 붙기(화면이 뜰 때·끊긴 뒤) — 일부러 닫은 세션은 다시 띄우지 않는다 (ticket slcode-flow-superlite-robustness, 사용자 2026-12-01). 서비스 명령이
+   *  resume 이라 꺼진 세션을 새로 띄우는데, land 한 팀원의 카드가 창 새로고침·새 창·연결 복구 때마다 그 팀원을 되살렸다. session.closed 를 들었을 때와 같게
+   *  닫힌 카드로 두고 닫기 요청을 건다. 닫힌 뒤에 누가 열라고 한 세션은 main 이 가려 준다(closedByClient). 물을 수 없으면 지금까지처럼 띄운다 */
+  async function reattach() {
+    const gone = c.id && !c.spawn && !c.takeover ? await host('closedByClient', c.id).catch(() => null) : null;
+    if (!gone) return void ensure();
+    c.state = 'exited'; c.title = gone.title ?? c.title; applyTitle(); dot();
+    if (!flat.on && !c.frame) render(); // 대화 화면이 떠 있으면(끊긴 뒤) 그대로 둔다 — session.closed 를 들었을 때와 같다
+    if (ctx.tabId) void ctx.verbs.run('card.close', [ctx.tabId]).catch(() => {});
+  }
   async function attach() {
     if (!c.id || c.attached) return;
     c.attached = true;
@@ -581,7 +587,7 @@ export function mount(el, ctx) {
   cleanup = () => { window.removeEventListener('message', onFrame); unshared?.(); c.io?.disconnect(); clearInterval(alive); detach(); };
 
   render(); applyTitle(); dot();
-  if (!c.pick && !c.moved && !c.start) void ensure();
+  if (!c.pick && !c.moved && !c.start) void reattach();
 }
 
 /** 화면이 다시 로드되기 전 — 연결은 창이 닫지만 구독·관찰자도 거둔다 */

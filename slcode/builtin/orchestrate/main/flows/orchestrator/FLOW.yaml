@@ -19,10 +19,13 @@ nodes:
       worker: { to: start-worker, args: [name, instructions], guide: start a worker for a single task }
       finish: { to: end, guide: the user says the work is over }
   start-leader:
+    # 한도를 orchestrate 와 같게 — 없으면 기본 10 이라 11번째에 flow 가 blocked 가 된다 (ticket slcode-flow-superlite-robustness)
+    max-visits: 100
     run: slcode team new --flow leader -n "$ARG_name" -- "$ARG_instructions"
     sync: true
     on: { ok: orchestrate, fail: orchestrate }
   start-worker:
+    max-visits: 100
     run: slcode team new --flow worker -n "$ARG_name" -- "$ARG_instructions"
     sync: true
     on: { ok: orchestrate, fail: orchestrate }

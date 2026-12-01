@@ -31,6 +31,27 @@ export function sockAlive(p: string): Promise<boolean> {
 
 /** 꺼진 시각 — closedAt, 없으면(옛 세션) updatedAt. 다시 띄운 뒤 비정상 종료해 closedAt 이 옛 값이면 더 늦은 updatedAt 이 맞다 */
 export const closedTime = (m: SessionMeta) => Math.max(m.closedAt ?? 0, m.updatedAt ?? m.createdAt);
+/** 꺼진 세션의 마지막 종료 사유 (ticket slcode-flow-superlite-robustness) — events.jsonl 끝에서 거슬러 올라가 처음 만나는 session.exit 의 reason.
+ *  그보다 뒤에 session.opened 가 있으면(다시 띄운 뒤 종료 기록 없이 죽었다) null, 끝 16KB 안에 둘 다 없어도 null.
+ *  `slcode list --json` 의 exit — superlite 카드가 일부러 닫은 세션(closed by client)을 스스로 다시 띄우지 않으려고 본다 */
+export function lastExit(dir: string): string | null {
+  let text: string;
+  try {
+    const file = EventLog.eventsPath(dir), size = fs.statSync(file).size;
+    const fd = fs.openSync(file, 'r'), buf = Buffer.alloc(Math.min(size, 16 * 1024));
+    try { fs.readSync(fd, buf, 0, buf.length, size - buf.length); } finally { fs.closeSync(fd); }
+    text = buf.toString('utf8');
+  } catch { return null; }
+  for (const l of text.split('\n').reverse()) {
+    if (!l.includes('"session.')) continue;
+    try {
+      const ev = JSON.parse(l).ev;
+      if (ev?.kind === 'session.opened') return null;
+      if (ev?.kind === 'session.exit') return typeof ev.reason === 'string' ? ev.reason : null;
+    } catch { /* 잘린 첫 줄 */ }
+  }
+  return null;
+}
 /** 그 cwd 의 꺼진 세션 — 꺼진 순서(최근 먼저). 소켓이 살아 있는 세션은 뺀다 (continue·id 없는 resume). 슬러그가 같은 다른 폴더(/a-b·/a/b)는 cwd 로 거른다 */
 export async function closedSessions(sessionsDir: string, cwd: string): Promise<SessionMeta[]> {
   const out: SessionMeta[] = [];

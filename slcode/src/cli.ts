@@ -17,7 +17,7 @@ import { EventLog } from './eventLog.js';
 import { corePaths, readOrCreateToken } from './paths.js';
 import { readSettings } from './settings.js';
 import type { EntryHandle } from './entry.js';
-import { reachable, closedSessions, closedTime, discardSession, isLoopback, sockAlive } from './live.js';
+import { reachable, closedSessions, closedTime, discardSession, isLoopback, lastExit, sockAlive } from './live.js';
 // 무거운 모듈(SDK·serve 를 끌어오는 것)은 쓰는 동사에서 import 한다 — 시작 화면 카드는 요청마다 `slcode start-call` 을 띄워, 정적 import 면 요청 하나에 0.25초가 들었다 (ticket slcode-provider-panel-slow)
 import type { PromptMethod } from './promptMethods.js';
 import { CLAUDE_EFFORTS, sessionEnv, sessionParams } from './base.js';
@@ -896,8 +896,9 @@ try {
       const live = new Map(stored.flatMap((m, i) => (alive[i] ? [[m.id, m.pid ?? null] as const] : [])));
       const me = process.env.SLCODE_SESSION_ID ?? null;
       // 살아 있는 세션은 활동 기록의 지금 상태(state·stateSince·seen)도 — superlite 사이드바의 상태 점 (ticket slcode-sidebar-orca). 기록이 없으면 null
+      // 꺼진 세션은 마지막 종료 사유(exit)도 — superlite 카드가 일부러 닫은 세션을 스스로 다시 띄우지 않는다 (ticket slcode-flow-superlite-robustness)
       const now = (m: (typeof stored)[number]) => { const a = summarize(new EventLog(P.sessionsDir, m).dir); return { state: a?.state ?? null, stateSince: a?.stateSince ?? null, seen: a?.seen ?? true }; };
-      const rows = stored.map((m) => ({ id: m.id, vendor: m.vendor, cwd: m.cwd, title: m.title, createdAt: m.createdAt, updatedAt: m.updatedAt ?? m.createdAt, closedAt: m.closedAt ?? null, parent: m.parent ?? null, ...(m.worktree ? { worktree: m.worktree } : {}), live: live.has(m.id), pid: live.get(m.id) ?? null, ...(live.has(m.id) ? now(m) : {}), ...(m.id === me ? { me: true } : {}) }))
+      const rows = stored.map((m) => ({ id: m.id, vendor: m.vendor, cwd: m.cwd, title: m.title, createdAt: m.createdAt, updatedAt: m.updatedAt ?? m.createdAt, closedAt: m.closedAt ?? null, parent: m.parent ?? null, ...(m.worktree ? { worktree: m.worktree } : {}), ...(m.flowNode ? { flowNode: m.flowNode } : {}), live: live.has(m.id), pid: live.get(m.id) ?? null, ...(live.has(m.id) ? now(m) : {}), ...(live.has(m.id) ? {} : { exit: lastExit(new EventLog(P.sessionsDir, m).dir) }), ...(m.id === me ? { me: true } : {}) }))
         .sort((a, b) => a.updatedAt - b.updatedAt);
       const shown = flags.all ? rows : rows.filter((r) => r.live);
       if (flags.json) { print(shown); break; }

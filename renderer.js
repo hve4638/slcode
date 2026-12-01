@@ -1,7 +1,7 @@
 // slcode 플러그인 renderer (새 방식 apiVersion 2, ticket slcode-plugin-v2) — 창마다 보이지 않는 sandbox iframe 하나에서 돈다.
 // 팔레트 명령, 액티비티바 "slcode" 사이드바와 살아 있는 세션 수 배지, 카드 열기·닫기 요청(main 의 셸 동사·다른 플러그인의 close 가 cards 인터페이스로 부른다).
 // 카드 화면·사이드바와는 메모리를 함께 쓰지 않는다 — 화면이 post 로 보낸 {type} 을 받고 views.post 로 돌려준다:
-//   카드 → tab(이 창의 탭 id 를 알림)·count(목록 다시 세기)·moveOut(핸드오프 — 옛 카드를 옮겨진 카드로)
+//   카드 → tab(이 창의 탭 id 를 알림)·known(세션 id 를 알았다 — 기록)·count(목록 다시 세기)·moveOut(핸드오프 — 옛 카드를 옮겨진 카드로)
 //   사이드바 → refresh·open(id 또는 spawn {cwd}, 둘 다 없으면 시작 화면)·forceClose·goTo(다른 superlite 세션 탭의 카드로 {id, root})
 //   카드 → goto(같은 가족의 세션 카드로 {id})
 //   카드로 → revive(닫힌 세션의 카드를 다시 띄움)·close(세션 종료)·closing·closed·moveOut·seen(사이드바가 눌러 앞에 보였다), 사이드바로 → rows
@@ -22,6 +22,22 @@ export function activate(api) {
   /** 세션 id → 그 세션을 띄운 카드의 key (카드 화면이 storage 'owners' 에 남긴다) — 같은 세션을 다시 열면 그 카드를 활성화 */
   const keyOf = async (id) => { const o = ((await api.storage.get('owners')) ?? {})[id]; return typeof o === 'string' ? o : o?.key ?? null; }; // 객체 꼴은 잠시 쓰던 형식
 
+  /** 세션 id → 카드 key(storage 'owners')·서비스 owner('cards') 기록 — 카드 화면이 세션 id 를 알면 known 으로 알린다. 화면마다 따로 읽고 고쳐 쓰면 한꺼번에 뜬
+   *  카드의 기록이 서로를 덮어 일부가 빠졌다 — 이 창에서는 한 줄로 세워 쓴다 (ticket slcode-flow-superlite-robustness) */
+  let writing = Promise.resolve();
+  const record = (fn) => (writing = writing.then(fn).catch(() => {}));
+  /** 이 창에 카드가 떠 있는 세션 — 기록이 빠져도 adopt 가 카드를 또 열지 않게 */
+  const mounted = new Set();
+  function remember(id, key, owner) {
+    mounted.add(id);
+    void record(async () => {
+      const m = (await api.storage.get('owners')) ?? {};
+      if (m[id] !== key) { m[id] = key; await api.storage.set('owners', m); }
+      const o = (await api.storage.get('cards')) ?? {};
+      if (o[id] !== owner) { o[id] = owner; await api.storage.set('cards', o); }
+    });
+  }
+
   /** 카드 열기 — 있는 세션이면 그 카드를 활성화, 없으면 새 카드(spawn 이면 새 세션, id 면 resume, pick 이면 꺼진 세션 고르기, start 면 그 폴더의 시작 화면).
    *  tmux(요청자 터미널)가 있으면 새 카드는 그 deck 끝에 조용히 붙이고 포커스는 옮기지 않는다 (ticket slcode-new-card-no-focus, 사용자 2026-10-25 —
    *  orchestrate 가 워커 카드를 열 때마다 보던 카드에서 포커스가 빠져서. 2026-10-07 의 "그 카드로 포커스" 를 뒤집음). focus(사람이 친 slcode new)면
@@ -33,6 +49,8 @@ export function activate(api) {
     if (!key && id) key = await keyOf(id);
     const under = !key && parent ? tabs.get(await keyOf(parent)) : undefined; // 이미 카드가 있으면 활성화만이라 묶지 않는다
     key ??= newKey();
+    // 카드 화면은 스스로 붙을 때 일부러 닫은 세션을 띄우지 않는다 — 누가 열라고 한 것은 main 에 알려 띄우게 한다 (ticket slcode-flow-superlite-robustness)
+    if (id) await host('want', id);
     const state = pick ? { key, id: null, pick } : start ? { key, id: null, start } : spawn ? { key, id: null, spawn } : { key, id, ...(seen ? { seen: true } : {}) };
     const at = { as: 'card', key, title: title ?? (pick ? PICK_NAME : start ? START_NAME : DEFAULT_NAME), preserve: true };
     const opts = { ...(tmux ? { ...at, opener: tmux, end: true, ...(focus ? { focus: true } : {}) } : at), ...(opener ? { opener, focus: true } : {}), ...(reveal ? { reveal: true } : {}) };
@@ -72,10 +90,37 @@ export function activate(api) {
   async function count() {
     try {
       const [{ rows: all, now }, at] = await Promise.all([host('sidebar'), placement()]);
+      void adopt(all, now).catch(() => {});
       const rows = at ? all.filter((r) => at.has(r.id)).map((r) => ({ ...r, at: at.get(r.id) })) : all;
       void api.sidebar.setBadge(SIDEBAR, rows.length || null);
       void api.views.post({ type: 'rows', rows, now });
     } catch (e) { void api.views.post({ type: 'rows', error: String(e?.message ?? e) }); }
+  }
+  /** 카드 없는 팀원에게 카드를 (ticket slcode-flow-superlite-robustness, 사용자 2026-12-01) — 창이 없거나 연결이 끊긴 동안 뜬 팀원은 team new 가 카드를 열지 못했고
+   *  (superlite slcode.resume 이 닿지 않는다) 그 뒤로도 카드가 없었다. 리더 카드가 이 창에 떠 있는데 카드 기록(storage 'cards')이 없는 살아 있는 팀원을 리더 카드
+   *  아래에 조용히 연다. 갓 뜬 팀원은 team new 가 여는 중이라 ADOPT_AFTER 뒤에 다시 세고, flow 의 팀원 노드(flowNode)는 본디 카드가 없다.
+   *  두 창이 같은 팀원을 함께 열지 않게 main 이 하나를 고른다 */
+  const ADOPT_AFTER = 10e3;
+  let recount = null;
+  async function adopt(rows, now) {
+    const cards = (await api.storage.get('cards')) ?? {};
+    for (const r of rows) {
+      if (r.parent?.kind !== 'child' || r.flowNode || cards[r.id] || mounted.has(r.id) || !tabs.has(await keyOf(r.parent.id))) continue;
+      if (now - r.createdAt < ADOPT_AFTER) { recount ??= setTimeout(() => { recount = null; void count(); }, ADOPT_AFTER); continue; }
+      if (await host('adopt', r.id)) await open({ id: r.id, parent: r.parent.id });
+    }
+  }
+  /** 사용자가 카드를 제거했다 — 그 카드의 세션이 팀원이면 닫는다 (같은 ticket, main closeTeammate). 카드 기록도 지워 위의 adopt 가 없는 카드를 있는 것으로 보지 않게 한다 */
+  async function removed(card) {
+    let id;
+    await record(async () => {
+      const cards = (await api.storage.get('cards')) ?? {};
+      id = Object.keys(cards).find((k) => cards[k] === card);
+      if (!id) return;
+      delete cards[id]; mounted.delete(id);
+      await api.storage.set('cards', cards);
+    });
+    if (id) await host('closeTeammate', id);
   }
   /** 세션 id → 카드가 있는 곳: 'here'(지금 보는 superlite 세션 탭) 또는 그 카드를 띄운 superlite 세션의 워크스페이스 폴더. 카드가 없는 세션
    *  (superlite 밖에서 띄운 것)은 빠진다 — superlite 가 관리하는 세션이 아니다 (ticket slcode-sidebar-orca, 사용자 2026-10-28).
@@ -132,6 +177,7 @@ export function activate(api) {
         if (seenOnMount.get(m.key) > Date.now()) void api.views.post({ type: 'seen', key: m.key });
         seenOnMount.delete(m.key);
         return;
+      case 'known': if (m.id) remember(m.id, m.key, m.owner); return;
       case 'count': case 'refresh': void count(); return;
       case 'open': void (m.id ? openFromSidebar(m.id) : m.spawn?.cwd ? open({ spawn: { cwd: m.spawn.cwd } }) : openStart()).catch(fail); return;
       case 'forceClose': void forceClose(m.id); return;
@@ -142,7 +188,10 @@ export function activate(api) {
     }
   });
   // 카드 제거 — 코어가 owned 서비스를 끝낸다. 끝나는 세션은 프로세스가 내려가야(SIGTERM 3초 뒤 SIGKILL) 목록에서 빠진다 — 그 뒤에 다시 센다
-  api.events.on({ kind: 'card.removed', pred: (ev) => ev.pluginId === 'slcode' }, () => { for (const ms of [1000, 4000]) setTimeout(count, ms); });
+  api.events.on({ kind: 'card.removed', pred: (ev) => ev.pluginId === 'slcode' }, (ev) => {
+    if (ev.reason === 'close' || ev.reason === 'deck-close') void removed(ev.card).catch(() => {});
+    for (const ms of [1000, 4000]) setTimeout(count, ms);
+  });
 
   // ---- 팔레트
   api.commands.register({ id: 'new', title: 'slcode: New session (card)', run: () => void openStart().catch(fail) });

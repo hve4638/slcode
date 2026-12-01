@@ -20,6 +20,8 @@ nodes:
       worker: { to: start-worker, args: [name, instructions], guide: start a worker for one task }
       land: { to: land, args: [summary], guide: the whole piece is done }
   start-worker:
+    # 한도를 lead 와 같게 — 없으면 기본 10 이라 11번째 worker 에서 flow 가 blocked 가 되고 land 도 못 한다 (ticket slcode-flow-superlite-robustness)
+    max-visits: 50
     run: slcode team new --flow worker -n "$ARG_name" -- "$ARG_instructions"
     sync: true
     on: { ok: lead, fail: lead }

@@ -114,6 +114,22 @@ test('list 평문: id·벤더·상태·제목(없으면 -)·폴더, 팀원은 le
   assert.deepEqual(rows.map((r: any) => [r.id, r.me ?? false]), [['aaaa1111', false], ['bbbb2222', false], ['cccc3333', true], ['dddd4444', false]]);
 });
 
+test('list --json 의 exit: 꺼진 세션의 마지막 종료 사유 — 일부러 닫았으면 closed by client, 그 뒤 다시 띄웠다 종료 기록 없이 죽었으면 null (ticket slcode-flow-superlite-robustness)', async () => {
+  const dir = tmp('slcode-cli-');
+  const mk = (id: string, tail: any[]) => {
+    fakeStored(dir, id, id);
+    const log = EventLog.open(corePaths(dir).sessionsDir, id)!;
+    let seq = 100; for (const ev of tail) log.append({ seq: ++seq, at: seq, ev });
+    log.close();
+  };
+  mk('aaaa1111', [{ kind: 'session.exit', reason: 'closed by client' }, { kind: 'session.state', state: 'exited' }]);
+  mk('bbbb2222', [{ kind: 'session.exit', reason: 'closed by client' }, { kind: 'session.state', state: 'exited' }, { kind: 'session.state', state: 'idle' }, { kind: 'session.opened', source: 'resume' }]);
+  mk('cccc3333', [{ kind: 'session.exit', reason: 'signal' }]);
+  fakeStored(dir, 'dddd4444', 'dddd4444');
+  const rows = JSON.parse((await run(dir, ['list', '--all', '--json'])).stdout);
+  assert.deepEqual(Object.fromEntries(rows.map((r: any) => [r.id, r.exit])), { aaaa1111: 'closed by client', bbbb2222: null, cccc3333: 'signal', dddd4444: null });
+});
+
 test('mail: 켜진 세션에만 — 꺼진 세션은 없는 이름과 같은 no session(exit 1); from·via 는 자동, --re 는 답장; post·inbox 동사는 없다', async (t) => {
   const dir = tmp('slcode-cli-');
   fakeStored(dir, 'aaaa1111', 'alpha');

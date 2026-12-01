@@ -387,8 +387,8 @@ function fakeEl(tag = 'div'): any {
   return el;
 }
 const textOf = (el: any): string => [el.textContent, ...el.children.map(textOf)].join(' ');
-async function mountCard(state: unknown, hostImpl: (method: string, ...a: unknown[]) => unknown = async () => 'cmd') {
-  const opens: any[] = [], notes: string[] = [], failed: unknown[][] = [], sent: unknown[][] = [], reqs: any[] = [];
+async function mountCard(state: unknown, hostImpl: (method: string, ...a: unknown[]) => unknown = async () => 'cmd', opt: { gone: unknown } = { gone: null }) {
+  const opens: any[] = [], notes: string[] = [], failed: unknown[][] = [], sent: unknown[][] = [], reqs: any[] = [], verbs: unknown[][] = [];
   let onMsg: (m: unknown) => void = () => {};
   const g = globalThis as any;
   const saved = { document: g.document, window: g.window };
@@ -400,7 +400,9 @@ async function mountCard(state: unknown, hostImpl: (method: string, ...a: unknow
     post: async () => {}, onMessage: () => () => {}, setTitle: async () => {}, setState: async () => {},
     // 알림 (ticket slcode-notify-presets) — notes 는 상자에 오를 글만, sent 는 동그라미(preset)·clear 까지 모두
     notify: Object.assign(async (m: string, o?: { preset?: string }) => { sent.push(['notify', m, o]); if (!o?.preset) notes.push(m); }, { clear: async (id?: string) => { sent.push(['clear', id]); } }),
-    main: { call: async (_: string, method: string, ...a: unknown[]) => { if (method === 'failed') failed.push(a); return hostImpl(method, ...a); } },
+    // closedByClient — 일부러 닫힌 세션인가 (ticket slcode-flow-superlite-robustness). 시험이 opt.gone 을 바꾼다
+    main: { call: async (_: string, method: string, ...a: unknown[]) => { if (method === 'failed') failed.push(a); if (method === 'closedByClient') return opt.gone; return hostImpl(method, ...a); } },
+    verbs: { run: async (...a: unknown[]) => { verbs.push(a); } },
     services: {
       onMessage: (_: string, cb: typeof onMsg) => { onMsg = cb; return () => {}; },
       send: async (_: string, m: unknown) => { reqs.push(m); },
@@ -409,7 +411,7 @@ async function mountCard(state: unknown, hostImpl: (method: string, ...a: unknow
   };
   (cardMod.default ?? cardMod).mount(el, ctx);
   await tick();
-  return { el, opens, notes, sent, failed, reqs, msg: (m: unknown) => onMsg(m), exit: async (e: string | null = '서비스 종료') => { for (const cb of opens.at(-1).closers) cb(e); await tick(); }, restore: async () => { (cardMod.default ?? cardMod).unmount(); await tick(); g.document = saved.document; g.window = saved.window; } };
+  return { el, opens, notes, sent, failed, reqs, verbs, opt, msg: (m: unknown) => onMsg(m), exit: async (e: string | null = '서비스 종료') => { for (const cb of opens.at(-1).closers) cb(e); await tick(); }, restore: async () => { (cardMod.default ?? cardMod).unmount(); await tick(); g.document = saved.document; g.window = saved.window; } };
 }
 
 test('카드: {fatal} 을 내고 끝나면 다시 띄우지 않고 그 오류와 다시 시도를 보인다, slcode.new 동사에도 실패로 알린다', async () => {
@@ -486,7 +488,7 @@ test('카드: 붙기 전에 사라져 open 이 거절하면 실제 사유를, --
     (cardMod.default ?? cardMod).mount(el, {
       state: { key: 'k', id: 'sess-1' }, card: 'c', tabId: 't', storage: { get: async () => ({}), set: async () => {} },
       post: async () => {}, onMessage: () => () => {}, setTitle: async () => {}, setState: async () => {}, notify: Object.assign(async () => {}, { clear: async () => {} }),
-      main: { call: async (_: string, m: string) => (m === 'checkUpdate' ? check : 'cmd') },
+      main: { call: async (_: string, m: string) => (m === 'checkUpdate' ? check : m === 'closedByClient' ? null : 'cmd') },
       services: { onMessage: () => () => {}, send: async () => {}, open: async () => { throw new Error('실행 중이 아니다: slcode/session'); } },
     });
     await tick();
@@ -556,6 +558,100 @@ test('카드: hello 를 본 서비스가 끝나면 지금처럼 다시 붙는다
     assert.equal(c.notes.length, 0);
     assert.doesNotMatch(textOf(c.el), /준비하지 못했습니다/);
   } finally { await c.restore(); }
+});
+
+// ---- 일부러 닫은 세션은 카드가 스스로 다시 띄우지 않는다 (ticket slcode-flow-superlite-robustness, 사용자 2026-12-01) — land 한 팀원이 새로고침·새 창·연결 복구 때 되살아났다
+test('카드: 일부러 닫힌 세션이면 뜰 때 서비스를 띄우지 않고 닫힌 카드와 닫기 요청을 보인다', async () => {
+  const c = await mountCard({ key: 'k', id: 'sess-1' }, undefined, { gone: { title: 'w1' } });
+  try {
+    assert.equal(c.opens.length, 0, '띄우지 않는다');
+    assert.match(textOf(c.el), /세션이 닫혔습니다/);
+    assert.deepEqual(c.verbs, [['card.close', ['t1']]]);
+  } finally { await c.restore(); }
+});
+test('카드: 끊긴 동안 일부러 닫힌 세션은 다시 붙지 않고 닫기 요청을 건다', async () => {
+  const c = await mountCard({ key: 'k', id: 'sess-1' });
+  try {
+    c.msg({ url: null, id: 'sess-1', sock: '/s' });
+    await tick();
+    c.opt.gone = { title: 'w1' };
+    await c.exit();
+    await new Promise((r) => setTimeout(r, 1100));
+    assert.equal(c.opens.length, 1, '다시 띄우지 않는다');
+    assert.deepEqual(c.verbs, [['card.close', ['t1']]]);
+  } finally { await c.restore(); }
+});
+test('main closedByClient: 꺼져 있고 마지막 종료가 closed by client 일 때만 {title} — 닫힌 뒤 누가 열라고 했으면(want) null', async () => {
+  const all = JSON.stringify([
+    { id: 'gone', title: 'w1', live: false, exit: 'closed by client', closedAt: Date.now() - 1000 },
+    { id: 'live', title: 'w2', live: true },
+    { id: 'died', title: 'w3', live: false, exit: 'vendor process ended', closedAt: 5 },
+    { id: 'old', title: 'w4', live: false, exit: null, closedAt: null },
+  ]);
+  await withMain({ 'plugin.json': PLUGIN_JSON }, { settings: { bin: '/opt/slcode' }, run: (c) => (c.includes(' list --json --all') ? { code: 0, stdout: all, stderr: '' } : undefined) }, async ({ exposed, calls }) => {
+    const h = exposed.host;
+    assert.deepEqual(await Promise.all(['gone', 'live', 'died', 'old', 'none'].map((id) => h.closedByClient(id))), [{ title: 'w1' }, null, null, null, null]);
+    assert.equal(calls.filter((c) => c.includes(' list --json --all')).length, 1, '한꺼번에 물으면 목록은 한 번');
+    h.want('gone');
+    assert.equal(await h.closedByClient('gone'), null, '닫힌 뒤에 열라고 했다');
+  });
+});
+test('main closeTeammate: 부모가 있는 살아 있는 세션만 close --force — 부모 없는 세션·꺼진 세션은 두고, adopt 는 같은 팀원을 30초에 한 번만 (slcode.resume --parent 도 같은 표)', async () => {
+  const live = JSON.stringify([{ id: 'w1', live: true, parent: { id: 'lead', kind: 'child' } }, { id: 'solo', live: true, parent: null }]);
+  const calls = await withMain({ 'plugin.json': PLUGIN_JSON }, { settings: { bin: '/opt/slcode' }, tmuxWin: true, run: (c) => (c.includes(' list --json') ? { code: 0, stdout: live, stderr: '' } : undefined) }, async ({ exposed, verbs }) => {
+    const h = exposed.host;
+    await h.closeTeammate('w1'); await h.closeTeammate('solo'); await h.closeTeammate('gone');
+    assert.equal(h.adopt('w9'), true); assert.equal(h.adopt('w9'), false);
+    assert.equal(await verbs['slcode.resume']({ id: 'w9', parent: 'lead' }, { cwd: '/w', tmux: '$3' }), 'w9');
+    assert.equal(await verbs['slcode.resume']({ id: 'w8', parent: 'lead' }, { cwd: '/w', tmux: '$3' }), 'w8');
+    assert.equal(h.adopt('w8'), false, 'team new 가 방금 열었다');
+  });
+  assert.deepEqual(calls.filter((c) => c.includes(' close ')), ["proc /opt/slcode close 'w1' --force"]);
+  assert.ok(!calls.some((c) => c.includes('cards.open {"id":"w9"')), '창이 먼저 연 팀원은 또 열지 않는다');
+  assert.ok(calls.includes('call w$3 slcode/cards.open {"id":"w8","tmux":"$3","parent":"lead"}'));
+});
+test('renderer: 카드 없는 살아 있는 팀원은 리더 카드 아래에 조용히 연다 — 갓 뜬 팀원·flow 팀원 노드·카드가 있는 팀원·리더 카드가 없는 팀원은 두고, 사용자가 제거한 카드의 팀원은 닫는다', async () => {
+  const opens: any[][] = [], hostCalls: unknown[][] = [];
+  const store: Record<string, any> = { owners: { lead: 'kLead' }, cards: { has: 'card-has' } };
+  let onMsg: (m: any, from: any) => void = () => {}, onRemoved: (ev: any) => void = () => {};
+  const noop = () => {};
+  const now = 1_000_000;
+  const rows = [
+    { id: 'lead', createdAt: 1, parent: null },
+    { id: 'lost', createdAt: now - 60e3, parent: { id: 'lead', kind: 'child' } },
+    { id: 'young', createdAt: now - 1e3, parent: { id: 'lead', kind: 'child' } },
+    { id: 'node', createdAt: now - 60e3, parent: { id: 'lead', kind: 'child' }, flowNode: 'review' },
+    { id: 'has', createdAt: now - 60e3, parent: { id: 'lead', kind: 'child' } },
+    { id: 'orphan', createdAt: now - 60e3, parent: { id: 'nocard', kind: 'child' } },
+  ];
+  const api = {
+    main: { call: async (_: string, method: string, ...a: unknown[]) => { hostCalls.push([method, ...a]); return method === 'sidebar' ? { now, rows } : method === 'adopt' ? true : []; } },
+    notify: noop, storage: { get: async (k: string) => store[k], set: async (k: string, v: unknown) => { store[k] = v; } }, expose: noop,
+    sidebar: { register: noop, setBadge: noop }, events: { on: (_: unknown, cb: typeof onRemoved) => { onRemoved = cb; } }, commands: { register: noop },
+    services: { list: async () => [] },
+    views: { open: async (...a: unknown[]) => { opens.push(a); }, post: noop, onMessage: (cb: typeof onMsg) => { onMsg = cb; }, active: () => null },
+  };
+  (rendererMod.default ?? rendererMod).activate(api);
+  await tick();
+  assert.equal(opens.length, 0, '리더 카드가 아직 이 창에 없다');
+  onMsg({ type: 'tab', key: 'kLead' }, { tabId: 'tLead' });
+  onMsg({ type: 'count' }, { tabId: 'tLead' });
+  await tick();
+  assert.deepEqual(opens.map((o) => [o[1].id, o[2].opener, o[2].child]), [['lost', 'tLead', true]]);
+  assert.ok(hostCalls.some((c) => c[0] === 'want' && c[1] === 'lost'));
+  // 카드 화면이 세션 id 를 알리면 기록한다 — 그 뒤로는 다시 열지 않는다
+  onMsg({ type: 'known', id: 'lost', key: 'kLost', owner: 'card-lost' }, { tabId: 'tLost' });
+  await tick();
+  assert.equal(store.cards.lost, 'card-lost'); assert.equal(store.owners.lost, 'kLost');
+  onMsg({ type: 'count' }, { tabId: 'tLead' });
+  await tick();
+  assert.equal(opens.length, 1);
+  // 사용자가 카드를 제거 — 그 세션을 닫으라고 main 에, 기록은 지운다. 교체(replaced)로 사라진 카드는 닫지 않는다
+  onRemoved({ kind: 'card.removed', card: 'card-lost', pluginId: 'slcode', reason: 'close' });
+  onRemoved({ kind: 'card.removed', card: 'card-has', pluginId: 'slcode', reason: 'replaced' });
+  await tick();
+  assert.deepEqual(hostCalls.filter((c) => c[0] === 'closeTeammate'), [['closeTeammate', 'lost']]);
+  assert.equal(store.cards.lost, undefined); assert.equal(store.cards.has, 'card-has');
 });
 
 // ---- 승인 요청은 카드 알림으로만 (사용자 2026-10-24) — main 은 승인 알림을 받지도 띄우지도 않는다

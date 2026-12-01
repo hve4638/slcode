@@ -206,6 +206,31 @@ export function activate(api) {
     }
     return { now, rows: rows.map((r) => ({ ...r, git: gitCache.get(r.cwd)?.info ?? null })) };
   }
+  /** 카드가 스스로 다시 붙기 전에 묻는다 (ticket slcode-flow-superlite-robustness, 사용자 2026-12-01) — 그 세션이 일부러 닫혔으면(꺼져 있고 마지막 종료가
+   *  closed by client: land 한 팀원의 slcode close, 리더가 닫은 팀원, 사용자의 닫기) {title}, 아니면 null. 카드는 그런 세션을 다시 띄우지 않고 닫힌 카드로 보인다 —
+   *  창을 새로 고치거나 다시 열 때 land 한 팀원이 되살아났다. 닫힌 뒤에 누가 그 카드를 열라고 했으면(want — `slcode resume <id>`, 사이드바) 띄운다.
+   *  새로고침 때 카드가 한꺼번에 물으므로 목록은 1초 동안 함께 쓴다 */
+  let allRows = null;
+  const wantedAt = new Map(); // 세션 id → 카드를 열라고 한 시각 (이 머신의 시계 — closedAt 과 견준다)
+  function want(id) { wantedAt.set(id, Date.now()); }
+  async function closedByClient(id) {
+    allRows ??= list(true).finally(() => setTimeout(() => { allRows = null; }, 1000));
+    const row = (await allRows).find((s) => s.id === id);
+    return row && !row.live && row.exit === 'closed by client' && !(wantedAt.get(id) > (row.closedAt ?? 0)) ? { title: row.title } : null;
+  }
+  /** 팀원 카드를 사용자가 제거했다 (같은 ticket) — 팀원 세션은 리더 core 의 자식이고 카드의 서비스는 중계뿐이라 카드가 사라져도 세션이 돌았다. 부모가 있는
+   *  살아 있는 세션이면 닫는다(사이드바 강제 종료와 같은 close --force). 부모 없는 세션은 서비스가 소유자라 superlite 가 끝내거나, 보기만 하는 카드라 그대로 둔다 */
+  async function closeTeammate(id) {
+    if ((await list(false)).find((s) => s.id === id)?.parent) await forceClose(id);
+  }
+  /** 카드 없는 팀원의 카드를 누가 열지 (같은 ticket) — 먼저 물은 쪽 하나만(창의 adopt, team new 의 slcode.resume --parent). 30초 안에 카드가 뜨면 storage 'cards' 에 남아 다시 묻지 않는다 */
+  const adopted = new Map();
+  function adopt(id) {
+    const now = Date.now();
+    if (now - (adopted.get(id) ?? 0) < 30e3) return false;
+    adopted.set(id, now);
+    return true;
+  }
   /** 이 머신의 slcode 카드 서비스 전부 — owner(카드 id)와 root(그 카드를 띄운 superlite 세션의 워크스페이스 폴더). 창 쪽 services.list 는
    *  활성 세션의 것만 주므로, 다른 superlite 세션 탭의 카드를 알려면 여기서 (ticket slcode-sidebar-orca, 사용자 2026-10-28) */
   const cards = async () => (await api.services.list()).filter((s) => s.service === 'session' && s.owner).map((s) => ({ owner: s.owner, root: s.root }));
@@ -297,7 +322,7 @@ export function activate(api) {
   const waits = new Map();
 
   api.expose('host', {
-    command, list, sidebar, cards, closed, forceClose, checkUpdate, startPage, startList, startCall, discard,
+    command, list, sidebar, cards, closed, forceClose, want, closedByClient, closeTeammate, adopt, checkUpdate, startPage, startList, startCall, discard,
     started(key, id) { const w = waits.get(key); if (w) { waits.delete(key); w.resolve(id); } },
     failed(key, reason) { const w = waits.get(key); if (w) { waits.delete(key); w.reject(new Error(String(reason))); } },
   });
@@ -336,6 +361,8 @@ export function activate(api) {
   // resume 카드로. --id 가 없으면 그 폴더의 꺼진 세션을 고르는 카드. 기동을 기다리지 않는다. --parent 는 team new 가 넘기는 리더 세션 — 카드를 리더 카드 아래에 묶는다
   api.verbs.handle('slcode.resume', async (a, ctx) => {
     const w = await windowFor(ctx.tmux);
+    // --parent(team new) 는 adopt 와 같은 표로 고른다 — 카드 없는 팀원을 창이 먼저 열었으면 또 열지 않고, 여기서 열었으면 창이 30초 동안 또 열지 않는다
+    if (a.id && a.parent && !adopt(a.id)) return a.id;
     if (a.id) { await w.call(CARDS, 'open', { id: a.id, tmux: ctx.tmux, ...(a.parent ? { parent: a.parent } : {}) }); return a.id; }
     await w.call(CARDS, 'open', { pick: a.cwd ?? ctx.cwd, tmux: ctx.tmux });
   });
