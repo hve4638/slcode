@@ -43,7 +43,7 @@ test('codex: session.setPlugins 는 이 세션만 플러그인을 켜고 끄고,
   /** setPlugins 를 보낸 연결을 다시 뜰 때까지 붙든다 — 요청한 쪽이 끊으면 core 는 교체를 거둔다(meta 는 남아 다음 기동부터) */
   const setAndWait = async (sock: string, id: string, plugins: Record<string, boolean | null>, f: (p: any) => boolean) => {
     const c = await connectSession(sock);
-    try { await c.request('session.attach', { id }); assert.deepEqual(await c.request('session.setPlugins', { id, plugins }), { ok: true, replace: true }); return await until(sock, id, f); } finally { c.close(); }
+    try { await c.request('session.attach', { id }); assert.deepEqual(await c.request('session.setConfig', { id, plugins }), { ok: true, replace: true }); return await until(sock, id, f); } finally { c.close(); }
   };
   let id = '';
   try {
@@ -57,14 +57,31 @@ test('codex: session.setPlugins 는 이 세션만 플러그인을 켜고 끄고,
       assert.deepEqual([p.off, p.own, p.profileOff], [['beta'], { alpha: true, beta: false }, []]);
       assert.deepEqual(EventLog.open(corePaths(dir).sessionsDir, id)!.meta.agentPlugins, { alpha: { on: true }, beta: { on: false } });
       // 실린 것이 그대로면 값만 남고 다시 뜨지 않는다
-      assert.deepEqual(await call(h.sock, id, 'session.setPlugins', { plugins: { alpha: null } }), { ok: true, replace: false });
+      assert.deepEqual(await call(h.sock, id, 'session.setConfig', { plugins: { alpha: null } }), { ok: true, replace: false });
       p = await call(h.sock, id, 'session.plugins');
       assert.deepEqual([loaded(p), p.own], ['alpha', { beta: false }]);
+      // later 면 실을 것이 달라져도 다시 뜨지 않는다 — 값만 남아 다음 기동부터 (사용자 2026-12-02)
+      assert.deepEqual(await call(h.sock, id, 'session.setConfig', { plugins: { alpha: false }, later: true }), { ok: true, replace: false });
+      p = await call(h.sock, id, 'session.plugins');
+      assert.deepEqual([loaded(p), p.own, p.plugins[0].current], ['alpha', { alpha: false, beta: false }, null]);
+      // 저장해 둔 값을 later 없이 다시 보내면 실린 것과 달라 바로 다시 뜬다 — 창의 '!' 가 적용을 기다리던 것을 이렇게 적용한다
+      p = await setAndWait(h.sock, id, { alpha: false }, (x) => loaded(x) === '');
+      p = await setAndWait(h.sock, id, { alpha: null }, (x) => loaded(x) === 'alpha');
       // 하나라도 틀리면 아무것도 바꾸지 않는다
-      await assert.rejects(call(h.sock, id, 'session.setPlugins', { plugins: { alpha: false, nope: true } }), /no agent plugin nope/);
-      await assert.rejects(call(h.sock, id, 'session.setPlugins', { plugins: { alpha: 'yes' } }), /on must be/);
-      await assert.rejects(call(h.sock, id, 'session.setPlugins', { plugins: {} }), /plugins required/);
+      await assert.rejects(call(h.sock, id, 'session.setConfig', { plugins: { alpha: false, nope: true } }), /no agent plugin nope/);
+      await assert.rejects(call(h.sock, id, 'session.setConfig', { plugins: { alpha: 'yes' } }), /on must be/);
+      await assert.rejects(call(h.sock, id, 'session.setConfig', { plugins: {} }), /plugins or units required/);
       assert.deepEqual((await call(h.sock, id, 'session.plugins')).own, { beta: false });
+      // 세션 구성 항목 (사용자 2026-12-02) — Codex 세션은 slcode.* 만 듣는다. later 면 적용 대기(saved)로 남고, 같은 값을 later 없이 보내면 다시 뜬다
+      let u = await call(h.sock, id, 'session.units');
+      assert.deepEqual([u.units['slcode.display'], u.units['claude.git'], u.saved, u.own], [true, undefined, {}, {}]);
+      assert.deepEqual(await call(h.sock, id, 'session.setConfig', { units: { 'slcode.display': false, 'claude.git': false }, later: true }), { ok: true, replace: false });
+      u = await call(h.sock, id, 'session.units');
+      assert.deepEqual([u.units['slcode.display'], u.saved, u.own], [true, { 'slcode.display': false }, { 'slcode.display': false, 'claude.git': false }]);
+      await assert.rejects(call(h.sock, id, 'session.setConfig', { units: { 'claude.nope': false } }), /unknown item: claude.nope/);
+      assert.deepEqual(await call(h.sock, id, 'session.setConfig', { units: { 'slcode.display': null, 'claude.git': null } }), { ok: true, replace: false });
+      u = await call(h.sock, id, 'session.units');
+      assert.deepEqual([u.saved, u.own], [{}, {}]);
     } finally { await h.close('test'); }
     // resume 도 이 세션의 선택을 쓴다
     const r = await serveSession({ dir, cwd: work, resume: id, web: false });

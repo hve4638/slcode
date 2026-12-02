@@ -27,6 +27,8 @@ export type CodexOptions = {
   instructions?: string;
   /** 팀 지시 (prompt.familyPrompt, ticket slcode-team-agent) — SLCODE_PROMPT 바로 뒤에 */
   family?: string;
+  /** slcode 고정 지시 — 세션 구성에서 끈 절을 뺀 것 (ticket slcode-session-config-session-tab 2차). 없으면 SLCODE_PROMPT 그대로 */
+  slcode?: string;
 };
 
 /** Codex 는 비용을 주지 않는다 — 공식 가격표(USD / 1M 토큰: 입력·캐시 입력·출력, developers.openai.com 2026-11-29 대조, gpt-5.6-sol 은 2026-11-30 할인 종료 뒤의 정가: ticket slcode-codex-price-after-discount)로 추정한다.
@@ -235,7 +237,7 @@ export class CodexSession extends AgentSession {
         try { await this.request('skills/extraRoots/set', { extraRoots: this.opts.skillRoots }); }
         catch (e) { this.notice(`에이전트 플러그인 skill 을 싣지 못했습니다: ${(e as Error).message}`); }
       }
-      const developerInstructions = [SLCODE_PROMPT, this.opts.family, this.opts.instructions?.trim()].filter(Boolean).join('\n\n');
+      const developerInstructions = [this.opts.slcode ?? SLCODE_PROMPT, this.opts.family, this.opts.instructions?.trim()].filter(Boolean).join('\n\n');
       const pol = policyOf(this.mode);
       const base = { cwd: this.cwd, approvalPolicy: pol.approvalPolicy, approvalsReviewer: pol.approvalsReviewer, sandbox: sandboxModeOf(this.mode), ...(this.model ? { model: this.model } : {}) };
       let r: any = null;

@@ -38,10 +38,12 @@ export function ctxSplit(t, memory = false) {
   let fence = false;
   paras.forEach((para, k) => {
     const first = para.split('\n')[0], cur = out.at(-1);
+    // git 상태(# gitStatus)는 'Status:'·'Recent commits:' 문단까지 한 줄로 — 통째로 켜고 끄는 조각이다 (세션 구성 프롬프트 탭의 스위치, 사용자 2026-12-01)
+    const git = /^# gitStatus$/m.test(para);
     const head = !fence && (/^# \S/.test(first) || (cur?.mcp && /^## \S/.test(first))
-      || (/:$/.test(first) && !(cur && cur.lines.length === 1 && /^#[^\n]*$/.test(cur.lines[0])))
+      || (/:$/.test(first) && !cur?.git && !(cur && cur.lines.length === 1 && /^#[^\n]*$/.test(cur.lines[0])))
       || (k === paras.length - 1 && !para.includes('\n') && cur));
-    if (head || !cur) out.push({ nm: /^## /.test(first) && cur?.mcp ? `MCP 안내: ${first.slice(3).trim()}` : name(first), lines: [para], mcp: /^# MCP Server Instructions/.test(first) || (cur?.mcp && /^## /.test(first)), server: /^## /.test(first) && cur?.mcp ? first.slice(3).trim() : null });
+    if (head || !cur) out.push({ nm: /^## /.test(first) && cur?.mcp ? `MCP 안내: ${first.slice(3).trim()}` : git ? 'git 상태' : name(first), git, lines: [para], mcp: /^# MCP Server Instructions/.test(first) || (cur?.mcp && /^## /.test(first)), server: /^## /.test(first) && cur?.mcp ? first.slice(3).trim() : null });
     else cur.lines.push(para);
     for (const l of para.split('\n')) if (/^```/.test(l)) fence = !fence;
   });
@@ -75,7 +77,7 @@ export function codexName(t) {
 export const blockLabel = (b, vendor) => ({ vendor: `${vendorTag(vendor)} 기본`, prompt: `프로필 프롬프트 ${b.name ?? ''}${b.version ? ` v${b.version}` : ''}`, slcode: 'slcode 지시', team: '팀 지시', plugin: '에이전트 플러그인 지시문' }[b.source] ?? b.source);
 export const blockTag = (b, vendor) => ({ vendor: vendorTag(vendor), prompt: '프로필', slcode: 'slcode', team: 'slcode', plugin: '에이전트 플러그인' }[b.source]);
 
-/** 조각 하나를 맨 윗단 머리글(# …, 코드 울타리 안은 빼고)마다 한 줄로 — 첫 머리글 앞의 글은 머리글이 있으면 '첫머리', 없으면 조각 이름 */
+/** 조각 하나를 맨 윗단 머리글(# …, 코드 울타리 안은 빼고)마다 한 줄로 — 첫 머리글 앞의 글은 머리글이 있으면 '첫머리', 없으면 조각 이름. head 는 머리글로 시작하는 줄(고정한 글에서 뺄 수 있는 절, core units.dropSections) */
 export function splitHeads(b, vendor) {
   if (b.text == null) return [{ nm: blockLabel(b, vendor), text: null }];
   const parts = [{ nm: null, lines: [] }];
@@ -85,7 +87,7 @@ export function splitHeads(b, vendor) {
     else if (!fence && /^# \S/.test(l)) parts.push({ nm: l.slice(2).trim(), lines: [] });
     parts.at(-1).lines.push(l);
   }
-  return parts.map((x) => ({ nm: x.nm ?? (parts.length > 1 ? '첫머리' : SYS_NAMES.find(([re]) => re.test(b.text.trimStart()))?.[1] ?? blockLabel(b, vendor)), text: x.lines.join('\n').replace(/^\n+|\n+$/g, '') })).filter((x) => x.text.trim());
+  return parts.map((x) => ({ nm: x.nm ?? (parts.length > 1 ? '첫머리' : SYS_NAMES.find(([re]) => re.test(b.text.trimStart()))?.[1] ?? blockLabel(b, vendor)), head: x.nm != null, text: x.lines.join('\n').replace(/^\n+|\n+$/g, '') })).filter((x) => x.text.trim());
 }
 
 /** 요청에 실린 글 하나에서 core 가 출처를 정한 조각(promptPreview 의 blocks 중 벤더가 아닌 것)을 찾아 자른다 — 나머지는 벤더 글.

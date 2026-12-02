@@ -513,7 +513,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   el.append(act.dialog);
   // 세션 구성 (ticket slcode-sidebar-revamp) — 사이드바의 한 줄로 여는 창. 모델을 바꾸면 system prompt 를 다시 받는다
   const pv = previewDialog(h, rpc, () => ({ id: current, ready, vendor: info?.vendor ?? ready?.vendor, key: `${current}|${modelKey}`,
-    mcp: mcpList(), agentPlugins: plugs?.plugins.map((p) => p.name) ?? [], translator: opts.translator, copyBtn: (text) => iconBtn('copy', '복사', copyOf(text)), parts: { prompt: promptPart, plugins: plugPart, mcp: mcpPart }, session: sessionView, act: { savePlugins, reloadPlugins } }));
+    mcp: mcpList(), agentPlugins: plugs?.plugins.map((p) => p.name) ?? [], translator: opts.translator, copyBtn: (text) => iconBtn('copy', '복사', copyOf(text)), parts: { prompt: promptPart, plugins: plugPart, mcp: mcpPart }, session: sessionView, act: { saveConfig } }));
   el.append(pv.dialog);
   let family = null, refused = null; // 같은 가족의 세션(serve.sessions), 주소가 가리켰지만 열지 못한 세션
   let current = null, lastSeq = 0, curSeq = 0, replaying = false, info = null, ready = null, connected = false, exitNote = null;
@@ -545,10 +545,11 @@ export function mountAgentFront(root, transport, opts = {}) {
   let plugs = null, plugBusy = false; // plugs: session.plugins 결과
   // system prompt (ticket slcode-prompt-library) — 같이 묻는다. Codex·옛 core 는 거절하므로 칸을 보이지 않는다
   let sysp = null; // session.systemPrompt 결과
+  let units = null; // session.units — 세션 구성 항목마다 지금 켜져 있는가·저장만 해 둔 값·이 세션만 바꾼 것 (ticket slcode-session-config-session-tab 2차)
   async function loadPlugins() {
     if (!current) return;
     const id = current;
-    [plugs, sysp] = await Promise.all([rpc('session.plugins', { id }).catch(() => null), rpc('session.systemPrompt', { id }).catch(() => null)]);
+    [plugs, sysp, units] = await Promise.all([rpc('session.plugins', { id }).catch(() => null), rpc('session.systemPrompt', { id }).catch(() => null), rpc('session.units', { id }).catch(() => null)]);
     renderSide();
   }
   // 이 세션의 system prompt 바꾸기 — 새 판으로 올리거나 다른 프롬프트로. core 가 턴이 끝난 뒤 다시 뜬다(core.replaced). 그때까지 기다린다고 보인다
@@ -566,14 +567,15 @@ export function mountAgentFront(root, transport, opts = {}) {
     catch (e) { push(h('div', { class: 'meta err' }, e.message)); }
     plugBusy = false; loadPlugins();
   }
-  // 이 세션만 에이전트 플러그인 켜고 끄기 (ticket slcode-session-config-session-tab) — 세션 구성 창의 '저장' 이 바꾼 것을 한 번에 보낸다(사용자 2026-11-30: 바로 반영하지 않는다).
-  // 실을 것이 바뀌면 core 가 턴이 끝난 뒤 다시 뜬다(core.replaced). 새 목록을 받을 때까지 plugSaving
+  // 이 세션만 에이전트 플러그인·세션 구성 항목 바꾸기 (ticket slcode-session-config-session-tab) — 세션 구성 창의 '저장' 이 바꾼 것을 한 번에 보낸다(사용자 2026-11-30: 바로 반영하지 않는다).
+  // 실을 것이 바뀌면 core 가 턴이 끝난 뒤 다시 뜬다(core.replaced). 새 목록을 받을 때까지 plugSaving. later 면 값만 남긴다('저장', 사용자 2026-12-02)
   let plugSaving = false;
-  async function savePlugins(plugins) {
+  async function saveConfig({ plugins = {}, units: set = {} }, later = false) {
     if (plugSaving || !current) return false;
     plugSaving = true; renderSide();
     try {
-      if (!(await rpc('session.setPlugins', { id: current, plugins })).replace) { await loadPlugins(); plugSaving = false; renderSide(); } // 실을 것이 같으면 값만 남는다
+      const p = { id: current, ...(Object.keys(plugins).length ? { plugins } : {}), ...(Object.keys(set).length ? { units: set } : {}), ...(later ? { later: true } : {}) };
+      if (!(await rpc('session.setConfig', p)).replace) { await loadPlugins(); plugSaving = false; renderSide(); } // 실을 것이 같으면 값만 남는다
       return true;
     } catch (e) { plugSaving = false; push(h('div', { class: 'meta err' }, e.message)); renderSide(); return false; }
   }
@@ -589,10 +591,10 @@ export function mountAgentFront(root, transport, opts = {}) {
       // 프롬프트 — sysp 가 없으면(Codex·Antigravity) 벤더 기본. 이 세션에서 고친 것은 아직 없다(slcode-session-config-toggle 이 더할 자리)
       prompt: sysp ? { name: sysp.current?.name ?? null, version: sysp.current?.version ?? null, latest: sysp.latest, failed: sysp.failed } : null,
       plugins: plugs ? [
-        ...plugs.plugins.map((p) => row(p.name, { version: p.version, on: true, stale: p.current !== p.build, gone: p.current == null })),
+        ...plugs.plugins.map((p) => row(p.name, { version: p.version, on: p.current != null, stale: p.current !== p.build, gone: p.current == null })),
         ...plugs.added.map((n) => row(n, { on: true, later: true })),
         ...(plugs.off ?? []).map((n) => row(n, { on: false }))] : null,
-      saving: plugSaving, running: info?.state === 'running', reloading: plugBusy || plugs?.pending,
+      units: units?.units ?? null, unitsSaved: units?.saved ?? {}, unitsOwn: units?.own ?? {}, saving: plugSaving, running: info?.state === 'running',
     };
   }
   const LATER = { instructions: '지시문', env: 'env', 'session.json': 'session.json', mcp: 'MCP', bin: 'bin', installed: '새로 설치함' };
@@ -1938,10 +1940,10 @@ export function mountAgentFront(root, transport, opts = {}) {
         idRow(logo(vendor ?? 'claude'), info?.vendorSessionId ?? ready?.vendorSessionId, vendor === 'codex' ? 'Codex thread id' : vendor === 'antigravity' ? 'Antigravity 대화 id' : 'Claude Code 세션 id'),
         profile ? row(icon('layers'), h('span', { class: 'v' }, `프로필 ${profile}`)) : null,
         ...pend.map(([, c]) => go('warn', 'hand', `승인 대기 · ${c._mark.querySelector('.kind').textContent} · ${c._mark.querySelector('.what').textContent}`, () => showDock(c))),
-        failed.length ? go('err', 'triangleAlert', `MCP ${failed.map((m) => m.name).join(', ')} 실패`, () => pv.open('feat', `t${failed[0].name}`)) : null,
+        failed.length ? go('err', 'triangleAlert', `MCP ${failed.map((m) => m.name).join(', ')} 실패`, () => pv.open('tool', `t${failed[0].name}`)) : null,
         cur && sysp.failed ? go('err', 'triangleAlert', `system prompt ${cur.name} 적용 못 함`, () => pv.open('prompt', 'sp')) : null,
         newer ? go('warn', 'info', `system prompt ${cur.name} 새 판`, () => pv.open('prompt', 'sp')) : null,
-        plugs?.plugins.some((p) => p.current !== p.build) ? go('warn', 'info', '에이전트 플러그인 설정 바뀜', () => pv.open('feat', `g${plugs.plugins.find((p) => p.current !== p.build).name}`)) : null),
+        plugs?.plugins.some((p) => p.current !== p.build) ? go('warn', 'info', '에이전트 플러그인 설정 바뀜', () => pv.open('plug', `g${plugs.plugins.find((p) => p.current !== p.build).name}`)) : null),
       h('hr'),
       // 활동 기록 (ticket slcode-activity-state) — 칸 안은 activity.js 가 따로 다시 그린다
       h('div', { class: 'act-sec' }, h('div', { class: 'sh' }, h('h4', {}, '활동 기록'), act.more), act.body),

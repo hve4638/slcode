@@ -147,6 +147,8 @@ export type HistorySummary = { turns: number; usage: Usage; costUsd: number | nu
 
 /** system prompt 조각 (session.promptPreview) — vendor: 벤더가 넣은 글, prompt: 프로필이 고른 system prompt(name·version), slcode: slcode 고정 지시, team: 팀 지시, plugin: 에이전트 플러그인 지시문 */
 export type PreviewBlock = { source: 'vendor' | 'prompt' | 'slcode' | 'team' | 'plugin'; text: string | null; name?: string; version?: number };
+/** 프롬프트 칸 항목이 넣는 글 한 조각 (session.unitEffect) — where 는 들어가는 곳: 'system'(system prompt), 'tool:<이름>'(도구 설명), 'context'(첫 사용자 메시지에 붙은 글) */
+export type UnitPiece = { where: string; text: string };
 /** 훅 한 줄 (session.sources) — source 는 실린 곳(설정 파일 user·project·local, Claude Code 플러그인, slcode 에이전트 플러그인), name 은 플러그인 이름. what 은 명령·프롬프트·URL, 에이전트 플러그인 js 훅은 'js' */
 export type PreviewHook = { event: string; matcher: string | null; what: string; source: 'user' | 'project' | 'local' | 'plugin' | 'agent'; name: string | null };
 /** 기능이 실린 곳 (세션 구성 창) — builtin: Claude Code 안, user·project·local: 그 설정 범위, managed: 관리 정책, plugin: Claude Code 플러그인, agent: slcode 에이전트 플러그인,
@@ -349,10 +351,11 @@ export type Methods = {
    *  지금 턴이 끝나기를 기다리는 중, profile 은 시작 프로필 이름(ticket slcode-session-profile). Claude·Codex 세션 */
   /** off 는 설치했지만 지금 설정으로 싣지 않고 실려 있지도 않은 것, own 은 이 세션만의 켜짐·꺼짐(meta.agentPlugins.<이름>.on — 없으면 프로필을 따른다, ticket slcode-session-config-session-tab), profileOff 는 이 세션의 선택이 없으면 프로필이 싣지 않을 것, builtin 은 slcode 에 든 내장 플러그인 이름(ticket slcode-builtin-orchestrate) */
   'session.plugins': { params: { id: string }; result: { profile: string; plugins: AgentPluginState[]; added: string[]; off: string[]; own: Record<string, boolean>; profileOff: string[]; builtin: string[]; pending: boolean } };
-  /** 이 세션만 에이전트 플러그인을 켜고 끈다 — 이름 → true·false, null 은 프로필대로. 세션 구성 창의 '저장' 한 번에 여러 개를 보낸다. 실을 것이 달라지면 지금 턴이 끝난 뒤
-   *  같은 대화로 core 를 다시 띄운다(core.replaced, 지시문까지 다음 턴부터). replace 는 core 가 다시 뜨는가(이미 기다리던 교체 포함). 없는 플러그인·ACP 세션은 bad_request
+  /** 이 세션만 에이전트 플러그인(plugins: 이름 → 싣기)과 세션 구성 항목(units: 키 → 켬, units.ts)을 바꾼다 — true·false, null 은 프로필대로. 세션 구성 창의 '저장' 한 번에 여러 개를 보낸다.
+   *  실을 것이 달라지면 지금 턴이 끝난 뒤 같은 대화로 core 를 다시 띄운다(core.replaced, 지시문까지 다음 턴부터). replace 는 core 가 다시 뜨는가(이미 기다리던 교체 포함).
+   *  없는 플러그인·모르는 키, ACP 세션의 plugins 는 bad_request. later 면 값만 남기고 다시 띄우지 않는다 — 다음 기동부터 (사용자 2026-12-02)
    *  (ticket slcode-session-config-session-tab) */
-  'session.setPlugins': { params: { id: string; plugins: Record<string, boolean | null> }; result: { ok: true; replace: boolean } };
+  'session.setConfig': { params: { id: string; plugins?: Record<string, boolean | null>; units?: Record<string, boolean | null>; later?: boolean }; result: { ok: true; replace: boolean } };
   /** 이 세션의 system prompt (ticket slcode-prompt-library) — current 는 쓰는 프롬프트와 판(null 은 벤더 기본), latest 는 그 프롬프트의 최신 판(지워졌으면 null),
    *  failed 는 기동 때 적용하지 못한 사유(벤더 기본으로 떴다), prompts 는 고를 수 있는 것. Claude 세션만 — Codex 는 bad_request */
   'session.systemPrompt': { params: { id: string }; result: { current: { name: string; version: number } | null; latest: number | null; failed: string | null; prompts: { name: string; latest: number }[] } };
@@ -360,6 +363,11 @@ export type Methods = {
    *  (실행·모델마다 한 번, 몇 초 걸린다), Codex 는 벤더 기본 글을 알 수 없어 그 자리가 text null 이고 slcode 가 넣는 글만.
    *  context 는 같은 요청의 messages 에 Claude Code 가 붙인 글(system-reminder·system 역할 메시지 — CLAUDE.md·output style·MCP 안내·스킬 목록 등) 원문, 보낸 순서대로. Codex 는 빈 목록 */
   'session.promptPreview': { params: { id: string }; result: { blocks: PreviewBlock[]; context: string[] } };
+  /** 세션 구성 항목마다 이 실행에서 켜져 있는가 (ticket slcode-session-config-session-tab 2차) — 이 세션의 하네스에 듣는 것만, 글을 받지 않는다. 줄 하나가 항목인 것(claude.skill:<이름> 등)은 적힌 것만.
+   *  saved 는 지금 meta·프로필로 다시 띄우면 달라질 값(저장만 해 둔 것 — 적용 대기), own 은 이 세션만 바꾼 것(meta.units) */
+  'session.units': { params: { id: string }; result: { units: Record<string, boolean>; saved: Record<string, boolean>; own: Record<string, boolean> } };
+  /** 프롬프트 칸 항목 하나의 영향 (ticket slcode-session-config-session-tab 2차) — on: 켜졌을 때만, off: 꺼졌을 때만 들어가는 글, now: 지금 켜져 있는가 */
+  'session.unitEffect': { params: { id: string; unit: string }; result: { now: boolean; on: UnitPiece[]; off: UnitPiece[] } };
   /** 이 세션에 실린 것의 출처 (ticket slcode-sidebar-revamp) — 훅(설정 파일·플러그인·에이전트 플러그인 js 훅을 core 가 읽는다), 스킬·서브에이전트·지시 파일(Claude Code 가 준다, 벤더가 안 떠 있으면 빈 목록),
    *  styles 는 사용자·프로젝트 설정 폴더의 output style 파일(core 가 읽는다).
    *  Codex 는 supported false */

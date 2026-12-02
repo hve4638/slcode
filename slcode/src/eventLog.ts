@@ -38,8 +38,10 @@ export type SessionMeta = {
   /** inspect 모드 (session.setInspect) — Claude 벤더의 API 호출 원본을 inspect/ 에 남긴다 */
   inspect?: boolean;
   /** 에이전트 플러그인의 세션 단위 설정 값 — 플러그인 이름별 {parts, options, on}. 기본 설정·프로필 위에 덮는다 (parts·options 는 자리만 — 채우는 명령·화면은 아직 없다).
-   *  on 은 이 세션만의 싣기(session.setPlugins, ticket slcode-session-config-session-tab) — 있으면 프로필보다 우선, 없으면 프로필을 따른다 */
+   *  on 은 이 세션만의 싣기(session.setConfig, ticket slcode-session-config-session-tab) — 있으면 프로필보다 우선, 없으면 프로필을 따른다 */
   agentPlugins?: Record<string, { parts?: Record<string, boolean>; options?: Record<string, boolean | string | number>; on?: boolean } | undefined>;
+  /** 이 세션만 바꾼 세션 구성 항목 (session.setConfig, ticket slcode-session-config-session-tab 2차, 사용자 2026-12-02) — 키는 units.ts. 없는 키는 프로필을 따른다 */
+  units?: Record<string, boolean>;
   /** custom provider id (ticket slcode-custom-provider) — vendor 는 그 프로바이더의 엔진. 띄울 때마다 providers.json 의 지금 값을 읽고, 없으면 열지 않는다 */
   provider?: string;
   /** 세션 시작 프로필 이름 (ticket slcode-session-profile) — 없으면 default. 띄울 때마다(resume 포함) 그 프로필의 지금 값을 읽는다 */

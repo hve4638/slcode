@@ -395,7 +395,7 @@ test('웹: 출력 창은 끝 조각만 받고 위로 올리면 앞부분을 더 
   }
 });
 
-test('웹: 사이드바는 고정 글 줄·활동 기록·"세션 구성" 한 줄이고, 그 창은 세션|프롬프트|AGENTS.md(CLAUDE.md)|기능 탭에 출처를 달고, 스킬은 하위 파일과 원문을, 출처를 누르면 그 출처만 보인다 (ticket slcode-sidebar-revamp, 사용자 2026-11-26)', { skip: !chrome && 'chrome 없음', timeout: 120000 }, async (t) => {
+test('웹: 사이드바는 고정 글 줄·활동 기록·"세션 구성" 한 줄이고, 그 창은 세션|프롬프트|AGENTS.md(CLAUDE.md)|도구|스킬|플러그인|고급 설정 탭에 출처를 달고, 스킬은 하위 파일과 원문을, 출처를 누르면 그 출처만 보인다 (ticket slcode-sidebar-revamp, 사용자 2026-11-26)', { skip: !chrome && 'chrome 없음', timeout: 120000 }, async (t) => {
   const b = await openChrome(chrome!).catch((e: Error) => e);
   if (b instanceof Error) { t.skip(b.message); return; }
   const api = await fakeApi();
@@ -422,17 +422,77 @@ test('웹: 사이드바는 고정 글 줄·활동 기록·"세션 구성" 한 �
     await b.ev(`document.querySelector('.side .open-pv').click()`);
     const rows = `[...document.querySelectorAll('.pvl .it')].map((x) => [x.querySelector('.nm').textContent, x.querySelector('.tag')?.textContent ?? null])`;
     const row = (nm: string) => `[...document.querySelectorAll('.pvl .it')].find((x) => x.querySelector('.nm').textContent === ${JSON.stringify(nm)})`;
-    assert.deepEqual(await b.ev(`[document.querySelector('dialog.pvd').open, [...document.querySelectorAll('.pvd .tabs button')].map((x) => [x.textContent, x.getAttribute('aria-current')])]`), [true, [['세션', 'true'], ['프롬프트', 'false'], ['AGENTS.md', 'false'], ['기능', 'false']]]);
-    // 세션 탭이 먼저 — 목록 없이 한 칸에 모델·프롬프트·(에이전트 플러그인)·그 밖 (ticket slcode-session-config-session-tab)
-    await b.until(`document.querySelector('.pvc').classList.contains('one') && [...document.querySelectorAll('.pvb section.sx h3')].map((x) => x.textContent).join('|').startsWith('모델|프롬프트|')`, '세션 탭');
-    assert.match(await b.ev(`document.querySelector('.pvb').innerText`) as string, /하네스\s+Claude Code[\s\S]*기본 시스템 프롬프트\s+Claude Code 기본[\s\S]*그 밖[\s\S]*세션 id/);
+    assert.deepEqual(await b.ev(`[document.querySelector('dialog.pvd').open, [...document.querySelectorAll('.pvd .tabs button')].map((x) => [x.textContent, x.getAttribute('aria-current')])]`), [true, [['세션', 'true'], ['프롬프트', 'false'], ['AGENTS.md', 'false'], ['도구', 'false'], ['스킬', 'false'], ['플러그인', 'false'], ['고급 설정', 'false']]]);
+    // 세션 탭이 먼저 — 목록 없이 한 칸에 지금 상태만(모델·프로필·권한 모드·작업 폴더·프롬프트·세션 id), 켜고 끄는 것은 없다 (ticket slcode-session-config-session-tab, 사용자 2026-12-01)
+    await b.until(`document.querySelector('.pvc').classList.contains('one') && /세션 id/.test(document.querySelector('.pvb .sxl')?.innerText ?? '')`, '세션 탭');
+    assert.match(await b.ev(`document.querySelector('.pvb .sxl').innerText`) as string, /모델\s+Claude Code[\s\S]*프롬프트\s+Claude Code 기본[\s\S]*고급 설정\s+꺼짐/);
+    assert.deepEqual(await b.ev(`[document.querySelectorAll('.pvb > *').length, document.querySelectorAll('.pvb input').length]`), [1, 0], '읽기 전용 한 칸');
+    // 고급 설정 탭 — 왼쪽은 접힌 무리, 오른쪽은 고른 항목의 영향
+    await b.ev(`[...document.querySelectorAll('.pvd .tabs button')][6].click()`);
+    assert.equal(await b.ev(`[...document.querySelectorAll('.pvb .sxl .ufh .nm')].map((x) => x.textContent).join('|')`), '컨텍스트|도구·실행|모델·대화|내장 스킬');
+    assert.deepEqual(await b.ev(`[document.querySelectorAll('.pvb .sxl .urow').length, !!document.querySelector('.pvb .sxr')]`), [0, true], '무리는 접힌 채로 시작한다');
+    // 무리를 펼치면 줄마다 스위치, 하위 줄은 상위를 끄면 잠긴다
+    await b.ev(`[...document.querySelectorAll('.pvb .sxl .ufh')].find((x) => x.textContent.startsWith('모델·대화')).click()`);
+    assert.deepEqual(await b.ev(`[...document.querySelectorAll('.pvb .sxl .urow')].map((x) => [x.querySelector('.unm').textContent, x.classList.contains('sub')])`), [['생각(thinking)', false], ['ultrathink', true], ['첨부', false], ['@파일 언급', true], ['자동 compact', false]]);
+    await b.ev(`document.querySelector('.pvb .sxl [data-u="claude.thinking"] input.sw').click()`);
+    await b.until(`document.querySelector('.pvb .sxl [data-u="claude.ultrathink"] input.sw')?.disabled === true && /^1개 바꿈/.test(document.querySelector('.pvd .pvsave .pvhint')?.textContent ?? '')`, '하위 줄 잠금·바꿈 안내');
+    // 저장은 두 칸 — '저장'(다음에 다시 시작할 때)과 '!'(다음 턴부터 바로) (사용자 2026-12-02)
+    assert.deepEqual(await b.ev(`[...document.querySelectorAll('.pvd .pvsave .split button')].map((x) => x.textContent)`), ['저장', '!']);
+    // '!' 는 한 번 묻는다 — 취소하면 바꾼 것은 그대로 (사용자 2026-12-02)
+    await b.ev(`document.querySelector('.pvd .pvsave .split button.now').click()`);
+    assert.match(await b.ev(`(() => { const d = [...document.querySelectorAll('.pvd dialog.confirm')].find((x) => x.open); return d ? d.textContent : ''; })()`) as string, /프롬프트 캐시를 버리고 다음 턴부터 바로 적용합니다/);
+    await b.ev(`[...document.querySelectorAll('.pvd dialog.confirm[open] button')].find((x) => x.textContent === '취소').click()`);
+    await b.until(`!document.querySelector('.pvd dialog.confirm[open]') && /^1개 바꿈/.test(document.querySelector('.pvd .pvsave .pvhint')?.textContent ?? '')`, '취소하면 그대로');
+    await b.ev(`[...document.querySelectorAll('.pvd .pvsave button')].find((x) => x.textContent === '되돌리기').click()`);
+    await b.until(`!document.querySelector('.pvd .pvsave').children.length`, '되돌리기');
     await b.ev(`[...document.querySelectorAll('.pvd .tabs button')][1].click()`);
     // 지시문: system prompt 조각만, AGENTS.md: 첫 메시지에 붙는 CLAUDE.md
     assert.deepEqual(await b.ev(`[...document.querySelectorAll('.pvl .gl')].map((x) => x.textContent)`), ['system prompt']);
+    // 뺄 수 있는 조각(slcode 절)은 줄에 스위치 — 끄면 그 조각은 한 글 안에 남고 회색·취소선이 된다 (사용자 2026-12-01)
+    // slcode 소제목 아래 목록 이름은 앞의 'slcode' 를 뺀다 — 오른쪽 칸 절 제목은 그대로 (사용자 2026-12-02 D안)
+    await b.until(`!!${row('display')} && !${row('slcode display')}`, '지시문 목록');
+    // 스위치는 목록이 아니라 오른쪽 칸의 그 조각 머리에 (사용자 2026-12-02)
+    const secSw = (nm: string) => `[...document.querySelectorAll('.pvb.doc section')].find((x) => x.querySelector('.lb .nm').textContent === ${JSON.stringify(nm)})?.querySelector('.lbend input.sw')`;
+    assert.deepEqual(await b.ev(`[[${secSw('slcode display')}, ${secSw('slcode messaging')}, ${secSw('slcode flow')}].every((x) => !!x), document.querySelectorAll('.pvl input.sw').length]`), [true, 0]);
+    await b.ev(`${secSw('slcode display')}.click()`);
+    await b.until(`document.querySelector('.pvb.doc section.cut pre')?.textContent.startsWith('# slcode display') && document.querySelectorAll('.pvb.doc section.cut').length === 1`, '빠지는 글');
+    assert.equal(await b.ev(`getComputedStyle(document.querySelector('.pvb.doc section.cut pre')).textDecorationLine`), 'line-through');
+    // '저장' 은 값만 남아 '1개 적용 대기' — 끈 조각은 그대로 취소선, 바꾼 것이 없어도 '!' 로 바로 적용한다 (사용자 2026-12-02) — '!' 는 core 를 다시 띄운다
+    const now = `(() => { document.querySelector('.pvd .pvsave .split button.now').click(); [...document.querySelectorAll('.pvd dialog.confirm[open] button')].find((x) => x.textContent === '바로 적용').click(); })()`;
+    await b.ev(`document.querySelector('.pvd .pvsave .split button').click()`);
+    await b.until(`document.querySelector('.pvd .pvsave .pvhint')?.textContent === '1개 적용 대기' && document.querySelector('.pvd .pvsave .split button').disabled && document.querySelectorAll('.pvb.doc section.cut').length === 1`, '적용 대기');
+    await b.ev(now);
+    // 다시 뜨는 동안은 스위치가 잠긴다 — 풀리면 적용된 것
+    await b.until(`!document.querySelector('.pvd .pvsave').children.length && document.querySelectorAll('.pvb.doc section.cut').length === 1 && ${secSw('slcode display')}?.disabled === false`, '바로 적용');
+    await b.ev(`${secSw('slcode display')}.click()`);
+    await b.ev(now);
+    await b.until(`!document.querySelector('.pvd .pvsave').children.length && !document.querySelector('.pvb.doc section.cut') && ${secSw('slcode display')}?.disabled === false`, '다시 켜서 적용');
+    // 숨기기 단추는 끈 조각이 없어도 늘 보인다
+    const tgl = `document.querySelector('.pvb.doc .gh button.tgl')`;
+    await b.until(`!document.querySelector('.pvb.doc section.cut') && ${tgl}?.textContent === '비활성화된 프롬프트 숨기기'`, '다시 뜬 뒤 숨기기 단추');
+    // Claude Code 글은 늘 고정이라 소제목 줄에 상태·단추·안내가 없다 (사용자 2026-12-02)
+    const pin = `[...document.querySelectorAll('.pvl .gp')].find((x) => x.querySelector('.nm').textContent === 'Claude Code')`;
+    assert.deepEqual(await b.ev(`[[...document.querySelectorAll('.pvl .gp .nm')].map((x) => x.textContent), ${pin}.textContent, !!${pin}.querySelector('button')]`), [['Claude Code', 'slcode'], 'Claude Code', false]);
+    // 뺄 수 있는 벤더 조각은 머리글(# …)로 시작하는 절 — 첫머리는 뺄 수 없다
+    const vh = await b.ev(`[...document.querySelectorAll('.pvb.doc section')].filter((x) => x.querySelector('.lbend input.sw')).map((x) => x.querySelector('.lb .nm').textContent).find((n) => !n.startsWith('slcode'))`) as string;
+    assert.ok(vh, '뺄 수 있는 벤더 절');
+    assert.equal(await b.ev(`!!${secSw('첫머리')}`), false);
+    await b.ev(`${secSw(vh)}.click()`);
+    await b.until(`document.querySelectorAll('.pvb.doc section.cut').length === 1 && /^1개 바꿈/.test(document.querySelector('.pvd .pvsave .pvhint')?.textContent ?? '')`, '조각을 뺀다');
+    // 묶음 이름 줄에 '비활성화된 프롬프트 숨기기' — 누르면 오른쪽 글에서만 빠지고 목록의 줄은 남는다 (사용자 2026-12-02)
+    assert.deepEqual(await b.ev(`[${tgl}.textContent, ${tgl}.getAttribute('aria-pressed')]`), ['비활성화된 프롬프트 숨기기', 'false']);
+    await b.ev(`${tgl}.click()`);
+    await b.until(`${tgl}.getAttribute('aria-pressed') === 'true' && !document.querySelector('.pvb.doc section.cut') && !!${row(`${vh}*`)}`, '끈 조각을 숨긴다');
+    await b.ev(`${tgl}.click()`);
+    await b.until(`document.querySelectorAll('.pvb.doc section.cut').length === 1`, '다시 보인다');
+    await b.ev(`[...document.querySelectorAll('.pvd .pvsave button')].find((x) => x.textContent === '되돌리기').click()`);
+    await b.until(`!document.querySelector('.pvd .pvsave').children.length && !document.querySelector('.pvb.doc section.cut')`, '되돌리기');
+    await b.ev(`${row('첫머리')}.click()`);
     // 지시문 탭은 고른 줄이 든 묶음의 줄을 한 글로 잇고, 목록의 줄을 누르면 그 자리로 간다 (사용자 2026-11-27)
     const group = (n: number) => `(() => { const out = []; let g = -1; for (const x of document.querySelector('.pvl').children) { if (x.classList.contains('gl')) g++; else if (g === ${n} && x.classList.contains('it')) out.push(x.querySelector('.nm').textContent); } return out; })()`;
-    const shownDoc = `[...document.querySelectorAll('.pvb.doc .grp > section .lb .nm')].map((x) => x.textContent)`;
-    await b.until(`${group(0)}.length > 0 && JSON.stringify(${shownDoc}) === JSON.stringify(${group(0)})`, '지시문 한 글');
+    // 오른쪽 칸은 절 제목 그대로, 목록은 slcode 묶음에서 앞의 'slcode' 를 뺀 이름 (D안)
+    const shownDoc = `[...document.querySelectorAll('.pvb.doc .grp > section .lb .nm')].map((x) => x.textContent === 'slcode 지시' ? '첫머리' : x.textContent.replace(/^slcode /, ''))`;
+    await b.until(`${group(0)}.length > 1 && JSON.stringify(${shownDoc}) === JSON.stringify(${group(0)})`, '지시문 한 글');
     assert.deepEqual(await b.ev(`[...document.querySelectorAll('.pvb.doc .gh b')].map((x) => x.textContent)`), ['system prompt']);
     // 블록마다 복사 단추, 원문 상자에 포커스를 두고 Ctrl+A 를 누르면 그 상자의 글만 고른다
     assert.deepEqual(await b.ev(`(() => { const p = document.querySelector('.pvb.doc section pre'); p.focus(); p.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true, cancelable: true })); return [getSelection().toString() === p.textContent, document.querySelectorAll('.pvb.doc section .lb button.ico').length === document.querySelectorAll('.pvb.doc section').length]; })()`), [true, true]);
@@ -441,22 +501,37 @@ test('웹: 사이드바는 고정 글 줄·활동 기록·"세션 구성" 한 �
       await b.ev(`[...document.querySelectorAll('.pvl .it')].at(-1).click()`);
       await b.until(`JSON.stringify(${shownDoc}) === JSON.stringify(${group(1)})`, '첫 메시지 글');
       assert.equal(await b.ev(`[...document.querySelectorAll('.pvl .it')].at(-1).getAttribute('aria-current')`), 'true');
+      // 첫 메시지의 줄에는 스위치가 없다 — 끄면 다른 것도 같이 바뀌는 조각은 그 설정으로 가는 단추만 (사용자 2026-12-01)
+      assert.equal(await b.ev(`document.querySelectorAll('.pvb.doc section .lbend input.sw').length`), 0);
     }
     await b.ev(`[...document.querySelectorAll('.pvd .tabs button')][2].click()`);
     await b.until(`!!${row('CLAUDE.md')}`, 'AGENTS.md 목록');
-    assert.deepEqual(await b.ev(rows), [['CLAUDE.md', '사용자']]);
+    // 출처마다 묶고, 그 출처를 읽을지 정하는 스위치 줄이 묶음 맨 앞에 — 처음 고른 줄은 파일
+    assert.deepEqual(await b.ev(rows), [['사용자 설정', null], ['사용자 CLAUDE.md', null], ['CLAUDE.md', '사용자'], ['프로젝트 설정', null], ['프로젝트 CLAUDE.md', null]]);
+    assert.equal(await b.ev(`document.querySelectorAll('.pvl input.sw').length`), 0, '목록에는 스위치가 없다');
+    assert.equal(await b.ev(`document.querySelector('.pvl .it[aria-current=true] .nm').textContent`), 'CLAUDE.md');
     await b.ev(`${row('CLAUDE.md')}.click()`);
     await b.until(`document.querySelector('.pvb pre')?.textContent === '# my rules\\n'`, 'CLAUDE.md 원문');
-    // 기능: 첫 줄(파일 스킬)을 고른 채로, 하위 파일 목록과 SKILL.md 원문
+    // 도구: 도구·서브에이전트만 — 스킬은 스킬 탭에 (사용자 2026-12-01)
     await b.ev(`[...document.querySelectorAll('.pvd .tabs button')][3].click()`);
-    await b.until(`document.querySelector('.pvl .it[aria-current=true] .nm')?.textContent === 'my-skill'`, '기능 첫 줄');
+    await b.until(`!!${row('Read')}`, '도구 탭');
+    await b.ev(`${row('Read')}.click()`);
+    await b.until(`document.querySelector('.pvl .it[aria-current=true] .nm')?.textContent === 'Read'`, '도구 줄 고르기');
+    assert.deepEqual(await b.ev(`[!!${row('my-skill')}, !!document.querySelector('.pvb .uhead input.sw')]`), [false, true], '내장 도구는 줄마다 스위치(정보 머리에)');
+    // 스킬: 첫 줄(파일 스킬)을 고른 채로, 하위 파일 목록과 SKILL.md 원문
+    await b.ev(`[...document.querySelectorAll('.pvd .tabs button')][4].click()`);
+    await b.until(`document.querySelector('.pvl .it[aria-current=true] .nm')?.textContent === 'my-skill'`, '스킬 첫 줄');
     await b.until(`document.querySelectorAll('.pvb .files .it').length === 2`, '하위 파일');
     assert.deepEqual(await b.ev(`[...document.querySelectorAll('.pvb .files .nm')].map((x) => x.textContent)`), ['SKILL.md', 'scripts/run.sh']);
-    await b.until(`document.querySelector('.pvb pre')?.textContent.includes('# My skill body')`, 'SKILL.md 원문');
+    const body = `document.querySelector('.pvb pre:not(.dblk pre)')`; // 스킬 줄의 정보에는 목록에서 빠질 글(.dblk)도 있다
+    await b.until(`${body}?.textContent.includes('# My skill body')`, 'SKILL.md 원문');
     await b.ev(`[...document.querySelectorAll('.pvb .files .it')][1].click()`);
-    await b.until(`document.querySelector('.pvb pre')?.textContent === 'echo run\\n'`, '하위 파일 원문');
-    // 내장 스킬은 한 줄로 접고 이름만
-    await b.ev(`${row('Claude Code 내장 스킬')}.click()`);
+    await b.until(`${body}?.textContent === 'echo run\\n'`, '하위 파일 원문');
+    // 스킬 줄의 정보에 스위치 둘 — 목록에 싣기·설명도 싣기
+    assert.equal(await b.ev(`document.querySelectorAll('.pvb .uhead input.sw').length`), 2);
+    assert.deepEqual(await b.ev(`[...document.querySelectorAll('.pvb .uhead b')].map((x) => x.textContent)`), ['스킬 목록에 싣기', '설명도 싣기']);
+    // 내장 스킬도 하나씩 — 원문은 없다
+    await b.ev(`[...document.querySelectorAll('.pvl .it')].find((x) => x.querySelector('.tag')?.textContent === 'Claude Code').click()`);
     assert.match(await b.ev(`document.querySelector('.pvb').textContent`) as string, /원문은 Claude Code 안에 있어 볼 수 없습니다/);
     // 출처를 누르면 그 출처만 — 탭을 바꿔도 남는다
     await b.ev(`${row('my-skill')}.querySelector('.tag').click()`);

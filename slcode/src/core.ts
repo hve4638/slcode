@@ -33,8 +33,11 @@ import { Background, BG_DIR, BG_STOP_TOOL, endText } from './background.js';
 import { blockInspect, CODEX_ROUTE, codexArgs, codexUpstream, inspectBlocked, inspectEnv, keepsFirstParty, sdkVersion, startInspect, turnCalls, upstreamOf, type InspectProxy } from './inspect.js';
 import { InspectStore, maybeSweep } from './inspectDb.js';
 import { Activity } from './activity.js';
-import { claudeLoad, DEFAULT_PROFILE, getProfile, listProfiles, profileSummary, sessionProfile } from './profiles.js';
+import { claudeLoad, DEFAULT_PROFILE, getProfile, listProfiles, loadSpec, profileSummary, sessionProfile, type Profile, type Units } from './profiles.js';
 import { promptOption } from './promptCapture.js';
+import { cachedEffect, dropSections, effect, isUnitKey, join, pieces, saveEffect, slcodeSection, unitDef, unitOptions, UNITS, type UnitDef } from './units.js';
+import { gitStatusText, pinBasis, pinnedBlocks, readPinned, writePinned } from './pinnedPrompt.js';
+import { normalizer } from './systemPrompt.js';
 import { labelSystem, listHooks, listStyles, originOf, type LoadSources } from './preview.js';
 import { SYSTEM_PROMPT_DYNAMIC_BOUNDARY } from '@anthropic-ai/claude-agent-sdk';
 import { readScripts } from 'slcode-plugin/agentHooks';
@@ -187,7 +190,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       ...(opts.model || prov?.models[0] ? { model: opts.model || prov!.models[0] } : {}), ...(opts.effort && (!prov || prov.features.effort) ? { effort: opts.effort } : {}), ...(opts.inspect ? { inspect: true } : {}),
       ...(opts.profile && opts.profile !== DEFAULT_PROFILE ? { profile: opts.profile } : {}), ...(opts.fromStart ? { fromStart: true } : {}),
       // system prompt 는 만들 때 프로필이 고른 프롬프트의 최신 판을 적는다 — 그 뒤 새 판이 생겨도 이 세션은 올리기 전까지 그대로 (ticket slcode-prompt-library)
-      ...((): { prompt?: PromptRef } => { const r = promptRefOf(sessionProfile(opts.profile, P.dir).profile.claude.prompt, P.dir); return r ? { prompt: r } : {}; })(),
+      ...((): { prompt?: PromptRef } => { const r = promptRefOf(sessionProfile(opts.profile, P.dir).profile.prompt, P.dir); return r ? { prompt: r } : {}; })(),
       ...(opts.env && Object.keys(opts.env).length ? { env: opts.env } : {}),
       ...(opts.params && Object.keys(opts.params).length ? { params: opts.params } : {}),
       ...(opts.parent ? { parent: opts.parent } : {}),
@@ -320,11 +323,27 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   const prof = sessionProfile(logFile.meta.profile, P.dir);
   /** 다시 싣기 때의 프로필 — 그사이 고쳤으면 고친 값, 지웠으면 기동 때 값 */
   const profileNow = () => getProfile(prof.name, P.dir) ?? prof.profile;
+  // 세션 구성 항목 (ticket slcode-session-config-session-tab 2차, 사용자 2026-12-02) — 프로필의 units 위에 세션 meta 의 units. 이 하네스의 키만 싣는다(unitOptions).
+  // 기동 때 값으로 싣고, 저장만 해 둔 값(세션 구성 창의 '저장')은 다음 기동에 — 적용 대기는 지금 meta·프로필로 다시 구한 값과 견준다(session.units)
+  const unitsOf = (p: Profile): Units => ({ ...p.units, ...logFile.meta.units });
+  const units = unitsOf(prof.profile), uo = unitOptions(units, claude), spec = loadSpec(units);
+  const slcodeText = dropSections(SLCODE_PROMPT, uo.sections);
+  /** 프롬프트 칸 항목이 이 실행에서 켜져 있는가 — env 는 넘기는 값('1' 이면 꺼짐), 로드 키는 로드 설정, slcode 절은 뺐는지. 줄 하나가 항목인 것(skill 등)은 적힌 값, 없으면 켜짐.
+   *  l 은 ClaudeSession.loaded — bare(항목을 얹기 전) 값을 주면 항목의 기본 */
+  const unitNow = (k: string, u: UnitDef, l: ReturnType<ClaudeSession['loaded']> | null, bare = false): boolean => {
+    if ('section' in u) return bare || !uo.sections.includes(u.section);
+    if ('spec' in u) return bare ? true : spec[u.spec];
+    if (!l) return true;
+    if ('env' in u) return (l.env[u.env] === '1') === !!u.enable;
+    if ('tools' in u) return !u.tools.every((t) => l.disallowed.includes(t));
+    if ('setting' in u) return (l.settings[u.setting] ?? !u.off) !== u.off;
+    return bare ? true : units[k] ?? true;
+  };
   let agent: SessionPlugins | null = null, agentFailed: string | null = null;
   // 링크는 옛 폴더의 세션이어도 이 상태 폴더 쪽에 둔다 — 빌드 정리(gcBuilds)가 상태 폴더의 sessions 만 훑어, 옛 폴더의 링크로는 쓰는 빌드를 지키지 못한다 (옛 폴더 호환, 1.0.0 에서 지운다: ticket slcode-remove-legacy-state-dir)
   const linksDir = sessionDir(P.sessionsDir, cwd, logFile.meta.id);
   if (!acp) try { agent = loadSessionPlugins(linksDir, env, logFile.meta.agentPlugins ?? {}, P.dir, harness, prof.profile, params, BUILTIN_DIR); } catch (e) { agentFailed = (e as Error).message; }
-  const load = !claude ? undefined : claudeLoad(prof.profile.claude, cwd, env, (agent?.loaded ?? []).map((l, i) => ({ name: l.name, path: agent!.plugins[i].path })));
+  const load = !claude ? undefined : claudeLoad(spec, cwd, env, (agent?.loaded ?? []).map((l, i) => ({ name: l.name, path: agent!.plugins[i].path })));
   let agentLoaded: Loaded[] = agent?.loaded ?? [];
   // flow 를 싣는 플러그인 (ticket slcode-flow-plugin) — 지금 실린 플러그인의 세션 링크. 다시 싣기 뒤에는 새 목록. flow 엔진과 세션 지시의 flow 목록이 같이 본다
   function flowPlugins(): FlowPlugin[] { return agentLoaded.map((l) => ({ name: l.name, dir: path.join(linksDir, SESSION_LINKS, l.name) })); }
@@ -336,10 +355,18 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   // system prompt (ticket slcode-prompt-library, 사용자 2026-11-19) — 세션에 적힌 판의 저장 원본에 그 판의 설정을 입혀 보낸다. Claude Code 를 다시 돌리지 않는다:
   // 모델별 문단은 가져올 때 고른 모델의 것이다. 판이 없거나 원본이 없으면 벤더 기본으로 띄우고 사유를 남긴다. 적힌 것이 없으면 벤더 기본 — SDK 에 덮어쓰지 않는다
   let prompt: string[] | undefined, promptFailed: string | null = null;
+  // 프롬프트 고정 (pinnedPrompt.ts, 사용자 2026-12-02 B안) — 받아 둔 글이 지금 항목·모델로 받은 것이면 그 글을. 없거나 낡았으면 이번에는 Claude Code 기본으로 띄우고 첫 턴 뒤에 받는다
+  let pinWanted: string | null = null, pinCutsLost = false, pinGit: string | null = null;
+  const pinVEnv = { ...env, ...agent?.env, ...load?.env };
+  const pinAt = { configDir: path.resolve(pinVEnv.CLAUDE_CONFIG_DIR || path.join(pinVEnv.HOME || os.homedir(), '.claude')), cwd: path.resolve(cwd), home: pinVEnv.HOME || os.homedir() };
   if (claude && logFile.meta.prompt) {
-    const vEnv = { ...env, ...agent?.env, ...load?.env };
-    const r = sessionPrompt(P.dir, logFile.meta.prompt, { configDir: path.resolve(vEnv.CLAUDE_CONFIG_DIR || path.join(vEnv.HOME || os.homedir(), '.claude')), cwd: path.resolve(cwd), home: vEnv.HOME || os.homedir() });
+    const r = sessionPrompt(P.dir, logFile.meta.prompt, pinAt);
     if ('why' in r) promptFailed = r.why; else prompt = promptOption(r.blocks);
+  } else if (claude) {
+    const basis = pinBasis({ env: uo.env, settings: uo.settings, spec, model: logFile.meta.model ?? null });
+    const got = readPinned(logFile.dir);
+    if (got?.basis === basis) { pinGit = gitStatusText(cwd); prompt = promptOption(pinnedBlocks(got, uo.sys, pinAt, pinGit)); }
+    else { pinWanted = basis; pinCutsLost = uo.sys.length > 0; }
   }
   // js/ts 훅 (ticket slcode-agent-plugin-hooks) — Claude 만. 플러그인을 하나라도 실었으면 디스패처를 건다(다시 싣기로 훅이 생겨도 받게). 세션이 생기기 전의 기록은 모았다가 낸다
   let hookQueue: (AgentHookEvent | AgentCommandEvent)[] | null = [];
@@ -371,20 +398,21 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   // worktree 의 가른 브랜치 (git config slcodeparent) — 지시문의 사실 (ticket slcode-team-worktree-self)
   const wtNow = logFile.meta.worktree, wtParent = wtNow && !wtNow.removedAt ? parentBranch(wtNow) : null;
   // 팀 지시 — Codex 는 팀원 도구가 없다 (tools false). ACP 세션은 stdio MCP 서버(mcpMain)로 같은 도구를 받는다
-  const family = familyPrompt({ team: canTeam, leader: parentId, options: team(), tools: !codex && canTeam, agent: logFile.meta.agent, agents: canTeam ? listAgents(cwd, P.dir) : [], flows: listFlows(cwd, P.dir, flowPlugins()).filter((f) => !f.hidden && !f.error), worktree: logFile.meta.worktree, parentBranch: wtParent, ...(acp ? { subagentTool: 'mcp_slcode_Subagent' } : {}) });
+  const familyFull = familyPrompt({ team: canTeam, leader: parentId, options: team(), tools: !codex && canTeam, agent: logFile.meta.agent, agents: canTeam ? listAgents(cwd, P.dir) : [], flows: listFlows(cwd, P.dir, flowPlugins()).filter((f) => !f.hidden && !f.error), worktree: logFile.meta.worktree, parentBranch: wtParent, ...(acp ? { subagentTool: 'mcp_slcode_Subagent' } : {}) });
+  const family = dropSections(familyFull, uo.sections);
   // ACP 세션의 slcode 도구 — 에이전트가 이 판의 dist/mcpMain.js 를 stdio MCP 서버로 띄운다. 도구 이름은 mcp_slcode_<도구> (agy 1.5.16 실측).
   // Claude 가 묻지 않는 것(팀원 도구·BackgroundStop·FlowSelect)은 모드와 상관없이 허락한다 — BackgroundRun 은 Bash 처럼 모드대로
   const acpAllow = [...(canTeam ? TEAM_TOOL_NAMES : []), BG_STOP_TOOL, FLOW_SELECT_TOOL].map((n) => n.replace(/^mcp__slcode__/, 'mcp_slcode_'));
   const session: AgentSession = acp
-    ? new AcpSession({ log: logFile, vendor: acp, env, permissionMode: opts.permissionMode ?? logFile.meta.permissionMode, raw: opts.raw, family, autoAllow: acpAllow,
+    ? new AcpSession({ log: logFile, vendor: acp, env, permissionMode: opts.permissionMode ?? logFile.meta.permissionMode, raw: opts.raw, family, slcode: slcodeText, autoAllow: acpAllow,
       mcpServers: [{ name: 'slcode', command: process.execPath, args: [path.join(PKG, 'dist', 'mcpMain.js'), JSON.stringify({ cli: path.join(PKG, 'dist', 'cli.js'), cwd, team: canTeam })],
         env: Object.entries(env).filter((e): e is [string, string] => typeof e[1] === 'string').map(([name, value]) => ({ name, value })) }] })
     : codex
-    ? new CodexSession({ log: logFile, env: codexEnv(), permissionMode: opts.permissionMode ?? logFile.meta.permissionMode, raw: opts.raw, args: firstArgs, onConfig: (base) => gotBase(base), skillRoots: agent?.codex.roots ?? [], instructions: agent?.append ?? '', family })
+    ? new CodexSession({ log: logFile, env: codexEnv(), permissionMode: opts.permissionMode ?? logFile.meta.permissionMode, raw: opts.raw, args: firstArgs, onConfig: (base) => gotBase(base), skillRoots: agent?.codex.roots ?? [], instructions: agent?.append ?? '', family, slcode: slcodeText })
     : new ClaudeSession({
       log: logFile, env: firstEnv, resume: logFile.meta.vendorSessionId, permissionMode: opts.permissionMode ?? logFile.meta.permissionMode, raw: opts.raw, ...(agent ? { agent } : {}),
       ...(firstConn && provider ? { connection: firstConn, thinking: claudeThinking(provider) } : {}), ...(load ? { load } : {}), ...(prompt ? { prompt } : {}), ...(hooks ? { hooks: hooks.sdkHooks() } : {}),
-      family,
+      family, slcode: slcodeText, units: uo,
       // MCP 서버 slcode — 도구는 이 판의 CLI 를 부른다. 팀원 도구(Subagent·ContinueSubagent)는 팀원을 만들 수 있는 세션에만, Agent 도구처럼 승인을 묻지 않는다 (사용자 2026-11-08).
       // background 도구는 모든 Claude 세션에 — BackgroundRun 은 Bash 처럼 권한 모드대로 승인을 묻고 (ticket slcode-background-run-tool, 사용자 2026-11-23),
       // BackgroundStop 은 이 세션이 띄운 작업만 멈추므로 묻지 않는다
@@ -404,6 +432,16 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   if (lostVendor) session.notice(`이전 Claude 대화(${lostVendor})를 찾지 못해 새 대화로 시작합니다 — 위의 지난 턴은 모델이 기억하지 못합니다`);
   if (inspectFailed) session.notice(`inspect 를 켜지 않았습니다: ${inspectFailed}`);
   if (promptFailed) session.notice(`벤더 기본 system prompt 로 띄웠습니다: ${promptFailed}`);
+  if (pinCutsLost) session.notice('고정한 프롬프트 글을 다시 받아야 해서 이번에는 Claude Code 기본 글로 띄웠습니다 — 뺀 조각은 다음에 띄울 때부터 빠집니다');
+  // 고정할 글은 첫 턴이 끝난 뒤에 받는다 — 띄우는 시간을 늘리지 않고, 첫 답과 겹치지 않게. 이번 실행이 보낸 글과 같은 옵션이다
+  if (pinWanted) {
+    const basis = pinWanted;
+    const off = session.onEvent((e) => {
+      if (e.ev.kind !== 'turn.end') return;
+      off();
+      (session as ClaudeSession).pinCapture().then((cap) => writePinned(logFile.dir, cap, basis, normalizer(pinAt)), (err) => log(`could not keep the pinned system prompt: ${(err as Error).message}`));
+    });
+  }
   if (prof.missing) session.notice(`프로필 ${prof.missing} 이 없어 default 로 띄웠습니다`);
   if (acp && prof.name !== DEFAULT_PROFILE) session.notice(`${acp.label} 세션은 프로필(${prof.name})을 따르지 않습니다 — 에이전트 플러그인·Claude 설정은 Claude·Codex 세션에만 실립니다`);
   if (codex && prof.name !== DEFAULT_PROFILE) session.notice(`Codex 세션은 프로필(${prof.name})의 플러그인 선택만 따릅니다 — 사용자 설정·AGENTS.md·skill 은 그대로 실립니다`);
@@ -656,7 +694,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       if (p.profile === prof.name && !prof.missing) return { ok: true };
       beforeFirst(s, 'profile');
       // 벤더 세션은 옛 프로필의 로드 설정으로 열린 것이다 — 첫 메시지 전이라 버려도 잃는 것이 없다
-      logFile.updateMeta({ profile: p.profile === DEFAULT_PROFILE ? undefined : p.profile, vendorSessionId: null, prompt: promptRefOf(getProfile(p.profile, P.dir)!.claude.prompt, P.dir) });
+      logFile.updateMeta({ profile: p.profile === DEFAULT_PROFILE ? undefined : p.profile, vendorSessionId: null, prompt: promptRefOf(getProfile(p.profile, P.dir)!.prompt, P.dir) });
       log(`profile switched to ${p.profile} — replacing this core`);
       void replace(PKG);
       return { ok: true };
@@ -723,29 +761,41 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       const profileOff = cand.map((c) => c.name).filter((n) => !sessionLoads({}, profileNow(), n));
       return { profile: prof.name, plugins: agentLoaded.map((l) => ({ name: l.name, version: l.version, build: l.build, values: l.values, current: cur[l.name] ?? null })), added: Object.keys(cur).filter((n) => !agentLoaded.some((l) => l.name === n)), off, own, profileOff, builtin: cand.filter((c) => c.builtin).map((c) => c.name), pending: reloadWanted };
     },
-    // 이 세션만 에이전트 플러그인을 켜고 끈다 (ticket slcode-session-config-session-tab, 사용자 결정 2026-11-30) — 세션 구성 창의 '저장' 한 번에 여러 개. meta.agentPlugins.<이름>.on, null 은 프로필대로.
-    // 실을 것이 달라지면 setSystemPrompt 처럼 턴이 끝난 뒤 같은 대화로 core 를 다시 띄운다(지시문까지 다음 턴부터). 이미 다시 뜨기를 기다리는 중이면 값만 더한다
-    'session.setPlugins': (conn, p) => {
-      mine(p?.id);
-      if (acp) throw new CoreError(ERR.badRequest, `agent plugins are not loaded in ${acp.vendor} sessions`);
-      const set = p?.plugins;
-      if (!set || typeof set !== 'object' || Array.isArray(set) || !Object.keys(set).length) throw new CoreError(ERR.badRequest, 'plugins required: { <name>: true | false | null }');
-      const cand = sessionCandidates(P.dir, BUILTIN_DIR);
-      for (const [name, on] of Object.entries(set)) {
+    // 이 세션만 에이전트 플러그인과 세션 구성 항목을 바꾼다 (ticket slcode-session-config-session-tab, 사용자 결정 2026-11-30·12-02) — 세션 구성 창의 저장 한 번에 여러 개.
+    // plugins 는 meta.agentPlugins.<이름>.on, units 는 meta.units.<키>, null 은 프로필대로. 실을 것이 달라지면 setSystemPrompt 처럼 턴이 끝난 뒤 같은 대화로 core 를 다시 띄운다
+    // (지시문까지 다음 턴부터). 이미 다시 뜨기를 기다리는 중이면 값만 더한다
+    'session.setConfig': (conn, p) => {
+      const s = mine(p?.id);
+      const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+      const plugSet = p?.plugins ?? {}, unitSet = p?.units ?? {};
+      if (!obj(plugSet) || !obj(unitSet) || (!Object.keys(plugSet).length && !Object.keys(unitSet).length)) throw new CoreError(ERR.badRequest, 'plugins or units required: { <name>: true | false | null }');
+      if (acp && Object.keys(plugSet).length) throw new CoreError(ERR.badRequest, `agent plugins are not loaded in ${acp.vendor} sessions`);
+      const cand = acp ? [] : sessionCandidates(P.dir, BUILTIN_DIR);
+      for (const [name, on] of Object.entries(plugSet)) {
         if (on !== null && typeof on !== 'boolean') throw new CoreError(ERR.badRequest, `${name}: on must be true, false or null`);
         if (!cand.some((c) => c.name === name)) throw new CoreError(ERR.badRequest, `no agent plugin ${name}`);
       }
-      const all = { ...logFile.meta.agentPlugins };
-      for (const [name, on] of Object.entries(set) as [string, boolean | null][]) {
-        const { on: _, ...rest } = all[name] ?? {};
-        all[name] = on === null ? rest : { ...rest, on };
-        if (!Object.keys(all[name]!).length) delete all[name];
+      for (const [k, on] of Object.entries(unitSet)) {
+        if (on !== null && typeof on !== 'boolean') throw new CoreError(ERR.badRequest, `${k}: must be true, false or null`);
+        if (!isUnitKey(k)) throw new CoreError(ERR.badRequest, `unknown item: ${k}`);
       }
-      logFile.updateMeta({ agentPlugins: all });
-      const changed = Object.keys(set).filter((n) => sessionLoads(all, profileNow(), n) !== agentLoaded.some((l) => l.name === n));
-      if (!changed.length || retire) return { ok: true, replace: !!retire };
+      const plugs = { ...logFile.meta.agentPlugins };
+      for (const [name, on] of Object.entries(plugSet) as [string, boolean | null][]) {
+        const { on: _, ...rest } = plugs[name] ?? {};
+        plugs[name] = on === null ? rest : { ...rest, on };
+        if (!Object.keys(plugs[name]!).length) delete plugs[name];
+      }
+      // 프로필(없으면 기본)과 같은 값은 적지 않는다 — meta 에는 이 세션만 바꾼 항목만 (사용자 2026-12-02)
+      const own: Units = { ...logFile.meta.units }, bare = s instanceof ClaudeSession && load ? s.loaded(true) : null;
+      const base = (k: string) => profileNow().units?.[k] ?? unitNow(k, unitDef(k)!, bare, true);
+      for (const [k, on] of Object.entries(unitSet) as [string, boolean | null][]) if (on === null || on === base(k)) delete own[k]; else own[k] = on;
+      logFile.updateMeta({ ...(Object.keys(plugSet).length ? { agentPlugins: plugs } : {}), ...(Object.keys(unitSet).length ? { units: Object.keys(own).length ? own : undefined } : {}) });
+      const next = unitsOf(profileNow());
+      const changed = [...Object.keys(plugSet).filter((n) => sessionLoads(plugs, profileNow(), n) !== agentLoaded.some((l) => l.name === n)), ...Object.keys(unitSet).filter((k) => next[k] !== units[k])];
+      // later — 값만 남기고 다시 띄우지 않는다: 지금 대화의 프롬프트 캐시를 깨지 않고 다음 기동부터 (세션 구성 창의 '저장', '!' 가 바로 적용 — 사용자 2026-12-02)
+      if (!changed.length || retire || p.later === true) return { ok: true, replace: !!retire };
       if (owner && !owner.follows) throw new CoreError(ERR.badRequest, 'the session owner cannot follow a core replacement (an older slcode started it)');
-      log(`agent plugins ${changed.join(', ')} changed for this session — replacing this core`);
+      log(`session config ${changed.join(', ')} changed — replacing this core`);
       retire = { conn, pkg: PKG };
       maybeRetire();
       return { ok: true, replace: true };
@@ -762,8 +812,10 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       const s = mine(p?.id);
       const cur = logFile.meta.prompt;
       const ours = [
-        { source: 'slcode' as const, text: SLCODE_PROMPT }, { source: 'team' as const, text: family }, { source: 'plugin' as const, text: agent?.append ?? '' },
-        ...(prompt ?? []).filter((t) => t !== SYSTEM_PROMPT_DYNAMIC_BOUNDARY).map((text) => ({ source: 'prompt' as const, text })),
+        { source: 'slcode' as const, text: slcodeText }, { source: 'team' as const, text: family }, { source: 'plugin' as const, text: agent?.append ?? '' },
+        // 프로필 프롬프트의 글만 'prompt' — 고정한 글은 Claude Code 의 글이고, 끝에 붙인 git 상태만 slcode 것
+        ...(logFile.meta.prompt ? prompt ?? [] : []).filter((t) => t !== SYSTEM_PROMPT_DYNAMIC_BOUNDARY).map((text) => ({ source: 'prompt' as const, text })),
+        ...(pinGit ? [{ source: 'slcode' as const, text: pinGit }] : []),
       ];
       const tag = (b: PreviewBlock): PreviewBlock => (b.source === 'prompt' && cur ? { ...b, name: cur.name, version: cur.version } : b);
       // ACP — 격리한 에이전트를 공식 게이트웨이 설정으로 가짜 게이트웨이에 한 번 돌려 받는다 (acp.captureAcp, 사용자 2026-11-29 B안). 첫 메시지 글이 context
@@ -774,6 +826,50 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       if (s instanceof CodexSession) return { blocks: [{ source: 'vendor', text: null }, ...ours.filter((o) => o.source !== 'prompt' && o.text.trim()).map((o) => ({ source: o.source, text: o.text.trim() }))], context: [] };
       try { const { system, context } = await (s as ClaudeSession).systemPreview(); return { blocks: labelSystem(system, ours).map(tag), context }; }
       catch (e) { throw new CoreError(ERR.badRequest, (e as Error).message); }
+    },
+    // 프롬프트 칸 항목 하나의 영향 (ticket slcode-session-config-session-tab 2차) — slcode 절은 글 그대로, Claude 항목은 지금 미리 보기와 그 항목만 뒤집은 미리 보기를 견준다.
+    // 해시 기록이 맞으면 뒤집은 쪽을 돌리지 않는다. 원문은 디스크에 남기지 않는다 (사용자 2026-11-30)
+    // units 는 이 실행에 실린 값, saved 는 지금 meta·프로필로 다시 띄우면 달라질 값(세션 구성 창의 '적용 대기'), own 은 이 세션만 바꾼 것(meta.units)
+    'session.units': (_c, p) => {
+      const s = mine(p?.id);
+      const c = s instanceof ClaudeSession && load ? s : null, l = c?.loaded() ?? null;
+      const ours = (k: string) => isUnitKey(k) && (k.startsWith('slcode.') || !!c);
+      const keys = [...Object.keys(UNITS), ...Object.keys(units)].filter((k, i, a) => ours(k) && a.indexOf(k) === i);
+      const now: Units = Object.fromEntries(keys.map((k) => [k, unitNow(k, unitDef(k)!, l)]));
+      const next = unitsOf(profileNow()), bare = c?.loaded(true) ?? null, saved: Units = {};
+      for (const k of new Set([...Object.keys(units), ...Object.keys(next)])) {
+        if (units[k] === next[k] || !ours(k)) continue;
+        const v = next[k] ?? unitNow(k, unitDef(k)!, bare, true);
+        if (v !== (now[k] ?? true)) saved[k] = v;
+      }
+      return { units: now, saved, own: logFile.meta.units ?? {} };
+    },
+    'session.unitEffect': async (_c, p) => {
+      const s = mine(p?.id);
+      const u = typeof p?.unit === 'string' ? unitDef(p.unit) : null;
+      if (!u) throw new CoreError(ERR.badRequest, `unknown item: ${p?.unit}`);
+      if ('section' in u) {
+        const text = slcodeSection(u.section) || slcodeSection(u.section, familyFull); // slcode 절이거나 팀 지시의 절
+        return { now: !uo.sections.includes(u.section), on: text ? [{ where: 'system', text }] : [], off: [] };
+      }
+      if (!(s instanceof ClaudeSession) || !load) throw new CoreError(ERR.badRequest, 'this item is for Claude sessions');
+      if (!('env' in u || 'tools' in u || 'setting' in u || 'spec' in u)) throw new CoreError(ERR.badRequest, `no preview for ${p.unit}`);
+      const now = unitNow(p.unit, u, s.loaded());
+      const change = 'env' in u ? { env: { [u.env]: now === !u.enable ? '1' : null } }
+        : 'tools' in u ? (now ? { disallow: u.tools } : { allow: u.tools })
+        : 'setting' in u ? { settings: { [u.setting]: now ? u.off : !u.off } }
+        : { load: claudeLoad({ ...spec, [u.spec]: !now }, cwd, env, (agent?.loaded ?? []).map((l, i) => ({ name: l.name, path: agent!.plugins[i].path }))) };
+      const file = path.join(P.dir, 'unit-effects.json');
+      try {
+        const base = pieces(await s.systemPreview());
+        let got = cachedEffect(file, p.unit, now, base);
+        if (!got) {
+          const other = pieces(await s.variantPreview(p.unit, change));
+          got = now ? effect(base, other) : effect(other, base);
+          saveEffect(file, p.unit, base, got.on, got.off);
+        }
+        return { now, on: join(got.on), off: join(got.off) };
+      } catch (e) { throw new CoreError(ERR.badRequest, (e as Error).message); }
     },
     'session.sources': async (_c, p) => {
       const s = mine(p?.id);
@@ -1002,7 +1098,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     return sendMail(P.sessionsDir, parentId, { from: sid, kind, body, ...(re ? { re } : {}) }).then(() => {}, (e) => log(`could not tell the leader (${kind}): ${(e as Error).message}`));
   }
   /** 리더가 지시하는 메서드 — 잠긴 동안 리더 밖의 연결은 거절, 끊은 뒤에는 리더를 거절 */
-  const LOCKED_METHODS = new Set(['session.send', 'session.interrupt', 'session.unqueue', 'session.setModel', 'session.setEffort', 'session.setVendor', 'session.setProfile', 'session.setSystemPrompt', 'session.setPlugins', 'session.setMode', 'session.rewind']);
+  const LOCKED_METHODS = new Set(['session.send', 'session.interrupt', 'session.unqueue', 'session.setModel', 'session.setEffort', 'session.setVendor', 'session.setProfile', 'session.setSystemPrompt', 'session.setConfig', 'session.setMode', 'session.rewind']);
   function gate(conn: Conn, method: string) {
     if (!parentId) return;
     if (LOCKED_METHODS.has(method) && locked() && !conn.parent) throw new CoreError(ERR.locked, lockedWhy());

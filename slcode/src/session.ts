@@ -2,7 +2,7 @@
 // SDK 메시지를 protocol.ts 의 벤더 중립 이벤트로 정규화해 EventLog 에 남기고 구독자에게 낸다.
 // 승인(canUseTool)은 Deferred 로 무기한 기다린다 — interrupt·close·프로세스 종료만 cancelled 로 푼다 (사용자 결정 2026-09-26).
 import { query, type Options, type Query, type SDKMessage, type SDKUserMessage, type PermissionResult, type PermissionUpdate } from '@anthropic-ai/claude-agent-sdk';
-import { captureSystem, type SystemCapture } from './promptCapture.js';
+import { captureOriginal, captureSystem, type Capture, type SystemCapture } from './promptCapture.js';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,6 +11,7 @@ import { EventLog, unrewound } from './eventLog.js';
 import { AgentSession, CLAUDE_EFFORTS, effortMisfit, type ApproveOpts, type Command, type ModelsResult, type VendorSources } from './base.js';
 import { originOf } from './preview.js';
 import { SLCODE_PROMPT } from './prompt.js';
+import type { UnitOptions } from './units.js';
 import type { ClaudeLoad } from './profiles.js';
 import { withoutConnection } from './provider.js';
 
@@ -91,7 +92,19 @@ export type SessionOptions = {
   connection?: Record<string, string>;
   /** custom provider 의 thinking (provider.claudeThinking) — 없으면 adaptive */
   thinking?: Options['thinking'];
+  /** 세션 구성 항목 (units.unitOptions, ticket slcode-session-config-session-tab 2차) — env·막을 도구·설정 키를 다른 값 위에 얹는다 */
+  units?: UnitOptions;
+  /** slcode 고정 지시 — 세션 구성에서 끈 절을 뺀 SLCODE_PROMPT. 없으면 SLCODE_PROMPT 그대로 */
+  slcode?: string;
 };
+
+/** env 에 세션 구성 항목의 값을 얹는다 — null 은 지운다 */
+function withUnitEnv(env: Record<string, string | undefined>, units: Record<string, string | null> | undefined): Record<string, string | undefined> {
+  if (!units) return env;
+  const out = { ...env };
+  for (const [k, v] of Object.entries(units)) if (v === null) delete out[k]; else out[k] = v;
+  return out;
+}
 
 /** custom provider 세션의 플래그 settings 파일 — 키가 들어 있어 0600 (providers.json 과 같은 권한) */
 function connectionSettings(dir: string, settings: object): string {
@@ -124,6 +137,8 @@ export class ClaudeSession extends AgentSession {
   private quiet = false;
   private opts: SessionOptions;
   private preview: { key: string; p: Promise<SystemCapture> } | null = null;
+  /** variantPreview 가 받은 것 — <모델|모드>|<이름> */
+  private variants = new Map<string, Promise<SystemCapture>>();
   private running: Promise<void> = Promise.resolve();
   private restarting = false;
   /** 대화 되돌리기의 뒤에서 도는 재기동 — 옛 프로세스가 내려가고 새 run 이 뜨면 풀린다. 벤더에 묻는 rewind·rewindPreview·reopen·interrupt 가 기다린다 */
@@ -410,9 +425,14 @@ export class ClaudeSession extends AgentSession {
     const excludes = [...((opts.agent?.settings?.claudeMdExcludes as string[] | undefined) ?? []), ...(opts.load?.claudeMdExcludes ?? [])];
     // Remote Control 은 늘 자동으로 켜지 않는다 — 사용자 설정을 끈 프로필이면 ~/.claude 의 false 가 안 실려 계정 기본값으로 켜질 수 있다 (사용자 결정 2026-10-30)
     const conn = preview ? undefined : opts.connection;
-    const settings = { ...opts.agent?.settings, ...(excludes.length ? { claudeMdExcludes: excludes } : {}), remoteControlAtStartup: false, ...(conn ? { env: { ...(opts.agent?.settings?.env as object | undefined), ...conn } } : {}) };
+    // 세션 구성 항목의 설정 키는 플러그인 것 위에 — 막는 규칙(permissions.deny)만 합친다
+    const { permissions: unitPerm, ...unitSettings } = opts.units?.settings ?? {};
+    const agentPerm = opts.agent?.settings?.permissions as { deny?: string[] } | undefined;
+    const permissions = unitPerm ? { permissions: { ...agentPerm, deny: [...(agentPerm?.deny ?? []), ...((unitPerm as { deny: string[] }).deny)] } } : {};
+    const settings = { ...opts.agent?.settings, ...(excludes.length ? { claudeMdExcludes: excludes } : {}), remoteControlAtStartup: false, ...unitSettings, ...permissions, ...(conn ? { env: { ...(opts.agent?.settings?.env as object | undefined), ...conn } } : {}) };
     // slcode 고정 지시, 그 뒤에 팀 지시와 에이전트 플러그인의 지시문 (ticket slcode-append-system-prompt·slcode-agent-plugin)
-    const append = [SLCODE_PROMPT, opts.family, opts.agent?.append].filter(Boolean).join('\n\n');
+    const append = [opts.slcode ?? SLCODE_PROMPT, opts.family, opts.agent?.append].filter(Boolean).join('\n\n');
+    const disallowedTools = [...(opts.noAsk ? ['AskUserQuestion'] : []), ...(opts.units?.disallow ?? [])];
     return {
       cwd: this.cwd,
       // slcode 지시를 기본 프롬프트 뒤에.
@@ -427,7 +447,7 @@ export class ClaudeSession extends AgentSession {
       // custom provider 면 파일로 — SDK 는 객체를 --settings <JSON> 명령줄 인자로 넘겨 키가 ps 에 보인다 (2026-11-25 실측). 세션 폴더에 0600 으로, 띄울 때마다 새로 쓴다
       settings: conn ? connectionSettings(this.log.dir, settings) : settings as any,
       ...(opts.mcpServers ? { mcpServers: opts.mcpServers() } : {}),
-      ...(opts.noAsk ? { disallowedTools: ['AskUserQuestion'] } : {}),
+      ...(disallowedTools.length ? { disallowedTools } : {}),
       ...(opts.allowedTools?.length ? { allowedTools: opts.allowedTools } : {}),
       // 기본은 CLI 와 같은 로드 — user/project/local (스파이크 (a) 실측: 플러그인·스킬·훅·MCP 가 CLI 와 같다). 프로필이 줄이고 skill 을 거른다 (ticket slcode-session-profile)
       settingSources: opts.load?.settingSources ?? ['user', 'project', 'local'],
@@ -437,9 +457,10 @@ export class ClaudeSession extends AgentSession {
       // CLAUDE_CODE_DISABLE_ARTIFACT=1 도 늘 — 셸의 같은 값은 STRIP_ENV(CLAUDE_*)가 지우므로 여기서 다시 넣는다 (사용자 결정 2026-10-30)
       // CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 도 늘 — auto memory(# Memory 절·MEMORY.md·메모리 쓰기·autoDream)를 끈다. 세션 내용이 전역 메모리에 쓰이지 않게 (사용자 결정 2026-11-25, CLI 2.1.322 확인)
       // custom provider 면 어디서 온 연결 값이든 지우고 프로바이더 값을 맨 위에 (provider.ts, ticket slcode-custom-provider)
-      env: conn
+      // 세션 구성 항목의 env 는 맨 위에 — 늘 끄는 auto memory 도 항목(claude.memory)을 켜면 풀린다 (사용자 2026-11-25 "고급 옵션에서만 켬")
+      env: withUnitEnv(conn
         ? { ...withoutConnection({ ...(opts.env ?? process.env), ...opts.agent?.env, ...opts.load?.env }), ...conn, IS_SANDBOX: '1', CLAUDE_CODE_DISABLE_ARTIFACT: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }
-        : { ...(opts.env ?? process.env), ...opts.agent?.env, ...opts.load?.env, IS_SANDBOX: '1', CLAUDE_CODE_DISABLE_ARTIFACT: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' },
+        : { ...(opts.env ?? process.env), ...opts.agent?.env, ...opts.load?.env, IS_SANDBOX: '1', CLAUDE_CODE_DISABLE_ARTIFACT: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }, opts.units?.env),
       ...(this.log.meta.model ? { model: this.log.meta.model } : {}),
     };
   }
@@ -447,22 +468,60 @@ export class ClaudeSession extends AgentSession {
   /** 이 세션이 보내는 system 글들과 messages 에 붙는 글 (ticket slcode-sidebar-revamp, 세션 구성) — 지금 실행의 옵션으로 Claude Code 를 가짜 API 에 한 번 돌려 받는다.
    *  모델·권한 모드마다 한 번 받아 둔다(모델별 문단, 모드별 안내가 다르다). 요금·대화 기록 없음, 훅은 끄고 돈다 */
   systemPreview(): Promise<SystemCapture> {
-    const model = this.log.meta.model ?? null, mode = this.log.meta.permissionMode ?? this.opts.permissionMode ?? null;
-    const key = `${model}|${mode}`;
+    const key = this.previewKey();
     if (this.preview?.key !== key) {
-      // 권한 모드와 승인 콜백도 실행처럼 — 콜백이 없으면 Claude Code 가 EnterPlanMode 같은 도구를 빼서 messages 의 도구 목록이 달라진다. 가짜 API 라 도구를 부르지 않는다
-      const p = captureSystem({ ...this.loadOptions(this.opts, true), ...(mode ? { permissionMode: mode as any } : {}), allowDangerouslySkipPermissions: true,
-        canUseTool: async () => ({ behavior: 'deny', message: 'preview' }) });
+      const p = this.capture(this.loadOptions(this.opts, true));
       this.preview = { key, p };
       p.catch(() => { if (this.preview?.p === p) this.preview = null; }); // 실패는 다음에 다시
     }
     return this.preview!.p;
   }
 
+  /** 옵션 하나를 바꾼 systemPreview (ticket slcode-session-config-session-tab 2차, 프롬프트 칸 항목의 영향) — env 는 덮어쓸 값(null 은 지운다), load 는 바꾼 로드 설정. name 마다 받아 둔다 */
+  variantPreview(name: string, change: { env?: Record<string, string | null>; load?: ClaudeLoad; disallow?: string[]; allow?: string[]; settings?: Record<string, unknown> }): Promise<SystemCapture> {
+    const key = `${this.previewKey()}|${name}`;
+    let p = this.variants.get(key);
+    if (!p) {
+      const o = this.loadOptions(change.load ? { ...this.opts, load: change.load } : this.opts, true);
+      const env = { ...o.env };
+      for (const [k, v] of Object.entries(change.env ?? {})) if (v == null) delete env[k]; else env[k] = v;
+      // 기능 무리 — 도구를 막거나 풀고, 설정 키를 덮는다 (preview 의 settings 는 늘 객체: 연결 파일은 preview 에서 쓰지 않는다)
+      const disallowedTools = [...(o.disallowedTools ?? []).filter((t) => !change.allow?.includes(t)), ...(change.disallow ?? [])];
+      const settings = change.settings ? { ...(o.settings as object), ...change.settings } : o.settings;
+      const got = this.capture({ ...o, env, settings, ...(disallowedTools.length ? { disallowedTools } : {}) });
+      this.variants.set(key, got);
+      got.catch(() => { if (this.variants.get(key) === got) this.variants.delete(key); });
+      p = got;
+    }
+    return p;
+  }
+
+  /** 프롬프트 고정이 받아 둘 글 — 이 실행의 옵션 그대로, 기본 프롬프트로 (pinnedPrompt.ts) */
+  pinCapture(): Promise<Capture> {
+    return captureOriginal(this.loadOptions(this.opts, true));
+  }
+
+  /** 이 실행이 Claude Code 에 넘기는 env·막는 도구·설정 키(flag 설정만 — 사용자·프로젝트 설정 파일의 값은 보지 않는다) — 프롬프트 칸 항목이 지금 켜져 있는지.
+   *  bare 면 세션 구성 항목을 얹기 전 값(항목의 기본) */
+  loaded(bare = false): { env: Record<string, string | undefined>; disallowed: string[]; settings: Record<string, unknown> } {
+    const o = this.loadOptions(bare ? { ...this.opts, units: undefined } : this.opts, true);
+    return { env: o.env ?? {}, disallowed: o.disallowedTools ?? [], settings: o.settings as Record<string, unknown> };
+  }
+
+  private previewKey(): string {
+    return `${this.log.meta.model ?? null}|${this.log.meta.permissionMode ?? this.opts.permissionMode ?? null}`;
+  }
+
+  /** 권한 모드와 승인 콜백도 실행처럼 — 콜백이 없으면 Claude Code 가 EnterPlanMode 같은 도구를 빼서 messages 의 도구 목록이 달라진다. 가짜 API 라 도구를 부르지 않는다 */
+  private capture(o: Options): Promise<SystemCapture> {
+    const mode = this.log.meta.permissionMode ?? this.opts.permissionMode ?? null;
+    return captureSystem({ ...o, ...(mode ? { permissionMode: mode as any } : {}), allowDangerouslySkipPermissions: true, canUseTool: async () => ({ behavior: 'deny', message: 'preview' }) });
+  }
+
   private async run(opts: SessionOptions) {
     const resume = opts.resume ?? this.log.meta.vendorSessionId ?? undefined;
     const permissionMode = opts.permissionMode ?? this.log.meta.permissionMode ?? undefined;
-    this.preview = null; // 이 실행의 옵션으로 다시 받는다
+    this.preview = null; this.variants.clear(); // 이 실행의 옵션으로 다시 받는다
     const q = query({
       prompt: this.input,
       options: {

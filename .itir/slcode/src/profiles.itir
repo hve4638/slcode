@@ -5,8 +5,11 @@ import { BUILTIN_DIR } from './client'
 role: 세션 시작 프로필 (ticket slcode-session-profile, 사용자 결정 2026-10-28 — ws docs/ticket/slcode-session-profile/TICKET.md). 새 세션을 띄울 때 고른다(`slcode new --profile <이름>`·slcode.new 동사 --profile, 생략하면 default). 세션 meta.profile 에는 이름만 남기고(default 는 남기지 않는다) 띄울 때마다(resume·core 교체 포함) 그 프로필의 지금 값을 읽는다 — 프로필을 고치면 그 프로필로 띄우는 다음 기동부터, 지운 프로필이면 default 로 띄우고 알린다. 프로필이 정하는 것: 실을 slcode 에이전트 플러그인(플러그인별 on, 정하지 않은 것은 rest)과 그 part·옵션 값(설정 값 층 기본 설정 < 프로필 < 세션), Claude 가 사용자(~/.claude)·프로젝트 설정을 읽을지·CLAUDE.md 만 따로 뺄지·Claude 내장 skill 을 숨길지. 기본 제공 default(전부 — 내장 플러그인 포함)·minimal(플러그인·설정·내장 skill 없음 — 내장 플러그인도 싣지 않는다)(이름은 2026-11-18 사용자 결정으로 bare 에서 바꿨다 — 옛 이름은 잇지 않는다, 0.x 구판 호환 없음 사용자 2026-11-22)는 config.json 에 없고 고칠 수 없다. 사용자 프로필은 config.json 의 profiles(agentPlugins 의 잠금·쓰기를 쓴다). Codex 는 실을 플러그인과 그 값만 따르고 claude.* 에 해당하는 것은 없다 — 사용자 설정을 막을 옵션이 없고(-c mcp_servers={} 로도 사용자 MCP 가 남는다, 0.159 실측), pi 계열로 가기 전의 중간 단계라 우회책(가짜 CODEX_HOME + auth.json·sessions 링크 + CODEX_SQLITE_HOME — 동작은 실측으로 확인)을 두지 않는다 (사용자 2026-10-28). 이름 바꾸기(ticket slcode-profile-manager, 사용자 2026-11-18): 옛 이름은 새 이름으로 이어 준다 — config.json 최상위 profileRenames {옛 이름: 새 이름} 에 적고, 세션 meta 는 고치지 않는다(떠 있는 세션은 meta 를 메모리에서 다시 써서 바깥에서 고친 값이 덮인다). 읽는 길(getProfile·sessionProfile — 세션 기동·CLI --profile)만 옛 이름을 풀고, 고치는 길(set·remove·rename)은 지금 이름만 받는다. 옛 이름으로 새 프로필을 만들면 그 기록을 지워 옛 이름은 새로 만든 프로필이 된다. slcode-plugin 의 readConfig·writeConfig 는 모르는 항목을 그대로 두므로 slcode-plugin 은 이 항목을 모른다.
 
 type ClaudeLoadSpec
-type ClaudeSpec
+type Units
 type Profile
+export fn loadSpec(u) -> ClaudeLoadSpec {
+  role: 항목 값(units 의 claude.user·claude.project·claude.userMd·claude.projectMd·claude.builtinSkills)에서 Claude 로드 설정을 — 없는 키는 켜짐. 프로필은 0.6.x 의 claude.{…,prompt} 대신 units·prompt 를 둔다(사용자 2026-12-02, 0.x 구판 호환 없음). profile set 은 항목 키(claude.user-md 처럼 kebab 도)를 on|off 로, --unset 은 키를 지워 기본으로
+}
 type ProfileRow
 export fn profileSummary(p) -> String {
   role: 화면(시작 화면·대화 화면의 프로필 고르기)에 보이는 한 줄 — 실을 플러그인 · Claude 사용자·프로젝트 설정(CLAUDE.md 끔) · 내장 skill 숨김. CLI 의 profile list 는 영어 세 줄(cli describeProfile)

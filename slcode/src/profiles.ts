@@ -13,26 +13,33 @@ import { parseAssignment } from 'slcode-plugin/agentFormat';
 import { agentPaths, builtinPlugins, locked, pluginManifest, readConfig, writeConfig, type AgentConfig, type PluginLayer } from 'slcode-plugin/agentPlugins';
 import { BUILTIN_DIR } from './client.js';
 import { deletePrompt, latestVersion, movePrompt, promptNames } from './promptLibrary.js';
+import { isUnitKey } from './units.js';
 
 /** Claude 가 읽을 것 — 끄면 그 출처의 CLAUDE.md·skill·플러그인·MCP·훅·권한이 함께 빠진다 (SDK settingSources). Md 는 CLAUDE.md 만 따로 끈다 */
 export type ClaudeLoadSpec = { user: boolean; project: boolean; userMd: boolean; projectMd: boolean; builtinSkills: boolean };
-/** prompt 는 고른 system prompt 의 이름 (promptLibrary.ts, ticket slcode-prompt-library) — 없으면 벤더 기본(Claude Code 가 만드는 그대로, 덮어쓰지 않는다).
- *  0.6.0 의 claude.systemPrompt 는 읽지 않는다(0.x 구판 호환 없음, 사용자 2026-11-21) */
-export type ClaudeSpec = ClaudeLoadSpec & { prompt?: string };
+/** 세션 구성 항목의 켜고 끔 (units.ts, ticket slcode-session-config-session-tab 2차) — 키는 하네스 이름으로 시작한다: claude.* 는 Claude Code 세션에만, slcode.* 는 모든 하네스에.
+ *  없는 키는 켜짐(벤더 기본). 프로필과 세션 meta 가 같은 키를 쓰고 세션이 프로필을 덮는다 (사용자 2026-12-02) */
+export type Units = Record<string, boolean>;
 /** plugins 는 플러그인별 싣기(on)와 part·옵션 값(on 이 없으면 rest 를 따른다), rest 는 plugins 에서 on 을 정하지 않은 플러그인(나중에 설치한 것 포함)을 실을지 —
- *  세션에 싣는 쪽(slcode-plugin agentPlugins.PluginLayer)이 이 꼴을 받는다 */
-export type Profile = PluginLayer & { claude: ClaudeSpec };
+ *  세션에 싣는 쪽(slcode-plugin agentPlugins.PluginLayer)이 이 꼴을 받는다.
+ *  prompt 는 고른 system prompt 의 이름 (promptLibrary.ts, ticket slcode-prompt-library) — 없으면 벤더 기본(Claude Code 가 만드는 그대로, 덮어쓰지 않는다).
+ *  0.6.x 의 claude.{user,…,prompt} 는 읽지 않는다 — units 의 claude.user 등과 prompt 로 옮겼다(0.x 구판 호환 없음, 사용자 2026-12-02) */
+export type Profile = PluginLayer & { prompt?: string; units?: Units };
 export const DEFAULT_PROFILE = 'default';
-const ALL: ClaudeLoadSpec = { user: true, project: true, userMd: true, projectMd: true, builtinSkills: true };
 // CLAUDE.md 끄기는 출처가 켜져 있을 때만 뜻이 있다 — minimal 에서 만든 프로필이 출처를 켜면 그 CLAUDE.md 도 실린다
-const NONE: ClaudeLoadSpec = { user: false, project: false, userMd: true, projectMd: true, builtinSkills: false };
 export const BUILTIN_PROFILES: Record<string, Profile> = {
-  default: { plugins: {}, rest: true, claude: ALL },
-  minimal: { plugins: {}, rest: false, claude: NONE },
+  default: { plugins: {}, rest: true },
+  minimal: { plugins: {}, rest: false, units: { 'claude.user': false, 'claude.project': false, 'claude.builtinSkills': false } },
 };
+/** Claude 로드 설정의 항목 키 */
+const LOAD_KEYS = new Set(['claude.user', 'claude.project', 'claude.userMd', 'claude.projectMd', 'claude.builtinSkills']);
+/** 항목 값에서 Claude 로드 설정을 — 없는 키는 켜짐 */
+export function loadSpec(u: Units = {}): ClaudeLoadSpec {
+  return { user: u['claude.user'] ?? true, project: u['claude.project'] ?? true, userMd: u['claude.userMd'] ?? true, projectMd: u['claude.projectMd'] ?? true, builtinSkills: u['claude.builtinSkills'] ?? true };
+}
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-/** profile set 의 Claude 키 — claude.<키>=on|off */
-const CLAUDE_KEYS: Record<string, keyof ClaudeLoadSpec> = { user: 'user', project: 'project', 'user-md': 'userMd', 'project-md': 'projectMd', 'builtin-skills': 'builtinSkills' };
+/** profile set 의 항목 키 — <키>=on|off. 마디는 kebab 으로도 받는다(claude.user-md = claude.userMd) */
+const unitKeyOf = (key: string): string | null => { const k = key.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase()); return isUnitKey(k) ? k : null; };
 /** profile set 의 system prompt 키 — system-prompt=<프롬프트 이름>, --unset system-prompt 는 벤더 기본으로 */
 const PROMPT_KEY = 'system-prompt';
 
@@ -138,7 +145,7 @@ function dropRenames(c: Config, drop: (old: string, to: string) => boolean) {
 export async function removePrompt(name: string, stateDir?: string): Promise<{ name: string; removed: boolean }> {
   const ap = agentPaths(stateDir);
   return locked(ap, () => {
-    const users = Object.entries((readConfig(ap) as Config).profiles ?? {}).filter(([, p]) => (p as Profile).claude?.prompt === name).map(([n]) => n);
+    const users = Object.entries((readConfig(ap) as Config).profiles ?? {}).filter(([, p]) => (p as Profile).prompt === name).map(([n]) => n);
     if (users.length) throw new Error(`prompt ${name} is used by profile ${users.join(', ')}`);
     return { name, removed: deletePrompt(stateOf(ap), name) };
   });
@@ -150,7 +157,7 @@ export async function renamePrompt(from: string, to: string, stateDir?: string):
     const c = readConfig(ap) as Config;
     movePrompt(stateOf(ap), from, to);
     let changed = false;
-    for (const p of Object.values(c.profiles ?? {})) if ((p as Profile).claude?.prompt === from) { (p as Profile).claude.prompt = to; changed = true; }
+    for (const p of Object.values(c.profiles ?? {})) if ((p as Profile).prompt === from) { (p as Profile).prompt = to; changed = true; }
     if (changed) writeConfig(ap, c);
     return { from, to };
   });
@@ -158,8 +165,10 @@ export async function renamePrompt(from: string, to: string, stateDir?: string):
 /** unset 키의 값을 p 에서 지운다 (p 를 바꾼다) — `<플러그인>` 은 on, `<플러그인>.<part|옵션>` 은 그 값. 빈 칸은 걷는다. 틀린 키는 던진다 */
 function unassign(p: Profile, unset: string[], c: AgentConfig, ap: ReturnType<typeof agentPaths>): Profile {
   for (const key of unset) {
-    if (key === PROMPT_KEY) { delete p.claude.prompt; continue; }
-    if (key === 'other-plugins' || key.startsWith('claude.')) throw new Error(`${key} always has a value: set it with ${key}=on|off`);
+    if (key === PROMPT_KEY) { delete p.prompt; continue; }
+    if (key === 'other-plugins') throw new Error(`${key} always has a value: set it with ${key}=on|off`);
+    const u = unitKeyOf(key);
+    if (u) { if (p.units) { delete p.units[u]; if (!Object.keys(p.units).length) delete p.units; } continue; }
     const dot = key.indexOf('.');
     const plugin = dot < 0 ? key : key.slice(0, dot);
     const v = p.plugins[plugin];
@@ -195,13 +204,14 @@ function assign(p: Profile, assignments: string[], c: AgentConfig, ap: ReturnTyp
     if (key === 'other-plugins') { p.rest = onOff(key, raw); continue; }
     if (key === PROMPT_KEY) {
       if (latestVersion(stateOf(ap), raw) === null) throw new Error(`no system prompt ${raw}${promptNames(stateOf(ap)).length ? ` (${promptNames(stateOf(ap)).join(', ')})` : ''}`);
-      p.claude.prompt = raw; continue;
+      p.prompt = raw; continue;
     }
-    if (key.startsWith('claude.') && CLAUDE_KEYS[key.slice(7)]) { p.claude[CLAUDE_KEYS[key.slice(7)]] = onOff(key, raw); continue; }
+    const u = unitKeyOf(key);
+    if (u) { (p.units ??= {})[u] = onOff(key, raw); continue; }
     const dot = key.indexOf('.');
     const plugin = dot < 0 ? key : key.slice(0, dot);
     if (c.addons?.[plugin]) throw new Error(`${plugin} is an addon of ${c.addons[plugin].base} and loads with it: use ${c.addons[plugin].base}.<part>=on|off`);
-    if (!known(c, plugin)) throw new Error(`no agent plugin ${plugin} (slcode plugin list; claude keys: ${Object.keys(CLAUDE_KEYS).map((k) => `claude.${k}`).join(', ')}, ${PROMPT_KEY})`);
+    if (!known(c, plugin)) throw new Error(`no agent plugin ${plugin} (slcode plugin list; item keys like claude.user, claude.git, claude.tool:<tool>, slcode.display; ${PROMPT_KEY})`);
     const v = (p.plugins[plugin] ??= {});
     if (dot < 0) { v.on = onOff(key, raw); continue; }
     const r = parseAssignment(pluginManifest(ap, c, plugin, BUILTIN_DIR), `${key.slice(dot + 1)}=${raw}`);
@@ -215,10 +225,11 @@ export function profileSummary(p: Profile): string {
   const named = Object.entries(p.plugins);
   const on = named.filter(([, v]) => v.on === true).map(([n]) => n), off = named.filter(([, v]) => v.on === false).map(([n]) => n);
   const which = p.rest ? (off.length ? `플러그인 전부 (${off.join(', ')} 빼고)` : '플러그인 전부') : on.length ? `플러그인 ${on.join(', ')}` : '플러그인 없음';
-  const c = p.claude;
+  const c = loadSpec(p.units);
   const src = (k: string, set: boolean, md: boolean) => (set ? (md ? k : `${k} (CLAUDE.md 끔)`) : null);
   const claude = [src('사용자 설정', c.user, c.userMd), src('프로젝트 설정', c.project, c.projectMd)].filter(Boolean);
-  return [which, claude.length ? `Claude ${claude.join(' · ')}` : 'Claude 설정 끔', c.builtinSkills ? null : '내장 skill 숨김', c.prompt ? `system prompt ${c.prompt}` : null].filter(Boolean).join(' · ');
+  const more = Object.entries(p.units ?? {}).filter(([k, v]) => !LOAD_KEYS.has(k) && !v).length;
+  return [which, claude.length ? `Claude ${claude.join(' · ')}` : 'Claude 설정 끔', c.builtinSkills ? null : '내장 skill 숨김', more ? `항목 ${more}개 끔` : null, p.prompt ? `system prompt ${p.prompt}` : null].filter(Boolean).join(' · ');
 }
 
 export type ProfileRow = { name: string; builtin: boolean; profile: Profile };

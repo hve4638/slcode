@@ -87,9 +87,9 @@ test('profiles: system-prompt 키로 고르고 되돌리며, 이름을 바꾸면
   assert.throws(() => createPrompt(dir, 'p1'), /already exists/);
   assert.throws(() => createPrompt(dir, '../x'), /prompt name/);
   await setProfile('a', ['system-prompt=p1'], dir);
-  assert.equal(getProfile('a', dir)!.claude.prompt, 'p1');
+  assert.equal(getProfile('a', dir)!.prompt, 'p1');
   await addProfile('b', 'a', dir);
-  assert.equal(getProfile('b', dir)!.claude.prompt, 'p1', '복제하면 같은 프롬프트를 고른다');
+  assert.equal(getProfile('b', dir)!.prompt, 'p1', '복제하면 같은 프롬프트를 고른다');
   // 복제는 판째·설명째, 이름 바꾸기는 고른 프로필도 고친다
   addVersion(dir, 'p1', { original: null, spec: null }); writeDescription(dir, 'p1', 'note');
   copyPrompt(dir, 'p1', 'p2');
@@ -97,12 +97,12 @@ test('profiles: system-prompt 키로 고르고 되돌리며, 이름을 바꾸면
   assert.throws(() => copyPrompt(dir, 'p1', 'p2'), /already exists/);
   await assert.rejects(renamePrompt('p1', 'p2', dir), /already exists/);
   await renamePrompt('p1', 'p0', dir);
-  assert.deepEqual([getProfile('a', dir)!.claude.prompt, getProfile('b', dir)!.claude.prompt, latestVersion(dir, 'p1')], ['p0', 'p0', null]);
+  assert.deepEqual([getProfile('a', dir)!.prompt, getProfile('b', dir)!.prompt, latestVersion(dir, 'p1')], ['p0', 'p0', null]);
   await renamePrompt('p0', 'p1', dir);
   await assert.rejects(removePrompt('p1', dir), /used by profile a, b/);
   await setProfile('a', [], dir, ['system-prompt']);
   await setProfile('b', [], dir, ['system-prompt']);
-  assert.equal(getProfile('a', dir)!.claude.prompt, undefined);
+  assert.equal(getProfile('a', dir)!.prompt, undefined);
   assert.deepEqual(await removePrompt('p1', dir), { name: 'p1', removed: true });
   assert.equal(latestVersion(dir, 'p1'), null);
 });

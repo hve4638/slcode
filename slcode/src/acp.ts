@@ -58,6 +58,8 @@ export type AcpOptions = {
   autoAllow?: string[];
   /** 팀 지시 (prompt.familyPrompt) — SLCODE_PROMPT 바로 뒤에 */
   family?: string;
+  /** slcode 고정 지시 — 세션 구성에서 끈 절을 뺀 것 (ticket slcode-session-config-session-tab 2차). 없으면 SLCODE_PROMPT 그대로 */
+  slcode?: string;
 };
 
 class RpcError extends Error { constructor(message: string, readonly code: number | null) { super(message); } }
@@ -271,7 +273,7 @@ export class AcpSession extends AgentSession {
         }
       }
       // slcode 고정 지시·팀 지시는 새 대화에만 — 에이전트 기본 프롬프트 뒤에 덧붙는다 (Codex 의 developerInstructions 와 같은 자리)
-      const prompt = [SLCODE_PROMPT, this.opts.family].filter(Boolean).join('\n\n');
+      const prompt = [this.opts.slcode ?? SLCODE_PROMPT, this.opts.family].filter(Boolean).join('\n\n');
       if (!r) {
         r = await this.request('session/new', { ...base, ...(append ? { _meta: { antigravity: { systemPrompt: { append: prompt } } } } : {}) });
         this.sessionId = r.sessionId;
@@ -530,7 +532,7 @@ export class AcpSession extends AgentSession {
     const key = this.model ?? '';
     let p = this.previews.get(key);
     if (!p) {
-      p = captureAcp(this.v, { cwd: this.cwd, env: this.opts.env ?? process.env, model: this.model, append: [SLCODE_PROMPT, this.opts.family].filter(Boolean).join('\n\n'), mcpServers: this.opts.mcpServers ?? [] });
+      p = captureAcp(this.v, { cwd: this.cwd, env: this.opts.env ?? process.env, model: this.model, append: [this.opts.slcode ?? SLCODE_PROMPT, this.opts.family].filter(Boolean).join('\n\n'), mcpServers: this.opts.mcpServers ?? [] });
       this.previews.set(key, p);
       p.catch(() => this.previews.delete(key)); // 실패는 다음에 다시
     }

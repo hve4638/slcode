@@ -1,0 +1,22 @@
+import { Capture } from './promptCapture'
+import { filler } from './promptLibrary'
+import { Norm } from './systemPrompt'
+import { dropSections } from './units'
+
+role: 프롬프트 고정 (ticket slcode-session-config-session-tab 2차, 사용자 2026-12-02 B안) — Claude Code 가 판을 올려 기본 프롬프트 글을 바꿔도 세션은 받아 둔 글을 쓴다. 세션 폴더의 pinned-prompt.json 에 이 세션에 보내는 글(promptCapture.captureOriginal)을 자리표시로 두고, core 가 띄울 때 그 글을 직접 넘긴다(프롬프트 판과 같은 길). basis 는 받을 때 글을 바꾸는 slcode 쪽 값(항목의 env·설정·로드, 모델)의 지문 — 다르면 쓰지 않고 다시 받는다. 받는 때는 첫 턴이 끝난 뒤(띄우는 시간을 늘리지 않는다). 글을 직접 넘기면 Claude Code 가 첫 메시지의 git 상태를 빼므로 같은 꼴의 글을 끝에 붙인다. 프로필 프롬프트를 고르지 않은 Claude 세션은 늘 고정이다(사용자 2026-12-02). 세션을 지우면 폴더와 함께 지워진다
+
+export val PINNED_FILE
+type Pinned
+export fn pinBasis(v) -> String
+export fn readPinned(dir) -> Pinned? {
+  role: 세션 폴더의 받아 둔 글 — 없거나 꼴이 아니면 null
+}
+export fn writePinned(dir, cap, basis, norm) {
+  role: 받은 글을 자리표시(norm)로 바꿔 0600 으로 쓴다
+}
+export fn pinnedBlocks(p, cuts, at, git) -> Text[] {
+  role: 보낼 배열 블록 글 — cuts('claude.sys:<제목>' 로 끈 절)를 빼고 자리표시를 채운 뒤 git 상태를 마지막 블록 끝에
+}
+export fn gitStatusText(cwd) -> Text? {
+  role: Claude Code 의 gitStatus 와 같은 꼴(현재 브랜치·주 브랜치·git 사용자·status --short 2천 자까지·최근 커밋 5개) — git 저장소가 아니면 null
+}

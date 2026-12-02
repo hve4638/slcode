@@ -18,14 +18,16 @@ const CATS = [['light', '라이트'], ['dark', '다크'], ['other', '기타']];
 export const DEFAULTS = { theme: 'system', context: { warn: true, yellow: 30, red: 50 }, inspect: false, team: true };
 
 // 버튼 아이콘 — 닫기·뒤로·더하기·빼기·줄 표시를 글자(✕ ‹ › × +)로 쓰지 않는다. 글자는 글꼴마다 앉는 높이가 달라 Windows 에서 버튼·한글과 어긋났다 (ticket slcode-glyph-icons-to-svg, 사용자 2026-11-26).
-// Lucide(ISC) x·plus·minus·chevron-left·chevron-right·square, 고지는 app.js 의 ICONS 위. 대화 화면의 모듈이 여기서 가져간다. 시작 화면 모듈(start·profiles·prompt)은 따로 실려 제 안에 둔다
+// Lucide(ISC) x·check·plus·minus·chevron-left·chevron-right·square·rotate-ccw, 고지는 app.js 의 ICONS 위. 대화 화면의 모듈이 여기서 가져간다. 시작 화면 모듈(start·profiles·prompt)은 따로 실려 제 안에 둔다
 const GLYPHS = {
   x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
   plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
   minus: '<path d="M5 12h14"/>',
   back: '<path d="m15 18-6-6 6-6"/>', // chevron-left
   next: '<path d="m9 18 6-6-6-6"/>', // chevron-right
   square: '<rect width="18" height="18" x="3" y="3" rx="2"/>',
+  undo: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>', // rotate-ccw
 };
 /** 글자 크기(1em)를 따르는 선 아이콘 — style.css svg.gi */
 export const glyph = (name) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'gi'); s.setAttribute('aria-hidden', 'true'); s.innerHTML = GLYPHS[name]; return s; };

@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import { addPlugin, agentPaths, removePlugin, currentBuilds, loadSessionPlugins, readConfig, reloadSessionPlugins, setPlugin } from 'slcode-plugin/agentPlugins';
-import { addProfile, claudeLoad, getProfile, listProfiles, removeProfile, renameProfile, sessionProfile, setProfile } from '../src/profiles.ts';
+import { addProfile, claudeLoad, getProfile, listProfiles, loadSpec, removeProfile, renameProfile, sessionProfile, setProfile } from '../src/profiles.ts';
 import { profileMethod, type ProfileMethod } from '../src/profileMethods.ts';
 import { EventLog } from '../src/eventLog.ts';
 import { corePaths } from '../src/paths.ts';
@@ -40,7 +40,7 @@ test('기본 제공: default 는 전부, minimal 은 아무것도 — 고치거�
   const dir = tmp('state');
   assert.deepEqual(listProfiles(dir).map((r) => [r.name, r.builtin]), [['default', true], ['minimal', true]]);
   assert.equal(getProfile('default', dir)!.rest, true);
-  assert.deepEqual(getProfile('minimal', dir)!.claude, { user: false, project: false, userMd: true, projectMd: true, builtinSkills: false });
+  assert.deepEqual(loadSpec(getProfile('minimal', dir)!.units), { user: false, project: false, userMd: true, projectMd: true, builtinSkills: false });
   await assert.rejects(addProfile('minimal', 'default', dir), /built-in/);
   await assert.rejects(setProfile('default', ['claude.user=off'], dir), /built-in/);
   await assert.rejects(removeProfile('default', dir), /built-in/);
@@ -56,11 +56,14 @@ test('사용자 프로필: from 의 값으로 시작하고, set 은 플러그인
   await assert.rejects(addProfile('basic', 'default', dir), /already exists/);
   await assert.rejects(addProfile('x', 'nope', dir), /no profile nope/);
   await assert.rejects(addProfile('../x', 'default', dir), /must match/);
-  const r = await setProfile('basic', ['core=on', 'core.ponytail=on', 'core.proactive=true', 'claude.project=on', 'claude.project-md=off'], dir);
+  const r = await setProfile('basic', ['core=on', 'core.ponytail=on', 'core.proactive=true', 'claude.project=on', 'claude.project-md=off', 'claude.git=off', 'claude.tool:WebFetch=off', 'slcode.display=off'], dir);
   assert.deepEqual(r.profile.plugins, { core: { on: true, parts: { ponytail: true }, options: { proactive: true } } });
   assert.equal(r.profile.rest, false);
-  assert.deepEqual(r.profile.claude, { user: false, project: true, userMd: true, projectMd: false, builtinSkills: false });
-  for (const bad of [['core.base=off'], ['nope=on'], ['core=maybe'], ['claude.user=yes'], ['core.proactive=1']]) {
+  // 항목 키 (사용자 2026-12-02) — claude.<키> 는 kebab 으로도, 줄 하나가 항목인 것과 slcode 절도
+  assert.deepEqual(r.profile.units, { 'claude.user': false, 'claude.project': true, 'claude.builtinSkills': false, 'claude.projectMd': false, 'claude.git': false, 'claude.tool:WebFetch': false, 'slcode.display': false });
+  assert.deepEqual(loadSpec(r.profile.units), { user: false, project: true, userMd: true, projectMd: false, builtinSkills: false });
+  assert.deepEqual((await setProfile('basic', [], dir, ['claude.git', 'claude.tool:WebFetch', 'slcode.display'])).profile.units, { 'claude.user': false, 'claude.project': true, 'claude.builtinSkills': false, 'claude.projectMd': false }, 'unset 은 프로필 기본으로');
+  for (const bad of [['core.base=off'], ['nope=on'], ['core=maybe'], ['claude.user=yes'], ['core.proactive=1'], ['claude.nope=off']]) {
     await assert.rejects(setProfile('basic', ['other-plugins=on', ...bad], dir), undefined, bad[0]);
   }
   assert.equal(getProfile('basic', dir)!.rest, false, '틀린 set 은 앞의 값도 남기지 않는다');
@@ -274,14 +277,14 @@ test('이름 바꾸기: 옛 이름은 새 이름으로 이어 주고(두 번 바
   assert.deepEqual([sessionProfile('c', dir).name, sessionProfile('c', dir).missing], ['default', 'c']);
 });
 
-test('되돌리기(unset): 플러그인 on·part·옵션 값을 지워 따름으로 — other-plugins·claude·없는 part 는 거절하고 아무것도 바꾸지 않는다', async () => {
+test('되돌리기(unset): 플러그인 on·part·옵션 값을 지워 따름으로 — other-plugins·없는 part 는 거절하고 아무것도 바꾸지 않는다', async () => {
   const dir = await installed();
   await addProfile('p', 'default', dir, ['core=off', 'sfa.ponytail=on', 'sfa.proactive=true']);
   let r = await setProfile('p', [], dir, ['core']);
   assert.deepEqual(r.profile.plugins, { sfa: { parts: { ponytail: true }, options: { proactive: true } } }, '빈 칸은 걷는다');
   r = await setProfile('p', ['core=on'], dir, ['sfa.ponytail', 'sfa.proactive']);
   assert.deepEqual(r.profile.plugins, { core: { on: true } });
-  for (const [key, why] of [['other-plugins', /always has a value/], ['claude.user', /always has a value/], ['sfa.nope', /no part or option named nope/], ['nope', /no agent plugin nope/]] as const) {
+  for (const [key, why] of [['other-plugins', /always has a value/], ['sfa.nope', /no part or option named nope/], ['nope', /no agent plugin nope/]] as const) {
     await assert.rejects(setProfile('p', ['sfa=off'], dir, [key]), why);
   }
   assert.deepEqual(getProfile('p', dir)!.plugins, { core: { on: true } }, '틀리면 아무것도 바꾸지 않는다');

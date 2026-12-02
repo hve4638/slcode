@@ -3,7 +3,7 @@
 // 가져오기(prompt.fetch)만 Claude Code 를 돌린다(약 1초, 요금 없음) — 받은 원본은 새 판에 저장되어 편집 창·세션이 다시 받지 않는다.
 import os from 'node:os';
 import { stripEnv } from './core.js';
-import { claudeLoad, DEFAULT_PROFILE, getProfile, listProfiles, removePrompt, renamePrompt } from './profiles.js';
+import { claudeLoad, DEFAULT_PROFILE, loadSpec, getProfile, listProfiles, removePrompt, renamePrompt } from './profiles.js';
 import { SLCODE_PROMPT } from './prompt.js';
 import { capturePrompt } from './promptCapture.js';
 import { addVersion, checkPromptName, copyPrompt, createPrompt, firstSpec, latestVersion, promptNames, readDescription, readVersion, writeDescription, type PromptVersion } from './promptLibrary.js';
@@ -42,7 +42,7 @@ export async function promptMethod(dir: string, cwd: string, method: PromptMetho
       const profiles = listProfiles(dir);
       const rows: PromptRow[] = promptNames(dir).map((name) => {
         const latest = latestVersion(dir, name) ?? 0, o = readVersion(dir, name, latest)?.original;
-        return { name, latest, fetchedAt: o?.fetchedAt ?? null, model: o ? o.model : null, description: readDescription(dir, name) ?? '', usedBy: profiles.filter((r) => r.profile.claude.prompt === name).map((r) => r.name) };
+        return { name, latest, fetchedAt: o?.fetchedAt ?? null, model: o ? o.model : null, description: readDescription(dir, name) ?? '', usedBy: profiles.filter((r) => r.profile.prompt === name).map((r) => r.name) };
       });
       return { prompts: rows };
     }
@@ -76,7 +76,7 @@ export async function promptMethod(dir: string, cwd: string, method: PromptMetho
       const name = nameOf(p.name), latest = latestOf(dir, name);
       const env = stripEnv(process.env), norm = normOf(env, cwd, os.homedir()), model = typeof p.model === 'string' && p.model ? p.model : null;
       let cap;
-      try { cap = await capturePrompt({ cwd, env, load: claudeLoad(getProfile(DEFAULT_PROFILE, dir)!.claude, cwd, env, []), ...(model ? { model } : {}) }); }
+      try { cap = await capturePrompt({ cwd, env, load: claudeLoad(loadSpec(getProfile(DEFAULT_PROFILE, dir)!.units), cwd, env, []), ...(model ? { model } : {}) }); }
       catch (e) { throw bad((e as Error).message); }
       const prev = readVersion(dir, name, latest), blocks = cap.blocks.map(norm);
       let fetchedBefore = false;

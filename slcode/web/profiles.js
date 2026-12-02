@@ -34,6 +34,8 @@ const onOff = (b) => (b ? 'on' : 'off');
 const plugOn = (p, n) => p.plugins[n]?.on ?? p.rest;
 const setCount = (v = {}) => Object.keys(v.parts ?? {}).length + Object.keys(v.options ?? {}).length;
 const isSet = (v) => v?.on !== undefined || setCount(v) > 0;
+/** 프로필의 Claude 로드 설정 — units 의 claude.user 등, 없으면 켜짐 (profiles.ts loadSpec) */
+const loadOf = (p) => Object.fromEntries(['user', 'project', 'userMd', 'projectMd', 'builtinSkills'].map((k) => [k, p.units?.[`claude.${k}`] ?? true]));
 function claudeLine(c) {
   const a = [c.user ? `사용자 설정${c.userMd ? '' : ' (CLAUDE.md 제외)'}` : null, c.project ? `프로젝트 설정${c.projectMd ? '' : ' (CLAUDE.md 제외)'}` : null, c.builtinSkills ? '기본 skill' : null].filter(Boolean);
   return a.length ? a.join(', ') : '읽지 않음';
@@ -84,9 +86,9 @@ export function profilesPanel(call, { openPrompt } = {}) {
     const open = (tab) => act(['열기', glyph('next')], () => go(tab), true);
     return el('div', { class: 'pane' },
       el('section', {}, el('h3', {}, '이 프로필이 싣는 것'),
-        el('div', { class: 'grp' }, row({ label: 'Claude 가 읽는 것', desc: claudeLine(r.profile.claude), ctl: open('claude') })),
+        el('div', { class: 'grp' }, row({ label: 'Claude 가 읽는 것', desc: claudeLine(loadOf(r.profile)), ctl: open('claude') })),
         el('div', { class: 'grp' }, row({ label: '에이전트 플러그인', desc: S.plugins.length ? `${S.plugins.length}개 중 ${onCount(r.profile)}개 실음` : '설치한 플러그인이 없습니다', ctl: open('plugins') })),
-        el('div', { class: 'grp' }, row({ label: 'system prompt', desc: r.profile.claude.prompt ?? '벤더 기본', ctl: open('prompt') }))),
+        el('div', { class: 'grp' }, row({ label: 'system prompt', desc: r.profile.prompt ?? '벤더 기본', ctl: open('prompt') }))),
       r.builtin ? null : el('section', {}, el('h3', {}, '관리'),
         el('div', { class: 'grp' }, row({ label: '이름', desc: '이름을 바꾸면 옛 이름으로 띄운 세션도 새 이름을 따릅니다', ctl: el('button', { class: 'btn', onclick: () => renameDialog(r) }, '이름 바꾸기') })),
         el('div', { class: 'grp' }, row({ label: '복제', desc: '같은 설정으로 새 프로필을 만듭니다', ctl: el('button', { class: 'btn', onclick: () => newDialog(r.name) }, '복제') })),
@@ -95,7 +97,7 @@ export function profilesPanel(call, { openPrompt } = {}) {
 
   // ---------- 탭: Claude 가 읽는 것 ----------
   function claudeTab(r) {
-    const c = r.profile.claude;
+    const c = loadOf(r.profile);
     return el('div', { class: 'pane' },
       CLAUDE.map(([par, child], i) => el('div', { class: i ? 'grp' : '' },
         row({ label: par.label, path: par.path, desc: par.desc, ctl: sw(c[par.k], r.builtin, () => set(r, `claude.${par.key}=${onOff(!c[par.k])}`), par.label) }),
@@ -157,7 +159,7 @@ export function profilesPanel(call, { openPrompt } = {}) {
   // 이 프로필이 쓸 프롬프트 하나 — 맨 위 "벤더 기본" 은 아무것도 덮어쓰지 않는다(사용자 2026-11-21: 스위치 대신 선택 칸).
   // 프롬프트 목록(만들기·지우기)은 편집 창의 사이드바에 있다(사용자 2026-11-20). 편집은 고른 것과 상관없이 늘 연다
   function promptTab(r) {
-    const cur = r.profile.claude.prompt ?? '', chosen = S.prompts.find((x) => x.name === cur);
+    const cur = r.profile.prompt ?? '', chosen = S.prompts.find((x) => x.name === cur);
     return el('div', { class: 'pane' },
       el('section', {},
         row({ label: '쓸 프롬프트', desc: chosen ? chosen.description || null : '벤더의 기본 프롬프트가 사용됩니다.',

@@ -42,6 +42,9 @@ export fn firstSpec(blocks, prev) {
 export fn memoryDirOf(configDir, cwd) -> String {
   role: Claude Code 의 메모리 폴더 자리 — <설정 폴더>/projects/<프로젝트 뿌리 경로의 영문·숫자 밖을 ->, 뿌리는 git 이면 주 체크아웃(git-common-dir 의 부모), 아니면 작업 폴더. Claude Code 2.1.326 의 규칙을 따라 한 것이라 어긋나면 메모리 절의 경로만 틀린다
 }
+export fn filler(at) {
+  role: 자리표시(<memory>·<config>·<cwd>·<home>)를 세션 값으로 바꾸는 함수 — 프롬프트 판(sessionPrompt)과 고정한 글(pinnedPrompt.pinnedBlocks)이 같이 쓴다
+}
 export fn sessionPrompt(stateDir, ref, at) {
   role: 세션이 보낼 배열 블록 글 — 판의 저장 원본에 설정을 입혀 조립하고(segment·compose) 자리표시를 세션 값으로 바꾼다(고친 글·더한 글 안의 것도). 원본이 없는 판은 더한 블록만 한 덩어리로. 판이 없거나 원본도 더한 블록도 없으면 {why}
 }

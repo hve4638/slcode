@@ -1,0 +1,40 @@
+import { SystemCapture } from './promptCapture'
+import { ClaudeLoadSpec } from './profiles'
+import { UnitPiece } from './protocol'
+import { SLCODE_PROMPT } from './prompt'
+
+role: 세션 탭 프롬프트 칸의 항목 (ticket slcode-session-config-session-tab 2차, 사용자 2026-11-30) — 항목 하나를 바꾸면 모델이 받는 글이 어떻게 바뀌는지 미리 본다. 항목은 Claude Code env 하나(값 '1' 이면 꺼짐, enable 항목은 '1' 이 켬), 프로필 Claude 로드 키 하나, slcode 가 덧붙이는 절 하나(team 은 팀 지시 전체), 막을 도구 묶음(disallowedTools), Claude Code 설정 키 하나(off 값이면 꺼짐) 중 하나다. 도구 묶음·설정 키·일부 env 는 글보다 기능을 끈다(기능 무리, 사용자 2026-12-01). 받은 글(captureSystem)은 system·도구 설명(도구마다, 인자 설명 포함)·첫 메시지를 문단으로 나눠 견준다. 원문은 디스크에 남기지 않는다(사용자 2026-11-30) — 상태 폴더의 unit-effects.json 에는 항목마다 켜졌을 때만·꺼졌을 때만 들어가는 문단의 해시만 남겨, 지금 실행의 글에서 그 문단을 찾을 수 있으면 다시 돌리지 않는다
+
+type UnitDef
+export val UNITS
+export fn unitDef(key) -> UnitDef? {
+  role: 키의 항목 — UNITS 에 없으면 줄 하나가 항목인 것: 'claude.tool:<도구>'(그 도구 하나를 막는다), 'claude.skill:<스킬>'·'claude.skillDesc:<스킬>'(스킬 목록에서 빼기·설명만 빼기), 'claude.agent:<이름>', 'claude.sys:<절 제목>'. 그 밖은 null
+}
+export fn isUnitKey(key) -> Bool {
+  role: 아는 항목 키인가 — 표(UNITS)의 것, 줄 하나가 항목인 'claude.tool|skill|skillDesc|agent|sys:<이름>'. 키는 하네스 이름으로 시작한다(claude.* 는 Claude 세션만, slcode.* 는 모든 하네스, 사용자 2026-12-02)
+}
+type UnitOptions
+export fn unitOptions(units, claude) -> UnitOptions {
+  role: 항목 값(프로필 units 위에 세션 meta.units)을 실행 옵션으로 — 이 하네스의 키만. env 는 덮을 값(null 은 지운다), disallow 는 막을 도구, settings 는 Claude Code 설정 키(skill 은 skillOverrides off·name-only, 서브에이전트는 permissions.deny 'Agent(<이름>)'), sections 는 뺄 slcode 절, sys 는 고정한 글에서 뺄 절
+}
+export fn dropSections(text, titles) -> Text {
+  role: text 에서 '# <제목>' 절들을 뺀다 — 코드 울타리 안의 # 줄은 제목이 아니다(웹 origin.js splitHeads 와 같은 규칙). slcode 절·팀 지시·고정한 글에 쓴다
+}
+export fn slcodeSection(title, text) -> Text {
+  role: '# <title>' 절 하나 — text 를 주지 않으면 SLCODE_PROMPT 에서. core 는 slcode 절 항목의 글을 SLCODE_PROMPT 에서 찾고, 없으면 팀 지시(familyPrompt)에서 찾는다(slcode.flows·slcode.team) — 항목 하나는 절 하나만 뺀다
+}
+export fn pieces(cap) -> UnitPiece[] {
+  role: 받은 글을 문단으로 — system 은 'system', 도구는 'tool:<이름>'(설명 문단과 인자마다 '<인자>: <설명>'), 첫 메시지에 붙은 글은 'context'
+}
+export fn effect(on, off) {
+  role: 켠 쪽과 끈 쪽 문단을 견줘(같은 곳·같은 글끼리 짝을 지운다) 한쪽에만 있는 문단을 순서대로
+}
+export fn join(ps) -> UnitPiece[] {
+  role: 같은 곳에서 이어진 문단을 한 조각으로 — 창에 보일 때
+}
+export fn cachedEffect(file, unit, now, base) {
+  role: 해시 기록으로 지금 글(base, now 는 이 항목이 켜져 있는가)에서 이 항목의 영향을 찾는다 — 켜져 있고, 기록할 때의 글이 지금 글과 똑같고, 껐을 때만 들어가는 글이 없었을 때만. 아니면 null(다시 돌려야 한다). 꺼져 있으면 켠 쪽 글이 바뀌었는지 알 수 없어 늘 null
+}
+export fn saveEffect(file, unit, base, on, off) {
+  role: 지금 글(base)의 지문과 이 항목의 켜졌을 때만·꺼졌을 때만 문단 해시를 기록한다 (원문 없이)
+}

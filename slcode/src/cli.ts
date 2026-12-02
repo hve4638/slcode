@@ -22,7 +22,7 @@ import { reachable, closedSessions, closedTime, discardSession, isLoopback, last
 import type { PromptMethod } from './promptMethods.js';
 import { CLAUDE_EFFORTS, sessionEnv, sessionParams } from './base.js';
 import { randomUUID } from 'node:crypto';
-import type { Profile } from './profiles.js';
+import { loadSpec, type Profile } from './profiles.js';
 import type { ProfileMethod } from './profileMethods.js';
 import { providerMethod, PROVIDER_METHODS, type ProviderMethod } from './providerMethods.js';
 import { findAgent, listAgents, modelVendor, type AgentDef } from './teamAgents.js';
@@ -721,9 +721,12 @@ function describeProfile(title: string, p: Profile): string {
   const which = p.rest ? `all${off.length ? ` except ${off.join(', ')}` : ''}` : on.length ? on.join(', ') : 'none';
   const vals = named.map(([n, v]) => [n, [...Object.entries(v.parts ?? {}).map(([k, x]) => `${k}=${x ? 'on' : 'off'}`), ...Object.entries(v.options ?? {}).map(([k, x]) => `${k}=${JSON.stringify(x)}`)]] as const)
     .filter(([, l]) => l.length).map(([n, l]) => `${n}: ${l.join(' ')}`);
-  const c = p.claude;
+  const c = loadSpec(p.units);
   const src = (k: string, set: boolean, md: boolean) => (set ? `${k} on${md ? '' : ' (CLAUDE.md off)'}` : `${k} off`);
-  return [title, `  plugins  ${[which, ...vals].join(' · ')}`, `  claude   ${src('user', c.user, c.userMd)} · ${src('project', c.project, c.projectMd)} · builtin skills ${c.builtinSkills ? 'shown' : 'hidden'}${c.prompt ? ` · system prompt ${c.prompt}` : ''}`].join('\n');
+  const load = new Set(['claude.user', 'claude.project', 'claude.userMd', 'claude.projectMd', 'claude.builtinSkills']);
+  const items = Object.entries(p.units ?? {}).filter(([k]) => !load.has(k)).map(([k, v]) => `${k}=${v ? 'on' : 'off'}`);
+  return [title, `  plugins  ${[which, ...vals].join(' · ')}`, `  claude   ${src('user', c.user, c.userMd)} · ${src('project', c.project, c.projectMd)} · builtin skills ${c.builtinSkills ? 'shown' : 'hidden'}${p.prompt ? ` · system prompt ${p.prompt}` : ''}`,
+    ...(items.length ? [`  items    ${items.join(' ')}`] : [])].join('\n');
 }
 function folderArg(a: string | undefined): string {
   const cwd = path.resolve(a ?? process.cwd());

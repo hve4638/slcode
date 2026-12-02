@@ -68,7 +68,7 @@ export function promptPanel(call, { name: first, translator = null } = {}) {
     try {
       const [l, p, v] = await Promise.all([call('prompt.list'), call('profile.list'), prompt ? call('prompt.get', { name: prompt }).catch(() => null) : null]);
       if (want !== prompt) return; // 읽는 동안 다른 것을 골랐다 — 그쪽 load 가 그린다
-      list = l.prompts; vendorBy = p.profiles.filter((r) => !r.profile.claude.prompt).map((r) => r.name);
+      list = l.prompts; vendorBy = p.profiles.filter((r) => !r.profile.prompt).map((r) => r.name);
       const first = !made; made = true;
       if (!list.length && first) return makeDefault();
       if (v && view?.name === v.name && view.version === v.version) view = v; // 같은 판이면 고친 것을 둔다(목록만 새로 — 이름 바꾸기·다른 프롬프트 삭제)

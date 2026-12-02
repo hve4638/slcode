@@ -124,6 +124,12 @@ export function memoryDirOf(configDir: string, cwd: string): string {
   return path.join(configDir, 'projects', root.replace(/[^a-zA-Z0-9]/g, '-'));
 }
 
+/** 자리표시(<memory> 등)를 세션 값으로 바꾸는 함수 — 프롬프트 판과 고정한 글(pinnedPrompt.ts)이 같이 쓴다 */
+export function filler(at: { configDir: string; cwd: string; home: string }): (s: string) => string {
+  const real = { '<memory>': memoryDirOf(at.configDir, at.cwd), '<config>': at.configDir, '<cwd>': at.cwd, '<home>': at.home };
+  return (s) => s.replace(/<(memory|config|cwd|home)>/g, (m) => real[m as keyof typeof real]);
+}
+
 /** 세션이 보낼 배열 블록 글 — 판의 원본에 설정을 입히고 자리표시를 세션 값으로. 원본이 없는 판은 직접 쓴 블록만 한 덩어리로.
  *  판이 없거나 원본도 직접 쓴 블록도 없으면 사유 (세션은 벤더 기본으로 뜬다) */
 export function sessionPrompt(stateDir: string, ref: PromptRef, at: { configDir: string; cwd: string; home: string }): { blocks: string[] } | { why: string } {
@@ -131,8 +137,7 @@ export function sessionPrompt(stateDir: string, ref: PromptRef, at: { configDir:
   if (!v) return { why: latestVersion(stateDir, ref.name) === null ? `system prompt ${ref.name} 이 없습니다` : `system prompt ${ref.name} 에 v${ref.version} 이 없습니다` };
   if (!v.original && !v.spec?.added.length) return { why: `system prompt ${ref.name} v${ref.version} 이 비었습니다` };
   const blocks = v.original?.blocks ?? [''];
-  const real = { '<memory>': memoryDirOf(at.configDir, at.cwd), '<config>': at.configDir, '<cwd>': at.cwd, '<home>': at.home };
-  const fill = (s: string) => s.replace(/<(memory|config|cwd|home)>/g, (m) => real[m as keyof typeof real]);
+  const fill = filler(at);
   const out = compose(segment(blocks, v.spec ?? undefined, BUILTIN_PIECES, (s) => s), blocks.length).map(fill);
   return { blocks: v.original ? out : out.map((s) => s.replace(/^\n+/, '')) }; // 직접 쓴 판은 맨 앞이 더한 블록이라 앞 간격이 붙는다
 }

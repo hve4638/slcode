@@ -1,5 +1,5 @@
 // 세션 구성 (ticket slcode-sidebar-revamp, 사용자 결정 2026-11-26) — 사이드바의 한 줄을 누르면 뜨는 창. 이 세션의 모델이 무엇을 받는지와 각 기능이 어디서 왔는지를 보인다.
-// 위의 네 탭: 세션(하네스·모델·프롬프트 출처·에이전트 플러그인 켜고 끄기·세션 상태, 창을 열면 먼저 — ticket slcode-session-config-session-tab) | 프롬프트(system prompt 조각, 보내는 순서대로 — 2026-11-30 지시문에서 이름만 바꿈) | AGENTS.md(첫 메시지에 붙는 CLAUDE.md 같은 지시 파일, 사용자 2026-11-26 — 벤더 중립 이름) | 기능(스킬·도구·서브에이전트·훅·플러그인).
+// 위의 일곱 탭: 세션(지금 상태만 보이는 읽기 전용 요약, 창을 열면 먼저 — ticket slcode-session-config-session-tab) | 프롬프트(system prompt 조각, 보내는 순서대로 — 2026-11-30 지시문에서 이름만 바꿈) | AGENTS.md(첫 메시지에 붙는 CLAUDE.md 같은 지시 파일, 사용자 2026-11-26 — 벤더 중립 이름) | 도구(도구·서브에이전트·훅) | 스킬 | 플러그인(에이전트 플러그인을 이 세션만 켜고 끄기, Claude Code 플러그인) | 고급 설정(켜고 끄는 항목 — 세션 탭에서 옮김, 사용자 2026-12-01).
 // 왼쪽은 목록, 오른쪽은 고른 줄의 정보. 줄 끝의 출처를 누르면 그 출처의 것만 남는다(플러그인이 무엇을 넣었나도 이것으로).
 // system prompt 글은 session.promptPreview (core 가 Claude Code 를 가짜 API 에 한 번 돌려 받는다 — 몇 초, 요금 없음), 출처·지시 파일은 session.sources, 파일 원문은 file.get, 스킬 하위 파일은 file.list.
 // Claude Code 내장 스킬·도구·서브에이전트는 원문이 Claude Code 안에 있어 이름만, 한 줄로 접는다. 쓰는 프롬프트 고르기·에이전트 플러그인 다시 싣기·MCP 다시 연결은 그 줄의 정보에 app.js 가 만든 조각(parts)을 넣는다.
@@ -7,7 +7,8 @@ import { closeOnBackdrop, glyph } from './settings.js';
 import { translateButton } from './translate.js';
 import { blockTag, ctxSplit, ctxTag, mcpTag, splitHeads, styleFile, tagOf, vendorTag } from './origin.js';
 
-const TABS = [['session', '세션'], ['prompt', '프롬프트'], ['memory', 'AGENTS.md'], ['feat', '기능']];
+const TABS = [['session', '세션'], ['prompt', '프롬프트'], ['memory', 'AGENTS.md'], ['tool', '도구'], ['skill', '스킬'], ['plug', '플러그인'], ['adv', '고급 설정']];
+const SINGLE = ['tool', 'skill', 'plug']; // 오른쪽에 고른 줄 하나만 보이는 탭 — 나머지는 묶음의 줄을 쌓는다
 const GROUP_NOTE = { 'system prompt': '요청의 system 에 들어가는 글', '첫 메시지': '첫 사용자 메시지에 Claude Code 가 붙이는 글' };
 const HOOK_FROM = { user: '사용자', project: '프로젝트', local: '프로젝트 local' };
 const kchars = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k자` : `${n}자`);
@@ -24,11 +25,19 @@ export function previewDialog(h, rpc, get) {
   const files = new Map(); // 파일 경로 → { loading } | { error } | { text } | { binary } (file.get)
   const dirs = new Map(); // 폴더 → { loading } | { error } | { files, truncated } (file.list)
   const pick = new Map(); // 스킬 이름 → 고른 하위 파일(상대 경로)
+  let hideCut = false; // 오른쪽 글에서 끈 조각을 숨긴다 (사용자 2026-12-02) — 목록의 줄은 다시 켤 자리라 그대로
   const tabs = h('div', { class: 'tabs' }), acts = h('div', { class: 'pvsave' }), list = h('div', { class: 'pvl' }), info = h('div', { class: 'pvb doc' }), body = h('div', { class: 'pvc' }, list, info);
   const dialog = h('dialog', { class: 'pvd' },
     h('header', {}, h('h2', {}, '세션 구성'), tabs, acts, h('button', { class: 'ghost x', title: '닫기', 'aria-label': '닫기', onclick: () => dialog.close() }, glyph('x'))),
     body);
   closeOnBackdrop(dialog);
+  // '!' 는 지금 대화의 프롬프트 캐시를 버리고 다시 띄우므로 한 번 묻는다 (사용자 2026-12-02). 창 안에 두어 세션 구성 창 위에 뜬다
+  let nowOf = null;
+  const askNow = h('dialog', { class: 'confirm' }, h('p', {}, '지금 대화의 프롬프트 캐시를 버리고 다음 턴부터 바로 적용합니다. 계속할까요?'), h('div', { class: 'btns' },
+    h('button', { onclick: () => askNow.close() }, '취소'),
+    h('button', { class: 'primary', onclick: () => { askNow.close(); if (nowOf) void save(nowOf, false); } }, '바로 적용')));
+  closeOnBackdrop(askNow);
+  dialog.append(askNow);
   // 지시문·AGENTS.md 탭은 줄을 차례로 쌓는다 — 목록의 줄을 누르면 그 자리로 스크롤하고(다른 묶음의 줄이면 그 묶음의 글로 바꾼다), 스크롤하면 지금 보는 줄을 목록에 표시한다 (사용자 2026-11-27)
   let jump = null, lock = null, shownTab = null; // jump: 다음 paint 뒤에 갈 줄, lock: 눌러서 가는 동안 스크롤이 표시를 바꾸지 않게
   const mark = (k) => { for (const b of list.querySelectorAll('.it[data-k]')) { const on = b.dataset.k === k; b.setAttribute('aria-current', String(on)); if (on) b.scrollIntoView({ block: 'nearest' }); } };
@@ -44,7 +53,7 @@ export function previewDialog(h, rpc, get) {
     getSelection().selectAllChildren(p);
   });
   info.addEventListener('scroll', () => {
-    if (tab === 'feat' || lock) return;
+    if (SINGLE.includes(tab) || lock) return;
     const top = info.getBoundingClientRect().top + 64;
     const cur = secs().filter((x) => x.getBoundingClientRect().top <= top).at(-1);
     if (cur && sel.get(tab) !== cur.dataset.k) { sel.set(tab, cur.dataset.k); mark(cur.dataset.k); }
@@ -81,12 +90,39 @@ export function previewDialog(h, rpc, get) {
   const fileBody = (p) => { const v = cached(files, p, 'file.get'); return v.loading ? empty('불러오는 중…') : v.error ? empty(`받지 못했습니다: ${v.error}`, true) : v.binary ? empty(`글이 아닌 파일 (${v.binary})`) : pre(v.text); };
   const names = (l) => h('div', { class: 'names' }, ...l.map((n) => h('div', {}, n)));
   const home = (p) => p.replace(/^\/(root|home\/[^/]+)(?=\/)/, '~');
-  // 목록 한 줄: { k, nm, tag?, side?, bad?, text?(복사 단추가 복사할 원문 또는 그것을 주는 함수), info: () => Node[] }, 묶음 이름은 { sec }, 그 밖의 Node 는 그대로
+  // 목록 한 줄: { k, nm, tag?, side?, bad?, text?(복사 단추가 복사할 원문 또는 그것을 주는 함수), info: () => Node[], label?(목록에서 이름 자리에 보일 조각), short?(목록에서 nm 대신 보일 짧은 이름), off?(흐리게), sub?(들여 쓴다), end?(오른쪽 칸의 그 줄 머리에 둘 스위치 — 목록에는 스위치를 두지 않는다, 사용자 2026-12-02), paned?(정보에 스위치가 이미 있어 머리에 두지 않는다), solo?(오른쪽에 쌓지 않고 고르면 혼자 보인다) }, 묶음 이름은 { sec }, 묶음 안 소제목은 { part, note? }, 그 밖의 Node 는 그대로
   const it = (k, nm, tag, infoOf, more = {}) => ({ k, nm, tag, info: infoOf, ...more });
 
   /** 지시문 — system prompt 조각, 그 뒤 첫 메시지에 Claude Code 가 붙인 글 */
   function promptItems(g) {
-    const { vendor } = g;
+    const { vendor } = g, sv = g.session(), seen = new Set();
+    // 스위치는 system prompt 에만 — 그 조각만 깔끔하게 빠지는 것 (사용자 2026-12-01). 끄면 그 조각을 한 글 안에 그대로 두고 회색·취소선으로 보인다(cut).
+    // slcode 절은 slcode 가 이어 붙이는 글이라 그대로 뺀다. 조각이 지금 글에 없으면(꺼져 있으면) 묶음 끝에 스위치 줄을 따로(다시 켤 자리) — 켜져 있는데 줄이 없으면 이 세션에 그 조각이 없는 것이라 두지 않는다
+    const cutRow = (row, key, nm) => { const off = unitOn(sv, key) === false || locked(sv, key); return { ...row, off, cut: off, label: edName(row.short ?? row.nm, unitDraft.has(key)), end: unitSw(sv, key, nm, row.k) }; };
+    const withUnit = (row) => {
+      const u = PROMPT_UNITS.find((x) => x[4] === row.nm);
+      if (!u || !(sv.units && u[0] in sv.units)) return row;
+      seen.add(u[0]);
+      return cutRow(row, u[0], u[1]);
+    };
+    const rest = () => PROMPT_UNITS.filter((u) => !seen.has(u[0]) && sv.units && u[0] in sv.units && unitOn(sv, u[0]) === false).map((u) => unitItem(g, u[0]));
+    // Claude Code 기본 프롬프트는 늘 고정이다 (사용자 2026-12-02 "'고정'으로 고정") — 첫 턴 뒤에 받아 둔 글을 쓰고(core pinnedPrompt.ts), 벤더 조각은 머리글 절마다 뺄 수 있다.
+    // 프로필 프롬프트를 쓰는 세션은 그 판의 글이라 해당하지 않는다. 묶음 안을 출처로 나눈 소제목(part) 줄만 둔다
+    const pinned = vendor === 'claude' && !sv.prompt?.name;
+    const part = (row) => ({ part: row.tag, note: row.src === 'slcode' ? 'slcode 가 이어 붙이는 글' : null });
+    /** 소제목 아래 목록 이름 — slcode 묶음은 이름 앞 'slcode' 를 뺀다(소제목과 섞이지 않게, 사용자 2026-12-02 D안). 오른쪽 칸의 절 제목은 원문 그대로 */
+    const short = (nm, tag) => (!pinned || tag !== 'slcode' ? undefined : nm === 'slcode 지시' ? '첫머리' : nm.replace(/^slcode /, ''));
+    /** 출처가 바뀌는 자리마다 소제목 — 줄의 출처 꼬리표는 소제목과 겹쳐 목록에서 뺀다(notag) */
+    const parted = (rows) => rows.flatMap((x, i) => (x.tag && x.tag !== rows[i - 1]?.tag ? [part(x), { ...x, notag: true }] : [{ ...x, notag: true }]));
+    /** 고정한 글을 직접 넘기면 Claude Code 가 첫 메시지의 git 상태를 보내지 않는다 — 그 줄은 취소선으로, 같은 글은 slcode 가 system prompt 끝에 (core pinnedPrompt.gitStatusText) */
+    const dropped = (row) => (pinned && row.nm === 'git 상태' ? { ...row, off: true, cut: true, info: () => [h('p', { class: 'note' }, 'Claude Code 는 이 조각을 보내지 않습니다. 같은 글을 slcode 가 system prompt 끝에 붙입니다.'), ...row.info()] } : row);
+    // 첫 메시지의 조각은 끄면 다른 것도 같이 바뀐다 — 스위치 대신 그 설정이 있는 곳으로 가는 단추 (사용자 2026-12-01)
+    const LINKS = { 'git 상태': ['고급 설정에서 끄기', 'claude.git'], '커밋 표기 안내': ['고급 설정에서 끄기', 'claude.attribution'], '스킬 목록': ['스킬 탭에서 고르기', 'skill'], '서브에이전트 목록': ['도구 탭에서 고르기', 'tool'], '나중에 불러오는 도구': ['도구 탭에서 고르기', 'tool'] };
+    const withLink = (row) => {
+      const [label, to] = LINKS[row.nm] ?? [];
+      if (!to || vendor !== 'claude' || (to.includes('.') && !(sv.units && to in sv.units))) return row;
+      return { ...row, link: h('button', { class: 'ghost lnk', onclick: () => { if (to.includes('.')) goUnit(to); else { tab = to; paint(); } } }, label) };
+    };
     // 벤더 글은 잇닿은 것을 한 줄로 — 과금 표지·정체성 한 줄·정적·동적 블록은 누구 세션이든 같다
     const merge = (blocks) => blocks.reduce((a, b) => { const l = a.at(-1); if (l?.source === 'vendor' && b.source === 'vendor' && l.text != null && b.text != null) l.text += `\n\n${b.text}`; else a.push({ ...b }); return a; }, []);
     const out = [{ sec: 'system prompt' }, ...wait(prompt, (p) => {
@@ -96,10 +132,11 @@ export function previewDialog(h, rpc, get) {
         return it(`c${i}.${j}`, x.nm, ctxTag(g, src, x), () => [f ? kv([['위치', h('code', {}, f.path)]]) : null, pre(x.text)], { side: kchars(x.text.length), text: x.text });
       }));
       // 프로필 프롬프트를 쓰는 세션이면 그 첫 줄의 정보에 새 판 적용·바꾸기(app.js 의 조각) — 무엇을 쓰는지는 꼬리표가 보인다, 벤더 기본이면 두지 않는다 (사용자 2026-11-26)
-      return [...bs.flatMap((b, i) => splitHeads(b, vendor).map((x, j) => it(b.source === 'prompt' && j === 0 ? 'sp' : `b${i}.${j}`, x.nm, blockTag(b, vendor), () => [
+      const sys = bs.flatMap((b, i) => splitHeads(b, vendor).map((x, j) => ((row) => (pinned && b.source === 'vendor' && x.head ? cutRow(row, `claude.sys:${x.nm}`, x.nm) : withUnit(row)))(it(b.source === 'prompt' && j === 0 ? 'sp' : `b${i}.${j}`, x.nm, blockTag(b, vendor), () => [
         b.source === 'prompt' && j === 0 ? g.parts.prompt() : null,
-        x.text == null ? empty(`${vendor === 'antigravity' ? 'Antigravity' : 'Codex'} 가 넣는 기본 지시문은 볼 수 없습니다`) : pre(x.text)], { side: x.text == null ? null : kchars(x.text.length), text: x.text }))),
-        ...(ctx.length ? [{ sec: '첫 메시지', ...(vendor === 'antigravity' ? { note: '첫 사용자 메시지를 agy 가 감싸는 글' } : {}) }, ...ctx] : [])];
+        x.text == null ? empty(`${vendor === 'antigravity' ? 'Antigravity' : 'Codex'} 가 넣는 기본 지시문은 볼 수 없습니다`) : pre(x.text)], { side: x.text == null ? null : kchars(x.text.length), text: x.text, src: b.source, short: short(x.nm, blockTag(b, vendor)) }))));
+      const first = ctx.map(withLink).map(dropped);
+      return [...(pinned ? parted(sys) : sys), ...rest(), ...(first.length ? [{ sec: '첫 메시지', ...(vendor === 'antigravity' ? { note: '첫 사용자 메시지를 agy 가 감싸는 글' } : {}) }, ...first] : [])];
     }, vendor === 'codex' ? '불러오는 중…' : vendor === 'antigravity' ? '불러오는 중… agy 를 격리 폴더에서 가짜 게이트웨이로 한 번 돌려 받습니다 (요금 없음, 내 ~/.gemini 설정은 빠짐)' : '불러오는 중… Claude Code 를 한 번 돌려 받습니다 (요금 없음)')];
     return out;
   }
@@ -107,22 +144,64 @@ export function previewDialog(h, rpc, get) {
   /** AGENTS.md — Claude Code 가 첫 메시지에 원문 그대로 붙이는 지시 파일(CLAUDE.md, @ 로 부른 파일), 붙는 순서대로 */
   function memoryItems(g) {
     if (g.vendor === 'codex' || g.vendor === 'antigravity') return [empty(`${g.vendor === 'codex' ? 'Codex' : 'Antigravity'} 세션은 지시 파일 목록을 보이지 않습니다`)];
-    return wait(src, (s) => (!s.memory.length ? [empty(g.ready ? '없음' : '첫 턴 뒤')]
-      : s.memory.map((m) => it(`m${m.path}`, m.path.split('/').pop(), tagOf(m.source), () => [kv([['위치', h('code', {}, m.path)], ['출처', tagOf(m.source)]]), fileBody(m.path)],
-        { side: home(dirOf(m.path)), text: () => files.get(m.path)?.text }))));
+    // 출처(사용자·프로젝트)마다 묶고, 그 출처를 읽을지 정하는 스위치를 묶음 맨 앞에 둔다 (세션 탭에서 옮김, 사용자 2026-12-01). 스위치 줄을 누르면 오른쪽은 켜고 껐을 때의 차이
+    const sv = g.session(), mem = src && !src.loading && !src.error ? src.memory : null;
+    const unit = (k) => (sv.units && k in sv.units ? unitItem(g, k) : null);
+    const file = (m) => it(`m${m.path}`, m.path.split('/').pop(), tagOf(m.source), () => [kv([['위치', h('code', {}, m.path)], ['출처', tagOf(m.source)]]), fileBody(m.path)], { side: home(dirOf(m.path)), text: () => files.get(m.path)?.text });
+    const of = (...from) => (mem ?? []).filter((m) => from.includes(m.source)).map(file), rest = (mem ?? []).filter((m) => !['user', 'project', 'local'].includes(m.source)).map(file);
+    return [{ sec: '사용자' }, unit('claude.user'), unit('claude.userMd'), ...of('user'),
+      { sec: '프로젝트' }, unit('claude.project'), unit('claude.projectMd'), ...of('project', 'local'),
+      ...(rest.length ? [{ sec: '그 밖' }, ...rest] : []),
+      ...(mem ? (mem.length ? [] : [empty(g.ready ? '실린 지시 파일이 없습니다' : '지시 파일은 첫 턴 뒤에 보입니다')]) : wait(src, () => []))];
   }
 
-  /** 기능 — 스킬·도구·서브에이전트·훅·플러그인. 이름은 session.ready, 출처는 session.sources */
-  function featItems(g) {
-    const { ready } = g;
-    if (!ready) return [empty('첫 턴 뒤')];
-    if (!src || src.loading || src.error) return wait(src, () => []);
-    const s = src, sup = s.supported;
-    const fold = (k, what, l, note) => it(k, `Claude Code 내장 ${what}`, 'Claude Code', () => [empty(note), names(l)], { side: String(l.length) });
-    const out = [{ sec: `스킬 ${ready.skills.length}` }];
-    if (!sup) out.push(...ready.skills.map((n) => it(`s${n}`, n, null, () => [empty('Codex 세션은 스킬의 출처를 보이지 않습니다')])));
-    else {
-      out.push(...s.skills.filter((k) => k.source !== 'builtin').map((k) => it(`s${k.name}`, k.name, tagOf(k.source, k.plugin), () => {
+  /** 플러그인 — 출처 자체. slcode 에이전트 플러그인은 꺼진 것도 나오고 줄 끝 스위치로 이 세션만 켜고 끄고, 프로필과 다르면 스위치 옆 아이콘으로 되돌린다 (세션 탭 → 기능 탭 → 따로 탭, 사용자 2026-12-01). 첫 턴 전에도 보인다.
+   *  Claude Code 플러그인은 실린 것만. '이 플러그인이 넣은 것만 보기' 는 스킬 탭(그 출처의 스킬이 없으면 도구 탭)을 그 출처로 걸러 연다 */
+  function plugItems(g) {
+    const sv = g.session();
+    const loaded = (g.ready?.plugins ?? []).map((p) => ({ ...p, name: p.name.replace(/@inline$/, '') }));
+    const mine = (sv.plugins ?? []).map((raw) => [raw, drafted(raw)]), rest = loaded.filter((p) => !mine.some(([raw]) => raw.name === p.name));
+    const only = (by) => h('button', { class: 'by', onclick: () => { tab = skillItems(g).some((x) => x.tag === by) ? 'skill' : 'tool'; filter = by; paint(); } }, '이 플러그인이 넣은 것만 보기');
+    if (!mine.length && !rest.length) return [empty(g.ready ? '플러그인이 없습니다' : 'Claude Code 플러그인은 첫 턴 뒤에 보입니다')];
+    return [
+      ...(mine.length ? [{ sec: `에이전트 플러그인 ${mine.length}` }, ...mine.map(([raw, p]) => {
+        const at = loaded.find((x) => x.name === raw.name);
+        return it(`g${raw.name}`, raw.name, null, () => [
+          kv([['종류', `slcode 에이전트 플러그인${p.builtin ? ' (내장)' : ''}`], ['판', p.version], ['상태', `${plugState(p)}${p.own != null ? ' · 이 세션만' : ''}`], ['위치', at ? h('code', {}, at.path ?? at.source) : null]]),
+          busyNote(sv), at ? g.parts.plugins() : null, at ? only(tagOf('agent', raw.name)) : null],
+        { label: edName(raw.name, draft.has(raw.name)), side: p.later || p.gone || p.stale ? plugState(p) : null, off: !p.on, end: [backBtn(sv, raw, p), sw(sv, raw, p)] });
+      })] : []),
+      ...(rest.length ? [{ sec: `Claude Code 플러그인 ${rest.length}` }, ...rest.map((p) => {
+        const inside = p.path === 'builtin';
+        return it(`g${p.name}`, p.name, null, () => [
+          kv([['종류', inside ? 'Claude Code 내장 플러그인' : 'Claude Code 플러그인'], ['위치', inside ? null : h('code', {}, p.path ?? p.source)]]),
+          inside ? null : only(tagOf('plugin', p.name))], { side: inside ? '내장' : null });
+      })] : [])];
+  }
+
+  // 스킬·도구 탭 — 이름은 session.ready, 출처는 session.sources. 기능 탭 하나였던 것을 둘로 나눴다 (사용자 2026-12-01)
+  /** 아직 그릴 수 없으면 그 까닭 줄, 그릴 수 있으면 null */
+  const notYet = (g) => (!g.ready ? [empty('첫 턴 뒤')] : !src || src.loading || src.error ? wait(src, () => []) : null);
+  /** Claude Code 안에 든 것 — 원문이 없어 한 줄로 접고 이름만 */
+  const inside = (k, what, l, note) => it(k, `Claude Code 내장 ${what}`, 'Claude Code', () => [empty(note), names(l)], { side: String(l.length) });
+
+  /** 줄 하나를 켜고 끄는 항목(스킬·서브에이전트·도구)의 목록 줄 꾸밈 — 줄 끝 스위치, 꺼지면 흐리게, 바꾸면 이름에 * (사용자 2026-12-01). Claude 세션에만 */
+  const itemUnit = (sv, key, nm, rowK, child) => (sv.vendor !== 'claude' ? {} : {
+    off: unitOn(sv, key) === false, label: edName(nm, unitDraft.has(key) || (!!child && unitDraft.has(child))), end: unitSw(sv, key, nm, rowK), paned: true,
+    ...(child && unitOn(sv, key) !== false && unitOn(sv, child) === false ? { side: '이름만' } : {}) });
+
+  /** 스킬 — 스킬마다 한 줄. 줄 끝 스위치는 첫 메시지의 스킬 목록에 싣기(끄면 모델이 부르지 못한다), 정보에서는 설명만 뺄 수도 있다. 파일 스킬은 하위 파일 목록과 원문 */
+  function skillItems(g) {
+    const early = notYet(g);
+    if (early) return early;
+    const { ready } = g, s = src, sv = g.session(), can = sv.vendor === 'claude';
+    if (!s.supported) return [{ sec: `스킬 ${ready.skills.length}` }, ...ready.skills.map((n) => it(`s${n}`, n, null, () => [empty('Codex 세션은 스킬의 출처를 보이지 않습니다')]))];
+    const units = (n) => (can ? [...unitPane(g, `claude.skill:${n}`, { title: '스킬 목록에 싣기' }), ...unitPane(g, `claude.skillDesc:${n}`, { title: '설명도 싣기', brief: true })] : []);
+    const row = (k, body, more = {}) => it(`s${k.name}`, k.name, tagOf(k.source, k.plugin), () => [...units(k.name), ...body()], { ...itemUnit(sv, `claude.skill:${k.name}`, k.name, `s${k.name}`, `claude.skillDesc:${k.name}`), ...more });
+    const mine = s.skills.filter((k) => k.source !== 'builtin'), bi = s.skills.filter((k) => k.source === 'builtin');
+    return [
+      ...(mine.length ? [{ sec: `스킬 ${mine.length}` }] : []),
+      ...mine.map((k) => row(k, () => {
         if (!k.path) return [kv([['출처', tagOf(k.source, k.plugin)]]), empty('SKILL.md 를 찾지 못했습니다')];
         const dir = dirOf(k.path), d = cached(dirs, dir, 'file.list'), cur = pick.get(k.name) ?? 'SKILL.md';
         return [kv([['출처', tagOf(k.source, k.plugin)], ['위치', h('code', {}, dir)]]),
@@ -130,28 +209,40 @@ export function previewDialog(h, rpc, get) {
             : h('div', { class: 'files' }, ...d.files.map((f) => h('button', { class: 'it', 'aria-current': String(f.path === cur), onclick: () => { pick.set(k.name, f.path); paint(); } }, h('span', { class: 'nm' }, f.path), h('span', { class: 'sz' }, fmtSize(f.size)))),
               d.truncated ? empty('파일이 많아 앞의 것만 보입니다') : null),
           fileBody(`${dir}/${cur}`)];
-      }, { text: () => (k.path ? files.get(`${dirOf(k.path)}/${pick.get(k.name) ?? 'SKILL.md'}`)?.text : null) })));
-      const bi = s.skills.filter((k) => k.source === 'builtin').map((k) => k.name);
-      if (bi.length) out.push(fold('sb', '스킬', bi, '원문은 Claude Code 안에 있어 볼 수 없습니다.'));
-    }
+      }, { text: () => (k.path ? files.get(`${dirOf(k.path)}/${pick.get(k.name) ?? 'SKILL.md'}`)?.text : null) })),
+      // Claude Code 안에 든 스킬 — 원문은 없지만 켜고 끄려면 줄이 있어야 해서 하나씩
+      ...(bi.length ? [{ sec: `Claude Code 내장 ${bi.length}` }] : []),
+      ...bi.map((k) => row(k, () => [empty('원문은 Claude Code 안에 있어 볼 수 없습니다.')]))];
+  }
+
+  /** 도구 — 도구·서브에이전트, 그리고 도구 호출에 걸리는 훅 */
+  function toolItems(g) {
+    const early = notYet(g);
+    if (early) return early;
+    const { ready } = g, s = src, sup = s.supported;
     // 도구 — MCP 서버마다 한 줄(그 서버의 도구는 정보에), 나머지는 내장 한 줄
-    out.push({ sec: `도구 ${ready.tools.length}` });
+    const out = [{ sec: `도구 ${ready.tools.length}` }];
     for (const m of g.mcp) {
       const own = ready.tools.filter((t) => mcpOf(t) === m.name);
       out.push(it(`t${m.name}`, `MCP ${m.name}`, mcpTag(g, m), () => [g.parts.mcp(m.name), own.length ? kv([['도구', own.map((t) => t.replace(/^mcp__.+?__/, '')).join('\n')]]) : null],
         { side: own.length ? String(own.length) : null, bad: m.status === 'failed' ? 'failed' : null }));
     }
+    // 내장 도구는 하나씩 — 줄 끝 스위치로 그 도구를 막는다 (사용자 2026-12-01). 고르면 켜고 껐을 때 모델이 받는 글의 차이
+    const sv = g.session(), can = sv.vendor === 'claude';
     const bt = ready.tools.filter((t) => !mcpOf(t));
-    if (bt.length) out.push(fold('tb', '도구', bt, 'Claude Code 안에 들어 있는 도구입니다.'));
+    if (can) out.push(...bt.map((t) => it(`t:${t}`, t, 'Claude Code', () => unitPane(g, `claude.tool:${t}`, { title: '이 도구 쓰기' }), itemUnit(sv, `claude.tool:${t}`, t, `t:${t}`))));
+    else if (bt.length) out.push(inside('tb', '도구', bt, 'Claude Code 안에 들어 있는 도구입니다.'));
     // 서브에이전트 — Task 도구가 부르는 것
     if (ready.agents.length) {
       out.push({ sec: `서브에이전트 ${ready.agents.length}` });
       if (!sup) out.push(...ready.agents.map((n) => it(`a${n}`, n, null, () => [])));
       else {
+        const units = (n) => (can ? unitPane(g, `claude.agent:${n}`, { title: '서브에이전트 목록에 싣기' }) : []);
         out.push(...s.agents.filter((a) => a.source !== 'builtin').map((a) => it(`a${a.name}`, a.name, tagOf(a.source, a.plugin),
-          () => [kv([['출처', tagOf(a.source, a.plugin)], ['위치', a.path ? h('code', {}, a.path) : null]]), a.path ? fileBody(a.path) : null], { text: () => (a.path ? files.get(a.path)?.text : null) })));
+          () => [...units(a.name), kv([['출처', tagOf(a.source, a.plugin)], ['위치', a.path ? h('code', {}, a.path) : null]]), a.path ? fileBody(a.path) : null], { text: () => (a.path ? files.get(a.path)?.text : null), ...itemUnit(sv, `claude.agent:${a.name}`, a.name, `a${a.name}`) })));
         const ba = s.agents.filter((a) => a.source === 'builtin').map((a) => a.name);
-        if (ba.length) out.push(fold('ab', '서브에이전트', ba, 'Claude Code 안에 들어 있는 서브에이전트입니다.'));
+        if (can) out.push(...ba.map((n) => it(`a${n}`, n, 'Claude Code', () => units(n), itemUnit(sv, `claude.agent:${n}`, n, `a${n}`))));
+        else if (ba.length) out.push(inside('ab', '서브에이전트', ba, 'Claude Code 안에 들어 있는 서브에이전트입니다.'));
       }
     }
     // 훅
@@ -160,23 +251,15 @@ export function previewDialog(h, rpc, get) {
       const from = HOOK_FROM[x.source] ?? tagOf(x.source, x.name);
       return it(`h${i}`, x.matcher ? `${x.event} · ${x.matcher}` : x.event, from, () => [kv([['이벤트', x.event], ['matcher', x.matcher], ['출처', from]]), pre(x.what)], { text: x.what });
     }));
-    // 플러그인 — 출처 자체. 그 플러그인이 넣은 것만 보기로 이어진다
-    const plug = ready.plugins.map((p) => ({ ...p, name: p.name.replace(/@inline$/, '') }));
-    if (plug.length) out.push({ sec: `플러그인 ${plug.length}` }, ...plug.map((p) => {
-      const agent = g.agentPlugins.includes(p.name), inside = p.path === 'builtin', by = tagOf(agent ? 'agent' : 'plugin', p.name);
-      return it(`g${p.name}`, p.name, inside ? 'Claude Code' : null, () => [
-        kv([['종류', inside ? 'Claude Code 내장 플러그인' : agent ? 'slcode 에이전트 플러그인' : 'Claude Code 플러그인'], ['위치', inside ? null : h('code', {}, p.path ?? p.source)]]),
-        agent ? g.parts.plugins() : null,
-        inside ? null : h('button', { class: 'by', onclick: () => { filter = by; paint(); } }, '이 플러그인이 넣은 것만 보기')]);
-    }));
     return out;
   }
 
-  // ---- 세션 탭 (ticket slcode-session-config-session-tab, 사용자 2026-11-30) — 하네스(벤더를 이 화면에서는 하네스라 부른다, 사용자 2026-11-30)·모델·프로바이더, 프롬프트 출처, 에이전트 플러그인(이 세션만 켜고 끄기), 그 밖의 세션 상태
+  // ---- 세션 탭·고급 설정 탭 (ticket slcode-session-config-session-tab, 사용자 2026-11-30) — 세션 탭은 하네스(벤더를 이 화면에서는 하네스라 부른다, 사용자 2026-11-30)·모델·프로바이더, 프롬프트 출처, 그 밖의 세션 상태를 읽기 전용으로. 켜고 끄는 것은 플러그인·AGENTS.md·고급 설정 탭에
   const promptText = (sv) => (!sv.prompt || !sv.prompt.name ? `${vendorTag(sv.vendor)} 기본` : sv.prompt.failed ? `${vendorTag(sv.vendor)} 기본 (${sv.prompt.name} 적용 못 함)` : `프로필 프롬프트 ${sv.prompt.name} v${sv.prompt.version}`);
   const promptNote = (sv) => (sv.prompt?.failed ? sv.prompt.failed : sv.prompt?.name && sv.prompt.latest == null ? '지워진 프롬프트입니다' : sv.prompt?.name && sv.prompt.latest > sv.prompt.version ? `새 판 v${sv.prompt.latest} 이 있습니다` : null);
-  const plugState = (p) => (!p.on ? '꺼짐' : p.later ? '새 세션부터' : p.gone ? '다시 띄우면 빠짐' : p.stale ? '설정 바뀜' : '켜짐');
-  // 바꾼 것은 저장하기 전까지 화면에만 (사용자 2026-11-30) — draft: 이름 → true·false·null(프로필대로). 저장하면 session.setPlugins 한 번
+  // on 은 저장된 값(다음에 뜰 때 실을 것) — 지금 실린 것과 다르면 gone(실려 있지만 빠질 것)·later(아직 안 실림). '저장' 은 다시 띄우지 않으므로 이 상태가 남는다 (사용자 2026-12-02)
+  const plugState = (p) => (p.gone ? '다시 띄우면 빠짐' : !p.on ? '꺼짐' : p.later ? '다시 띄우면 실림' : p.stale ? '설정 바뀜' : '켜짐');
+  // 바꾼 것은 저장하기 전까지 화면에만 (사용자 2026-11-30) — draft: 이름 → true·false·null(프로필대로). 저장하면 session.setConfig 한 번
   const draft = new Map();
   let draftOf = null; // draft 를 만든 세션 id — 세션이 바뀌면 버린다
   /** 저장 전 값을 얹은 줄 — on·own 은 저장하면 될 값 */
@@ -187,78 +270,263 @@ export function previewDialog(h, rpc, get) {
   };
   /** 지금 저장된 것과 같아지면 draft 에서 뺀다 — 프로필을 따르던 줄을 프로필과 같은 값으로 되돌린 것도 같다 */
   const choose = (p, d) => { if (d === null ? p.own == null : p.own === d || (p.own == null && d === p.profileOn)) draft.delete(p.name); else draft.set(p.name, d); paint(); };
-  const badges = (p) => [p.builtin ? h('span', { class: 'bdg' }, '내장') : null, p.own != null ? h('span', { class: 'bdg own' }, '이 세션만') : null];
+  // 프로필과 다르게 고른 줄은 딱지 없이, 스위치 바로 옆에 되돌리기 아이콘만 (사용자 2026-12-01)
+  const backBtn = (sv, raw, p) => (p.own != null ? h('button', { class: 'pback', disabled: sv.saving ? '' : null, title: '프로필 기본값으로 되돌리기', 'aria-label': '프로필 기본값으로 되돌리기', onclick: () => choose(raw, null) }, glyph('undo')) : null);
   /** 켜고 끄는 스위치 — 저장 중이면 모두 잠근다. raw 는 저장된 줄 */
   const sw = (sv, raw, p) => h('input', { type: 'checkbox', role: 'switch', class: 'sw', 'aria-label': `${p.name} 켜기`, checked: p.on ? '' : null, disabled: sv.saving ? '' : null, onchange: (e) => choose(raw, e.target.checked) });
-  const backBtn = (sv, raw, p) => (p.own != null ? h('button', { class: 'ghost lnk', disabled: sv.saving ? '' : null, title: '이 세션의 선택을 지우고 프로필 설정을 따릅니다', onclick: () => choose(raw, null) }, '프로필대로') : null);
   const busyNote = (sv) => (sv.saving ? empty(sv.running ? '저장했습니다. 턴이 끝나면 다시 띄워 적용합니다' : '저장했습니다. 다시 띄우는 중…') : null);
-  const plugHint = '바꾼 뒤 저장해야 이 세션에 적용됩니다. 저장하면 턴이 끝난 뒤 같은 대화로 다시 떠서 지시문까지 다음 턴부터 적용되고, 대화 전체가 캐시를 한 번 새로 씁니다.';
-  /** 되돌리기·저장 — 바꾼 것이 있을 때만 창 머리줄의 닫기 단추 옆에 (사용자 2026-11-30) */
-  const saveActs = (g, sv) => (!draft.size || sv.saving ? [] : [
-    h('button', { class: 'ghost', onclick: () => { draft.clear(); paint(); } }, '되돌리기'),
-    h('button', { class: 'primary', onclick: async () => { if (await g.act.savePlugins(Object.fromEntries(draft))) { draft.clear(); paint(); } } }, '저장')]);
-  const reloadRow = (g, sv) => (sv.plugins?.some((p) => p.on && p.stale && !p.gone) ? h('button', { disabled: sv.reloading ? '' : null, onclick: () => g.act.reloadPlugins() }, sv.reloading ? '다시 싣는 중…' : '바뀐 설정 다시 싣기') : null);
-  const others = (sv) => [['프로필', sv.profile], ['권한 모드', sv.mode], ['세션 id', sv.id ? h('code', {}, sv.id) : null], [`${vendorTag(sv.vendor)} 세션 id`, sv.vendorSessionId ? h('code', {}, sv.vendorSessionId) : null], ['작업 폴더', sv.cwd ? h('code', {}, home(sv.cwd)) : null]];
-  const toPrompt = () => h('button', { class: 'ghost lnk', onclick: () => { tab = 'prompt'; paint(); } }, '프롬프트 탭에서 보기');
+  /** 되돌리기·저장 — 바꾼 것이 있을 때만 창 머리줄의 닫기 단추 옆에 (사용자 2026-11-30). 저장하면 어떻게 되는지도 이때만 그 앞에 (12-01) */
+  /** '저장' 해 두고 아직 실리지 않은 것 — 다시 띄우면 빠지거나 실린다 */
+  const waiting = (sv) => (sv.plugins ?? []).filter((p) => p.gone || p.later);
+  /** 바꾼 것이 있거나, 저장만 해 두고 적용을 기다리는 것이 있을 때 창 머리줄의 닫기 단추 옆에 (사용자 2026-11-30·12-02) */
+  const saveActs = (g, sv) => {
+    const n = draft.size + unitDraft.size, w = [...waiting(sv).map((p) => p.name), ...Object.keys(sv.unitsSaved ?? {}).map((k) => unitOf(k)?.[1] ?? k)];
+    if (sv.saving || (!n && !w.length)) return [];
+    // 저장은 두 칸 (사용자 2026-12-02) — '저장' 은 값만 남겨 지금 대화의 프롬프트 캐시를 깨지 않고, '!' 는 다시 띄워 다음 턴부터 바로.
+    // 저장만 해 둔 것은 바꾼 것이 없어도 '!' 로 바로 적용할 수 있게 남긴다 — 이때 '저장' 칸은 이미 저장됐으므로 잠근다.
+    // 캐시가 깨진 때를 알아 그때 적용하는 것은 후속 ticket(slcode-session-config-apply-on-cache-break) — 그 전에는 '저장' 한 것이 다음에 다시 시작할 때 들어간다
+    return [
+      h('span', { class: 'pvhint', title: w.length ? `적용을 기다리는 것: ${w.join(', ')}` : null }, [n ? `${n}개 바꿈` : null, w.length ? `${w.length}개 적용 대기` : null].filter(Boolean).join(' · ')),
+      n ? h('button', { class: 'ghost', onclick: () => { draft.clear(); unitDraft.clear(); paint(); } }, '되돌리기') : null,
+      h('div', { class: 'split' },
+        h('button', { class: 'primary', disabled: n ? null : '', title: n ? '저장 — 지금 대화의 캐시를 깨지 않고, 다음에 다시 시작할 때 적용' : '저장했습니다 — 다음에 다시 시작할 때 적용', onclick: () => save(g, true) }, '저장'),
+        h('button', { class: 'primary now', title: '다음 턴부터 바로 적용 (다시 시작합니다)', 'aria-label': '다음 턴부터 바로 적용', onclick: () => { nowOf = g; askNow.showModal(); } }, '!'))].filter(Boolean);
+  };
+  /** later 면 바꾼 것만 값으로 남기고, 아니면 적용을 기다리던 것까지 함께 보내 다시 띄운다 — 같은 값을 다시 보내면 core 는 실린 것과 견줘 다시 뜬다 */
+  const save = async (g, later) => {
+    const sv = g.session();
+    const plugins = { ...(later ? {} : Object.fromEntries(waiting(sv).map((p) => [p.name, p.own ?? null]))), ...Object.fromEntries(draft) };
+    const units = { ...(later ? {} : Object.fromEntries(Object.keys(sv.unitsSaved ?? {}).map((k) => [k, sv.unitsOwn?.[k] ?? null]))), ...Object.fromEntries(unitDraft) };
+    if ((!Object.keys(plugins).length && !Object.keys(units).length) || await g.act.saveConfig({ plugins, units }, later)) { draft.clear(); unitDraft.clear(); }
+    paint();
+  };
+  // 켜고 끄는 항목 (2차) — 조사서 prompt-units-survey.html 의 후보. 보이는 항목과 지금 값은 core 의 session.units, 저장은 session.setConfig(meta.units).
+  // [무리 id, 무리 이름, [키, 이름, 끄는 장치, 상위 키][]] — 끄는 장치는 설명 대신 slcode 가 Claude Code 에 넘기는 값 그대로 (사용자 2026-11-30, src/units.ts 의 UNITS 와 같이 고친다), 오른쪽 칸 머리에만 보인다.
+  // 상위 키가 있는 줄은 들여 쓰고, 상위가 꺼지면 쓰이지 않으므로 잠근다. 무리는 접힌 채로 시작한다 (사용자 2026-12-01 "난잡" — 한 줄기에 스위치 31개와 env 값이 다 펼쳐져 있었다)
+  const UNITS = [
+    ['ctx', '컨텍스트', [['claude.memory', '자동 메모리', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY=1'], ['claude.git', 'git 안내', 'CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1'], ['claude.attribution', '커밋 표기 안내', 'attribution: false', 'claude.git']]],
+    ['tools', '도구·실행', [['claude.agent', '하위 에이전트', 'disallowedTools: ["Agent"]'], ['claude.builtinAgents', '내장 Explore·Plan 에이전트', 'CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS=1', 'claude.agent'],
+      ['claude.web', '웹', 'disallowedTools: ["WebFetch", "WebSearch"]'], ['claude.background', '백그라운드 실행', 'CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1'], ['claude.workflow', '워크플로 도구', 'CLAUDE_CODE_DISABLE_WORKFLOWS=1'],
+      ['claude.hooks', '훅', 'disableAllHooks: true'], ['claude.skillShell', '스킬 안 셸 실행', 'disableSkillShellExecution: true'],
+      ['claude.schedule', '예약', 'disallowedTools: ["CronCreate", "CronDelete", "CronList", "ScheduleWakeup"]'], ['claude.todo', '할 일 도구', 'CLAUDE_CODE_ENABLE_TODO_TOOLS=1 (켜는 값)'],
+      ['claude.advisor', 'advisor 도구', 'CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1'], ['claude.mcpTasks', 'MCP 긴 작업', 'CLAUDE_CODE_DISABLE_MCP_TASKS=1']]],
+    ['talk', '모델·대화', [['claude.thinking', '생각(thinking)', 'CLAUDE_CODE_DISABLE_THINKING=1'], ['claude.ultrathink', 'ultrathink', 'CLAUDE_CODE_DISABLE_ULTRATHINK=1', 'claude.thinking'],
+      ['claude.attachments', '첨부', 'CLAUDE_CODE_DISABLE_ATTACHMENTS=1'], ['claude.fileMentions', '@파일 언급', 'CLAUDE_CODE_DISABLE_FILE_MENTIONS=1', 'claude.attachments'],
+      ['claude.autoCompact', '자동 compact', 'autoCompactEnabled: false']]],
+    ['skills', '내장 스킬', [['claude.builtinSkills', '내장 스킬 전체', 'skills: [허용 목록]'], ['claude.apiSkill', 'Claude API 스킬', 'CLAUDE_CODE_DISABLE_CLAUDE_API_SKILL=1', 'claude.builtinSkills'],
+      ['claude.ccSkill', 'Claude Code 스킬', 'CLAUDE_CODE_DISABLE_CLAUDE_CODE_SKILL=1', 'claude.builtinSkills'], ['claude.policySkills', '정책 스킬', 'CLAUDE_CODE_DISABLE_POLICY_SKILLS=1', 'claude.builtinSkills']]]];
+  // 프롬프트 탭 system prompt 묶음의 줄에 두는 것 (사용자 2026-12-01 "프롬프트에서 일부만 빼기") — slcode 가 이어 붙이는 절. 다섯째는 그 조각의 줄 이름
+  const PROMPT_UNITS = [['slcode.display', 'slcode display', null, undefined, 'slcode display'], ['slcode.messaging', 'slcode messaging', null, undefined, 'slcode messaging'],
+    ['slcode.background', 'slcode background commands', null, undefined, 'slcode background commands'], ['slcode.flow', 'slcode flow', null, undefined, 'slcode flow'],
+    ['slcode.flows', 'slcode flows', null, 'slcode.flow', 'slcode flows'], ['slcode.team', 'slcode subagents and teammates', null, undefined, 'slcode subagents and teammates']];
+  // 줄 하나가 항목인 것 — 키는 '<종류>:<이름>', 표 없이 이름에서 만든다. [이름, 끄는 장치, 상위 키]. skillDesc 는 스킬을 싣되 설명만 빼는 것(name-only)
+  const DYN = { skill: (n) => [n, `skillOverrides: { "${n}": "off" }`], skillDesc: (n) => [`${n} 설명`, `skillOverrides: { "${n}": "name-only" }`, `claude.skill:${n}`],
+    agent: (n) => [n, `permissions.deny: ["Agent(${n})"]`], tool: (n) => [n, `disallowedTools: ["${n}"]`], sys: (n) => [n, null] };
+  const DYN_FEATURE = { skill: '모델이 이 스킬 부르기', agent: '이 서브에이전트 띄우기', tool: '이 도구 쓰기' };
+  const kindOf = (k) => k.slice(k.indexOf('.') + 1, k.indexOf(':')); // 'claude.skill:pdf' → 'skill'
+  // 무리 안에서 한 번 더 접는 줄 — 지금 세션에 그 도구가 있는지로 숨기면 꺼 둔 뒤 다시 켤 줄이 사라지므로 숨기지 않는다
+  // AGENTS.md 탭에 두는 줄 — 출처를 끄면 그 CLAUDE.md 도 빠지므로(profiles.ts claudeLoad) CLAUDE.md 줄은 출처 줄의 하위
+  const MEM_UNITS = [['claude.user', '사용자 설정', 'settingSources: ["user"]'], ['claude.userMd', '사용자 CLAUDE.md', 'claudeMdExcludes: ["~/.claude/CLAUDE.md"]', 'claude.user'],
+    ['claude.project', '프로젝트 설정', 'settingSources: ["project", "local"]'], ['claude.projectMd', '프로젝트 CLAUDE.md', 'claudeMdExcludes: ["<작업 폴더>/**/CLAUDE.md"]', 'claude.project']];
+  const RARE = new Set(['claude.schedule', 'claude.todo', 'claude.advisor', 'claude.mcpTasks']);
+  const opened = new Set(); // 펼친 무리 — 창을 다시 열어도 남는다
+  // 글만이 아니라 기능도 켜고 끄는 항목 — 오른쪽 칸에 스위치 값에서 이 기능이 있는지 보인다 (사용자 2026-12-01)
+  const FEATURES = { 'claude.memory': '자동 메모리 읽기·쓰기', 'claude.background': 'Agent·Bash 백그라운드 실행', 'claude.workflow': 'Workflow 도구',
+    'claude.user': '~/.claude 의 skill·Claude 플러그인·MCP 서버·훅·권한 규칙', 'claude.project': '.claude/ 의 skill·MCP 서버(.mcp.json)·훅·권한 규칙', 'claude.builtinSkills': 'Claude Code 내장 skill',
+    'claude.agent': 'Agent 도구로 하위 에이전트 띄우기', 'claude.builtinAgents': '내장 Explore·Plan 하위 에이전트', 'claude.web': 'WebFetch·WebSearch 도구', 'claude.schedule': 'Cron·ScheduleWakeup 예약 도구',
+    'claude.hooks': '설정 파일과 플러그인의 훅 실행', 'claude.skillShell': '스킬·사용자 명령 안의 셸 실행', 'claude.todo': 'TodoWrite 할 일 도구', 'claude.advisor': 'advisor 도구', 'claude.mcpTasks': 'MCP 서버의 긴 작업',
+    'claude.thinking': '모델의 생각(thinking)', 'claude.ultrathink': 'ultrathink 키워드', 'claude.attachments': '첫 메시지·턴에 붙는 첨부', 'claude.fileMentions': '@파일 언급 첨부', 'claude.autoCompact': '컨텍스트가 차면 자동 compact',
+    'claude.apiSkill': '내장 claude-api 스킬', 'claude.ccSkill': '내장 Claude Code 안내 스킬', 'claude.policySkills': '내장 정책 스킬' };
+  const unitDraft = new Map();
+  // 항목의 영향 (session.unitEffect) — 이름을 누르면 오른쪽 칸에 그 항목이 넣고 빼는 글. 받은 것은 core 가 다시 뜨거나 세션·모델이 바뀌면 버린다
+  const effects = new Map(); // 키 → { loading } | { error } | { now, on, off }
+  let unitSel = null;
+  /** 받은 것이 없으면 받기 시작한다 — 오른쪽 칸을 그릴 때마다 불러, 모델이 바뀌어 버린 뒤에도 고른 항목을 다시 받는다 */
+  const ensureEffect = (k) => {
+    // 스킬·서브에이전트 줄은 첫 메시지의 목록에서 그 줄을 찾으면 된다 — Claude Code 를 다시 돌리지 않는다. 도구(tool:)만 core 가 잰다
+    if (k.includes(':') && kindOf(k) !== 'tool') {
+      if (!prompt || prompt.loading) return { loading: true };
+      if (prompt.error) return { error: prompt.error };
+      const name = k.slice(k.indexOf(':') + 1), list = prompt.context.flatMap((c) => ctxSplit(c)).find((x) => x.nm === (kindOf(k) === 'agent' ? '서브에이전트 목록' : '스킬 목록'))?.text ?? '';
+      const line = list.split(/\n(?=- )/).find((l) => l === `- ${name}` || l.startsWith(`- ${name}: `)) ?? '';
+      const text = kindOf(k) === 'skillDesc' ? line.slice(`- ${name}`.length) : line;
+      return { now: true, on: text ? [{ where: 'context', text }] : [], off: [] };
+    }
+    if (effects.has(k)) return effects.get(k);
+    const { id } = get(), at = key;
+    effects.set(k, { loading: true });
+    rpc('session.unitEffect', { id, unit: k }).then((v) => v, (e) => ({ error: e.message })).then((v) => { if (key === at) { effects.set(k, v); paint(); } });
+    return effects.get(k);
+  };
+  /** 스위치를 누른 항목을 고른다 — 목록 탭이면 그 줄(rowK), 고급 설정 탭이면 오른쪽 칸의 항목 */
+  const pickUnit = (k, rowK) => { if (rowK) { sel.set(tab, rowK); jump = rowK; } else if (tab === 'adv') unitSel = k; paint(); };
+  /** 지금 값 — 저장만 해 둔 값(적용 대기)이 있으면 그것. 줄 하나가 항목인 것(키에 ':')은 core 가 적힌 것만 주므로 없으면 켜짐. */
+  const unitNow = (sv, k) => sv.unitsSaved?.[k] ?? sv.units?.[k] ?? (k.includes(':') ? true : undefined);
+  /** 스위치 값 — 저장 전 값이 있으면 그것 */
+  const unitOn = (sv, k) => (unitDraft.has(k) ? unitDraft.get(k) : unitNow(sv, k));
+  const unitOf = (k) => (k?.includes(':') ? [k, ...(DYN[kindOf(k)]?.(k.slice(k.indexOf(':') + 1)) ?? [])] : [...MEM_UNITS, ...PROMPT_UNITS, ...UNITS.flatMap(([, , items]) => items)].find(([x]) => x === k));
+  /** 상위 항목이 꺼져 쓰이지 않는 줄 */
+  const locked = (sv, k) => { const up = unitOf(k)?.[3]; return !!up && unitOn(sv, up) === false; };
+  /** 켜고 끄는 스위치 — 왼쪽 줄 끝과 오른쪽 칸 머리에 같은 것. 지금 값(sv.units)을 받기 전·저장 중·상위가 꺼졌을 때는 잠근다 */
+  const unitSw = (sv, k, nm, rowK) => {
+    const now = unitNow(sv, k);
+    return h('input', { type: 'checkbox', role: 'switch', class: 'sw', 'aria-label': `${nm} 켜기`, checked: (unitDraft.has(k) ? unitDraft.get(k) : now) ? '' : null, disabled: sv.saving || now == null || locked(sv, k) ? '' : null,
+      onchange: (e) => {
+        if (e.target.checked === now) unitDraft.delete(k); else unitDraft.set(k, e.target.checked);
+        pickUnit(k, rowK);
+      } });
+  };
+  /** 이름 — 저장 전에 바꿨으면 기울이고 * 를 붙인다. 저장하면 draft 가 비어 돌아온다 (사용자 2026-11-30, 플러그인 이름도 같이 12-01) */
+  const edName = (nm, edited, tag = 'span') => h(tag, { class: `unm${edited ? ' edited' : ''}` }, edited ? `${nm}*` : nm);
+  const unitName = (k, nm, tag) => edName(nm, unitDraft.has(k), tag);
+  /** 목록 탭의 스위치 줄 — 고르면 오른쪽에 혼자(solo), 켜고 껐을 때의 차이. rowK 는 목록에서의 줄 키 */
+  const unitItem = (g, k, rowK = `u${k}`, more = {}) => {
+    const sv = g.session(), [, nm, , up] = unitOf(k);
+    return it(rowK, nm, null, () => unitPane(g, k), { solo: true, sub: !!up, off: unitOn(sv, k) === false || locked(sv, k), label: unitName(k, nm), end: unitSw(sv, k, nm, rowK), ...more });
+  };
+  /** 접히는 무리 — 머리줄 끝(side)에는 평소와 다른 것만 */
+  const fold = (id, title, side, kids) => {
+    const on = opened.has(id);
+    return h('div', { class: 'ufold' },
+      h('button', { class: 'ufh', 'aria-expanded': String(on), onclick: () => { if (on) opened.delete(id); else opened.add(id); paint(); } }, glyph('next'), h('span', { class: 'nm' }, title), side ? h('span', { class: 'sd' }, side) : null),
+      on ? h('div', { class: 'ufb' }, ...kids) : null);
+  };
+  /** 이름을 누르면 오른쪽에 내용, 스위치는 줄 끝 (사용자 2026-11-30) */
+  const unitRow = (sv, [k, nm, , up]) => h('div', { class: `urow${unitOn(sv, k) === false || locked(sv, k) ? ' off' : ''}${up ? ' sub' : ''}`, 'data-u': k },
+    h('button', { class: 'uopen', 'aria-current': String(unitSel === k), onclick: () => pickUnit(k) }, unitName(k, nm)), unitSw(sv, k, nm));
+  const changed = (items) => { const c = items.filter(([k]) => unitDraft.has(k)).length; return c ? `바꿈 ${c}` : null; };
+  const unitFolds = (sv) => UNITS.map(([id, t, items]) => [id, t, items.filter(([k]) => (sv.units ? k in sv.units : sv.vendor === 'claude' || k.startsWith('slcode.')))]).filter(([, , items]) => items.length)
+    .map(([id, t, items]) => {
+      const rare = items.filter(([k]) => RARE.has(k));
+      return fold(id, t, changed(items), [...items.filter(([k]) => !RARE.has(k)).map((u) => unitRow(sv, u)),
+        rare.length ? fold(`${id}.rare`, `드물게 쓰는 도구 ${rare.length}`, changed(rare), rare.map((u) => unitRow(sv, u))) : null]);
+    });
+  /** 무리를 펼치고 그 줄로 — '이 세션만 바꾼 것' 의 줄을 눌렀을 때 */
+  const reveal = (ids, q) => { for (const i of ids) opened.add(i); paint(); const el = info.querySelector(q); el?.scrollIntoView({ block: 'nearest' }); el?.querySelector('input.sw')?.focus(); };
+  /** 이 세션만 바꾼 것 — 저장된 것(플러그인의 own)과 저장 전에 바꾼 것. 스위치는 제자리(플러그인은 플러그인 탭, 출처는 AGENTS.md 탭, 나머지는 고급 설정 탭의 무리 안)에만 두고 여기서는 그 줄로 간다. [이름, 저장 전인가, 있는 곳, 가기] */
+  const sessionOwn = (rows) => [
+    ...rows.filter(([raw, p]) => draft.has(raw.name) || p.own != null).map(([raw]) => [raw.name, draft.has(raw.name), '플러그인', () => { tab = 'plug'; sel.set('plug', `g${raw.name}`); paint(); }]),
+    ...MEM_UNITS.filter(([k]) => unitDraft.has(k)).map(([k, nm]) => [nm, true, 'AGENTS.md', () => { tab = 'memory'; sel.set('memory', `u${k}`); paint(); }]),
+    ...PROMPT_UNITS.filter(([k]) => unitDraft.has(k)).map(([, nm]) => [nm, true, '프롬프트', () => { tab = 'prompt'; paint(); }]),
+    ...[...unitDraft.keys()].filter((k) => k.includes(':')).map((k) => { const n = k.slice(k.indexOf(':') + 1), kind = kindOf(k), t = kind === 'sys' ? 'prompt' : kind.startsWith('skill') ? 'skill' : 'tool';
+      return [unitOf(k)[1], true, { prompt: '프롬프트', skill: '스킬', tool: '도구' }[t], () => { tab = t; if (t !== 'prompt') sel.set(t, kind.startsWith('skill') ? `s${n}` : kind === 'agent' ? `a${n}` : `t:${n}`); paint(); }]; }),
+    ...UNITS.flatMap(([, t, items]) => items.filter(([k]) => unitDraft.has(k)).map(([k, nm]) => [nm, true, `고급 설정 · ${t}`, () => goUnit(k)]))];
+  /** 고급 설정 탭의 그 항목으로 — 무리를 펼치고 고른다 */
+  const goUnit = (k) => { const [id] = UNITS.find(([, , items]) => items.some(([x]) => x === k)); tab = 'adv'; unitSel = k; reveal(RARE.has(k) ? [id, `${id}.rare`] : [id], `[data-u="${k}"]`); };
+  const WHERE = { system: '시스템 프롬프트', context: '첫 유저 프롬프트' };
+  const whereName = (w) => WHERE[w] ?? (w.startsWith('tool:') ? `도구 · ${w.slice(5)}` : w);
+  const whereRank = (w) => (w === 'system' ? 0 : w === 'context' ? 2 : 1);
+  const n = (ps) => ps.reduce((m, p) => m + p.text.length, 0).toLocaleString();
+  /** diff 처럼 — 스위치 값에서 모델이 받는 글은 초록, 받지 않는 글은 빨강. 들어가는 곳마다 묶는다 */
+  function diffView(g, e, on) {
+    const pieces = [...(on ? e.on : e.off).map((p) => ({ ...p, add: true })), ...(on ? e.off : e.on).map((p) => ({ ...p, add: false }))];
+    const wheres = [...new Set(pieces.map((p) => p.where))].sort((a, b) => whereRank(a) - whereRank(b));
+    return wheres.map((w) => {
+      const ps = pieces.filter((p) => p.where === w), add = ps.filter((p) => p.add), del = ps.filter((p) => !p.add);
+      return h('section', { class: 'dgrp' },
+        h('div', { class: 'dlb' }, h('span', { class: 'nm' }, whereName(w)),
+          add.length ? h('span', { class: 'cadd' }, `+${n(add)}자`) : null, del.length ? h('span', { class: 'cdel' }, `−${n(del)}자`) : null),
+        ...ps.map((p) => h('div', { class: `dblk ${p.add ? 'add' : 'del'}` }, h('pre', { tabindex: '0' }, p.text), g.copyBtn(p.text))));
+    });
+  }
+  /** 오른쪽 칸 — 고른 항목의 스위치(오른쪽 위)와, 스위치 값에서 모델이 받는 글의 차이 */
+  function unitPane(g, which = unitSel, { title, brief } = {}) {
+    const u = which && unitOf(which);
+    if (!u) return [h('div', { class: 'uidle' }, h('b', {}, '항목을 골라 보세요'), h('p', { class: 'note' }, '왼쪽에서 항목 이름을 누르면, 켰을 때와 껐을 때 모델이 받는 글을 비교할 수 있습니다.'))];
+    const sv = g.session(), [k, nm, note] = u, e = ensureEffect(k);
+    const [, upName] = unitOf(u[3]) ?? [];
+    const head = h('div', { class: 'uhead' }, h('div', { class: 'ut2' }, unitName(k, title ?? nm, 'b'), note ? h('code', { class: 'ukey' }, note) : null,
+      locked(sv, k) ? h('p', { class: 'note' }, `'${upName}' 항목이 꺼져 있어 지금은 쓰이지 않습니다.`) : null), unitSw(sv, k, nm));
+    if (e.loading) return [head, h('div', { class: 'empty', role: 'status', 'aria-live': 'polite' }, k.startsWith('slcode.') ? '받아 오는 중…' : 'Claude Code 에서 받아 오는 중… 몇 초 걸릴 수 있고 요금은 들지 않습니다.')];
+    if (e.error) return [head, empty('내용을 받아 오지 못했습니다.'), h('p', { class: 'note' }, e.error), h('button', { class: 'lnk-btn', onclick: () => { effects.delete(k); pickUnit(k); } }, '다시 시도')];
+    const next = unitDraft.has(k) ? unitDraft.get(k) : e.now;
+    const same = !e.on.length && !e.off.length, fx = FEATURES[k] ?? (k.includes(':') ? DYN_FEATURE[kindOf(k)] : undefined);
+    if (same && !fx) return [head, empty('이 세션에서는 켜고 꺼도 모델이 받는 글이 바뀌지 않습니다')];
+    // 프롬프트 전체 글자 수 — 스위치 값에서 받는 글(+)과 받지 않는 글(−) (사용자 2026-11-30), 그 아래 기능이 있는지 (12-01)
+    const add = next ? e.on : e.off, del = next ? e.off : e.on, has = next && !locked(sv, k); // 상위가 꺼졌으면 켜 둬도 기능은 없다
+    return [head,
+      h('dl', { class: 'utot' },
+        h('dt', {}, '프롬프트'), h('dd', {}, same ? '바뀌지 않음' : [add.length ? h('span', { class: 'cadd' }, `+${n(add)}자`) : null, del.length ? h('span', { class: 'cdel' }, `−${n(del)}자`) : null]),
+        fx ? [h('dt', {}, '기능'), h('dd', { class: has ? 'fon' : 'foff' }, glyph(has ? 'check' : 'x'), h('span', {}, fx))] : null),
+      ...(same || brief ? [] : diffView(g, e, next))];
+  }
+  const toTab = (t, label) => h('button', { class: 'ghost lnk', onclick: () => { tab = t; paint(); } }, label);
 
-  /** 한 칸 요약 (사용자 2026-11-30, 프로토타입 B) — 절마다 이름·값 표, 플러그인은 스위치가 앞에 붙은 표 */
+  /** 세션 탭 (사용자 2026-12-01) — 지금 상태만 보이는 읽기 전용 한 칸. 켜고 끄는 것은 수와 꺼진 이름만 보이고 그 탭으로 가는 단추를 둔다 */
   function sessionSheet(g) {
     const sv = g.session();
     const rows = (sv.plugins ?? []).map((raw) => [raw, drafted(raw)]);
-    const sec = (t, ...kids) => h('section', { class: 'sx' }, h('h3', {}, t), ...kids);
+    const own = sessionOwn(rows), code = (v) => (v ? h('code', {}, v) : null);
+    const off = UNITS.flatMap(([, , items]) => items).filter(([k]) => sv.units && k in sv.units && (unitOn(sv, k) === false || locked(sv, k))).map(([, nm]) => nm);
     return [
-      sec('모델', kv([['하네스', vendorTag(sv.vendor)], ['프로바이더', sv.provider ?? '공식 계정'], ['모델', sv.model ?? '—'], ['effort', sv.effort]])),
-      sec('프롬프트', kv([['기본 시스템 프롬프트', promptText(sv)], ['알림', promptNote(sv)]]), h('div', { class: 'row' }, toPrompt())),
-      sv.plugins ? sec(`에이전트 플러그인 ${rows.filter(([, p]) => p.on).length}/${rows.length}`,
-        rows.length ? h('table', { class: 'ptab' }, h('tbody', {}, ...rows.map(([raw, p]) => h('tr', { class: p.on ? '' : 'off' },
-          h('td', {}, sw(sv, raw, p)), h('td', { class: 'nm' }, p.name, ...badges(p)), h('td', { class: 'dim' }, p.version ?? ''), h('td', { class: p.on && (p.gone || p.stale) && !p.later ? 'warn' : 'dim' }, plugState(p)), h('td', {}, backBtn(sv, raw, p)))))) : empty('설치한 플러그인이 없습니다'),
-        busyNote(sv), h('p', { class: 'note' }, plugHint), reloadRow(g, sv)) : null,
-      sec('그 밖', kv(others(sv)))];
+      kv([['모델', [vendorTag(sv.vendor), sv.provider ?? '공식 계정', sv.model ?? '—', sv.effort].filter(Boolean).join(' · ')], ['프로필', sv.profile], ['권한 모드', sv.mode], ['작업 폴더', code(sv.cwd && home(sv.cwd))],
+        ['프롬프트', h('span', { class: 'pline' }, promptText(sv), toTab('prompt', '프롬프트 탭에서 보기'))], ['알림', promptNote(sv)],
+        ['플러그인', rows.length ? h('span', { class: 'pline' }, `${rows.length}개 중 ${rows.filter(([, p]) => p.on).length}개 켜짐`, toTab('plug', '플러그인 탭에서 보기')) : null],
+        ['고급 설정', sv.units ? h('span', { class: 'pline' }, off.length ? `꺼짐 ${off.length} · ${off.join(', ')}` : '모두 켜짐', toTab('adv', '고급 설정 탭에서 보기')) : null],
+        ['세션 id', code(sv.id)], [`${vendorTag(sv.vendor)} 세션 id`, code(sv.vendorSessionId)]]),
+      busyNote(sv),
+      own.length ? h('div', { class: 'uown' }, h('h3', {}, `이 세션만 바꾼 것 ${own.length}`),
+        ...own.map(([nm, edited, where, go]) => h('button', { class: 'uexc', onclick: go }, edName(nm, edited), h('span', { class: 'dim' }, `${where} · ${edited ? '저장 전' : '저장됨'}`), glyph('next')))) : null];
   }
+  /** 고급 설정 탭의 왼쪽 칸 — 접히는 무리 안에 켜고 끄는 항목. 오른쪽 칸은 고른 항목의 영향(unitPane) */
+  const advSheet = (g) => { const sv = g.session(); return [busyNote(sv), h('div', { class: 'ufolds' }, ...unitFolds(sv))]; };
 
   function paint() {
     const g = get();
-    if (g.key !== key) { key = g.key; prompt = null; src = null; filter = null; sel.clear(); files.clear(); dirs.clear(); pick.clear(); }
+    if (g.key !== key) { key = g.key; prompt = null; src = null; filter = null; sel.clear(); files.clear(); dirs.clear(); pick.clear(); effects.clear(); }
     if (!dialog.open) return;
-    if (tab === 'prompt' && !prompt) load('prompt');
+    if (['prompt', 'skill', 'tool'].includes(tab) && !prompt) load('prompt'); // 스킬·도구 탭은 줄마다 첫 메시지에서 빠질 글을 보인다
     if (!src) load('src');
     tabs.replaceChildren(...TABS.map(([k, t]) => h('button', { 'aria-current': String(tab === k), onclick: () => { tab = k; paint(); } }, t)));
     const sv = g.session();
-    if (draftOf !== sv.id) { draft.clear(); draftOf = sv.id; }
+    if (draftOf !== sv.id) { draft.clear(); unitDraft.clear(); unitSel = null; draftOf = sv.id; }
     for (const n of draft.keys()) if (sv.plugins && !sv.plugins.some((p) => p.name === n)) draft.delete(n); // 지워진 플러그인
     acts.replaceChildren(...saveActs(g, sv)); // 바꾼 것은 탭을 바꿔도 남는다
-    // 세션 탭은 목록 없이 한 칸
-    body.classList.toggle('one', tab === 'session');
-    if (tab === 'session') { const top = shownTab === 'session' ? info.scrollTop : 0; info.replaceChildren(...sessionSheet(g).filter(Boolean)); shownTab = 'session'; info.scrollTop = top; return; }
+    // 세션·고급 설정 탭은 목록 없이(.one) — 세션은 한 칸, 고급 설정은 두 칸(.two: 왼쪽 무리, 오른쪽은 고른 항목의 영향)
+    body.classList.toggle('one', tab === 'session' || tab === 'adv');
+    body.classList.toggle('two', tab === 'adv');
+    if (tab === 'session' || tab === 'adv') {
+      const was = shownTab === tab ? [...info.children].map((c) => c.scrollTop) : [];
+      const cols = tab === 'session' ? [h('div', { class: 'sxl' }, ...sessionSheet(g).filter(Boolean))]
+        : [h('div', { class: 'sxl' }, ...advSheet(g).filter(Boolean)), h('div', { class: 'sxr upane' }, ...unitPane(g).filter(Boolean))];
+      info.replaceChildren(...cols); shownTab = tab;
+      cols.forEach((c, i) => { c.scrollTop = was[i] ?? 0; });
+      return;
+    }
     // 거르면 출처가 다른 줄과, 줄이 없어진 묶음 이름을 뺀다
-    const all = (tab === 'prompt' ? promptItems(g) : tab === 'memory' ? memoryItems(g) : featItems(g)).filter((x) => x && (x.k == null || !filter || x.tag === filter));
-    const shown = filter ? all.filter((x, i) => !x.sec || (all[i + 1] && !all[i + 1].sec)) : all;
+    const flt = tab === 'plug' ? null : filter; // 플러그인 탭은 출처로 거르지 않는다 — 플러그인이 출처다
+    const all = (tab === 'prompt' ? promptItems(g) : tab === 'memory' ? memoryItems(g) : tab === 'plug' ? plugItems(g) : tab === 'skill' ? skillItems(g) : toolItems(g)).filter((x) => x && (x.k == null || !flt || x.tag === flt));
+    const shown = flt ? all.filter((x) => !x.part).filter((x, i, l) => !x.sec || (l[i + 1] && !l[i + 1].sec)) : all; // 소제목(part)은 출처라 거르면 뺀다
     const rows = shown.filter((x) => x.k != null);
-    const cur = rows.find((x) => x.k === sel.get(tab)) ?? rows[0]; // 고른 것이 없으면 첫 줄
+    const cur = rows.find((x) => x.k === sel.get(tab)) ?? rows.find((x) => !x.solo); // 고른 것이 없으면 첫 줄 — 스위치 줄(solo)은 고르면 Claude Code 를 한 번 돌리므로 건너뛴다
     list.replaceChildren(...[
-      filter ? h('div', { class: 'filter' }, h('span', {}, `출처: ${filter}`), h('button', { class: 'ghost', title: '거르기 풀기', 'aria-label': '거르기 풀기', onclick: () => { filter = null; paint(); } }, glyph('x'))) : null,
-      ...shown.map((x) => (x.sec ? h('div', { class: 'gl' }, x.sec) : x.k == null ? x
-        : h('button', { class: 'it', 'data-k': x.k, 'aria-current': String(x === cur), onclick: () => { if (tab !== 'feat' && goto(x.k)) return; sel.set(tab, x.k); jump = x.k; paint(); } },
-          h('span', { class: 'nm' }, x.nm), x.side ? h('span', { class: 'sz' }, x.side) : null, x.bad ? h('span', { class: 'bad' }, x.bad) : null,
-          x.tag ? h('span', { class: 'tag', title: '이 출처만 보기', onclick: (e) => { e.stopPropagation(); filter = x.tag; paint(); } }, x.tag) : null))),
-      filter && !rows.length ? empty('이 탭에는 이 출처의 것이 없습니다') : null].filter(Boolean));
+      flt ? h('div', { class: 'filter' }, h('span', {}, `출처: ${flt}`), h('button', { class: 'ghost', title: '거르기 풀기', 'aria-label': '거르기 풀기', onclick: () => { filter = null; paint(); } }, glyph('x'))) : null,
+      ...shown.map((x) => (x.sec ? h('div', { class: 'gl' }, x.sec) : x.part ? h('div', { class: 'gp' }, h('span', { class: 'nm' }, x.part)) : x.k == null ? x
+        : (h('button', { class: `it${x.off ? ' off' : ''}${x.sub ? ' sub' : ''}`, 'data-k': x.k, 'aria-current': String(x === cur), onclick: () => { if (!SINGLE.includes(tab) && goto(x.k)) return; sel.set(tab, x.k); jump = x.k; paint(); } },
+          h('span', { class: 'nm' }, x.label ?? x.short ?? x.nm), x.side ? h('span', { class: 'sz' }, x.side) : null, x.bad ? h('span', { class: 'bad' }, x.bad) : null,
+          x.tag && !x.notag ? h('span', { class: 'tag', title: '이 출처만 보기', onclick: (e) => { e.stopPropagation(); filter = x.tag; paint(); } }, x.tag) : null)))),
+      flt && !rows.length ? empty('이 탭에는 이 출처의 것이 없습니다') : null].filter(Boolean));
     // 오른쪽 칸은 세 탭 모두 같은 꼴 — 줄마다 작은 이름·출처·복사 단추와 그 아래 내용, 원문 상자는 눌러 포커스를 둘 수 있다(Ctrl+A).
-    // 지시문·AGENTS.md 는 고른 줄이 든 묶음의 줄을 모두 쌓고(지시문은 system prompt 와 첫 메시지를 한 화면에 잇지 않는다), 기능은 고른 줄 하나만 (사용자 2026-11-27)
-    const stack = tab !== 'feat';
+    // 지시문·AGENTS.md 는 고른 줄이 든 묶음의 줄을 모두 쌓고(지시문은 system prompt 와 첫 메시지를 한 화면에 잇지 않는다), 도구·스킬·플러그인은 고른 줄 하나만 (사용자 2026-11-27)
+    const stack = !SINGLE.includes(tab) && !cur?.solo;
     let grp = null, curGrp = null;
     for (const x of shown) { if (x.sec) grp = x.sec; else if (x === cur) curGrp = grp; }
+    const cuts = tab === 'prompt'; // 숨기기 단추는 끈 조각이 없어도 늘 보인다 (사용자 2026-12-02)
     const view = `${tab}|${stack ? curGrp : cur?.k}`, top = shownTab === view ? info.scrollTop : 0;
     const out = [];
     let box = null;
     grp = null;
     for (const x of rows.length ? shown : []) {
       if (x.sec) grp = x.sec;
-      if (grp !== curGrp || (!stack && x !== cur)) continue;
-      if (x.sec) { out.push(h('div', { class: 'gh' }, h('b', {}, x.sec), h('span', {}, x.note ?? GROUP_NOTE[x.sec] ?? ''))); box = null; }
+      if (grp !== curGrp || (stack ? x.solo : x !== cur)) continue;
+      if (x.cut && hideCut && stack) continue;
+      if (x.sec) { out.push(h('div', { class: 'gh' }, h('b', {}, x.sec), h('span', {}, x.note ?? GROUP_NOTE[x.sec] ?? ''), cuts ? h('button', { class: 'ghost tgl', 'aria-pressed': String(hideCut), onclick: () => { hideCut = !hideCut; paint(); } }, '비활성화된 프롬프트 숨기기') : null)); box = null; }
+      else if (x.part) { out.push(h('div', { class: 'gh2' }, h('b', {}, x.part), h('span', {}, x.note ?? ''))); box = null; }
+      else if (x.solo) out.push(h('div', { class: 'upane' }, ...x.info().filter(Boolean)));
       else if (x.k != null) {
         if (!box) out.push(box = h('div', { class: 'grp' }));
         const text = typeof x.text === 'function' ? x.text() : x.text;
-        box.append(h('section', { 'data-k': x.k }, h('div', { class: 'lb' }, h('span', { class: 'nm' }, x.nm), x.tag ? h('span', {}, x.tag) : null, text != null ? g.copyBtn(text) : null), ...x.info().filter(Boolean)));
+        box.append(h('section', { 'data-k': x.k, class: x.cut ? 'cut' : null }, h('div', { class: 'lb' }, h('span', { class: 'nm' }, x.nm), x.tag ? h('span', {}, x.tag) : null, x.link || (x.end && !x.paned) ? h('span', { class: 'lbend' }, x.link, x.paned ? null : x.end) : null, text != null ? g.copyBtn(text) : null), ...x.info().filter(Boolean)));
       }
     }
     for (const p of out.flatMap((x) => [...x.querySelectorAll('pre')])) p.tabIndex = 0;
@@ -266,12 +534,12 @@ export function previewDialog(h, rpc, get) {
     shownTab = view;
     info.scrollTop = top;
     if (stack && jump && goto(jump, top > 0)) jump = null;
-    if (!stack) jump = null;
+    if (!stack || hideCut) jump = null; // 숨긴 조각의 줄을 누르면 갈 자리가 없다
   }
 
   /** which 를 주면 그 탭으로, k 를 주면 목록에서 그 줄을 고른다 */
   const open = (which, k) => { tab = which ?? 'session'; if (k) { sel.set(tab, k); jump = k; } filter = null; if (!dialog.open) dialog.showModal(); paint(); };
   /** 새 벤더 프로세스·다시 싣기 — 받은 것을 버리고 보이면 다시 받는다 */
-  const reset = () => { prompt = null; src = null; files.clear(); dirs.clear(); paint(); };
+  const reset = () => { prompt = null; src = null; files.clear(); dirs.clear(); effects.clear(); paint(); };
   return { dialog, open, paint, reset };
 }
