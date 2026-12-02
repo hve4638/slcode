@@ -139,16 +139,16 @@ export function teamTools(o: TeamToolsOptions) {
 export function flowTools(o: TeamToolsOptions) {
   const select = tool(
     'FlowSelect',
-    'Take an exit of the current slcode flow node, the same as the shell command `slcode flow select <flow>:<exit> [--<arg> <value>]`. '
+    'Take an exit of the current slcode flow node, the same as the shell command `slcode flow select <flow>:<exit> [\'<JSON arguments>\']`. '
       + 'slcode then runs the script nodes on that path itself (judged by their exit codes) and any teammate nodes. '
       + 'If the path goes only through sync steps, the result shows what ran and your next node\'s guide and exits: continue with that node in this turn. '
       + 'Otherwise it says the result will come as a message: end your turn and wait for it.',
     {
       exit: z.string().describe('The flow name and the exit name joined by a colon, exactly as the exits list shows them, for example "release:commit"'),
-      args: z.record(z.string(), z.string()).optional().describe('The arguments the exit takes, for example {"message": "fix: …"}'),
+      args: z.record(z.string(), z.union([z.string(), z.number()])).optional().describe('The arguments the exit takes, as the exits list shows them, for example {"message": "fix: …"}. Leave out a key marked with ? to give no value'),
     },
     async (a, extra) => {
-      const r = await runCli(o, ['flow', 'select', a.exit, ...Object.entries(a.args ?? {}).flatMap(([k, v]) => [`--${k}`, v])], null, signalOf(extra));
+      const r = await runCli(o, ['flow', 'select', a.exit, ...(a.args && Object.keys(a.args).length ? [JSON.stringify(a.args)] : [])], null, signalOf(extra));
       return text([r.out, r.err].filter(Boolean).join('\n') || `slcode exited with ${r.code}`, r.code !== 0);
     },
   );

@@ -1,0 +1,13 @@
+role: flow 변수의 식 (ticket slcode-orchestrate-role-switch, 사용자 결정 2026-12-02) — `slcode flow var <식>` 한 동사로 변수를 넣고 읽는다. 식은 값 하나가 되고 CLI 는 그 값만 찍는다(스크립트가 $(slcode flow var …) 로 받는다). 꼴: 넣기 `<flow>:<변수>=<합>` 또는 합 하나. 합은 항을 + · - 로 잇는다(왼쪽부터). 항은 변수 `<flow>:<변수>`(플로우명 규칙 `:` 인자 이름 규칙), 수(따옴표 없는 십진수, 항 자리의 맨 앞 - 는 부호), 글(큰따옴표, 안의 \" 와 \\ 만 벗긴다). 낱말 사이의 공백은 무시한다 — CLI 는 argv 를 공백 하나로 이어 넘긴다. 타입은 수와 글 둘이고 섞지 않는다: 수 + · - 수 는 수, 글 + 글 은 이은 글, 글의 - 와 수·글 섞기는 던진다. 넣기는 오른쪽의 타입이 변수의 선언과 다르면 던지고, 넣은 값이 곧 식의 값이다(읽기와 같은 값). 넣기의 왼쪽만 바뀌고 오른쪽에 쓴 변수는 그대로다 — `leader:count=leader:count+1` 이 1 올린다. 따옴표 없는 글(`claude:1234`)은 변수로 읽힌다 — 그런 flow 나 변수가 없으면 거절 글에 큰따옴표를 붙인 명령을 넣는다. 플로우명에 - 가 들 수 있어 `1-leader:count` 는 플로우 `1-leader` 로 읽힌다 — 수 바로 뒤의 - 는 띄어 쓴다(거절 글이 같은 말을 한다). 버린 안: flow 이름만 주면 변수 목록(식과 헷갈린다 — `slcode flow inspect` 로 따로), 따옴표 없는 글을 그 자리 flow 가 없으면 글로 보기(이름이 우연히 같으면 다르게 읽힌다), * · / · 비교(필요해지면 더한다)
+
+export type FlowValue
+export type VarExpr
+export fn parseVarExpr(text) -> VarExpr {
+  role: 식 글을 넣기 {set?: {flow, name}, terms: [{op: '+'|'-', term: {ref: {flow, name}} | {num} | {str}}]} 로 — 꼴이 틀리면 까닭과 위치를 담아 던진다
+}
+export fn evalVarExpr(e, read) -> FlowValue {
+  role: 합을 계산한다 — read(flow, name) 가 변수의 값과 타입을 준다(없는 flow·선언하지 않은 변수는 read 가 던진다). 타입 규칙을 어기면 던진다. 넣기는 하지 않는다 — 부른 쪽(Flow.setVar)이 set 과 타입을 보고 넣는다
+}
+export fn valueText(v) -> Text {
+  role: CLI 가 찍는 값 — 글은 그대로(따옴표 없이), 수는 String
+}

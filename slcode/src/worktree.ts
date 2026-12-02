@@ -151,6 +151,88 @@ export function worktreeLoss(wt: Worktree): Loss | null {
   return why.length ? { reasons: why, key: confirmationKey(wt) } : null;
 }
 
+/** 이 브랜치에서 갈라져 아직 남은 브랜치들 — slcodeparent 가 이 브랜치인 것. 브랜치를 지우면 git 이 그 키도 지우므로 남은 키가 곧 열린 자식 (wtree 의 "land/destroy it first") */
+export function openChildren(wt: Worktree): string[] {
+  const r = git(wt.repo, ['config', '--get-regexp', `^branch\\..*\\.${PARENT_KEY}$`]);
+  return r.out.split('\n').map((l) => new RegExp(`^branch\\.(.+)\\.${PARENT_KEY} (.+)$`).exec(l)).filter((m) => m?.[2] === wt.branch).map((m) => m![1]);
+}
+
+/** 합치는 방식 — 내장 orchestrate 는 역할마다 고정한다(worker squash, leader no-ff — 사용자 2026-12-03). rebase·ff 는 쓰는 곳이 없어 두지 않는다 */
+export type MergeMode = 'squash' | 'no-ff';
+export const MERGE_MODES: readonly MergeMode[] = ['squash', 'no-ff'];
+
+/** 합치고 따라잡을 부모 브랜치 — 없거나 사라졌으면 던진다 */
+function liveParent(wt: Worktree): string {
+  if (!fs.existsSync(wt.path)) throw new Error(`the worktree ${wt.path} is gone`);
+  const parent = parentBranch(wt);
+  if (!parent) throw new Error(`branch ${wt.branch} has no parent branch (git config branch.${wt.branch}.${PARENT_KEY}) — it was started from a detached HEAD`);
+  if (git(wt.repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${parent}`]).code !== 0) throw new Error(`the parent branch ${parent} no longer exists`);
+  return parent;
+}
+
+/** merge-tree 로 메모리에서 합쳐 본다 — 깨끗하면 트리, 충돌이면 null 과 파일 목록 */
+function mergedTree(cwd: string, ours: string, theirs: string): { tree: string | null; files: string } {
+  const r = git(cwd, ['merge-tree', '--write-tree', ours, theirs]);
+  if (r.code !== 0 && r.code !== 1) throw new Error(`git merge-tree failed (git 2.38 or later is required): ${r.err}`);
+  const [tree, ...rest] = r.out.split('\n');
+  if (r.code === 0) return { tree: tree.trim(), files: '' };
+  const end = rest.indexOf('');
+  return { tree: null, files: [...new Set(rest.slice(0, end < 0 ? rest.length : end).map((l) => l.split('\t')[1]).filter(Boolean))].join(', ') };
+}
+
+/** 부모 브랜치에 합친다 (사용자 결정 2026-12-03 — wtree merge(src/verbs.rs run_merge)의 순서를 slcode 가 직접 한다, 정책 파일·훅은 없다).
+ *  미리 합쳐 보고 → 커밋하지 않은 변경을 stash → 이 브랜치를 고쳐 쓰고 → 부모를 fast-forward → stash 를 되돌린다. 부모 쪽에 합치는 커밋을 만들지 않아 부모 checkout 이 반쯤 합쳐진 채로 남지 않는다.
+ *  합칠 것이 없으면 아무것도 하지 않고 그렇다고 돌려준다 — land 가 다시 불려도 같은 결과가 되게 */
+export function mergeWorktree(wt: Worktree, mode: MergeMode, message: string): string {
+  const parent = liveParent(wt), at = wt.path;
+  const diff = git(at, ['diff', '--quiet', `${parent}...${wt.branch}`, '--']);
+  if (diff.code === 0) return `nothing to merge: ${wt.branch} adds no changes to ${parent}`;
+  if (diff.code !== 1) throw new Error(`git diff failed: ${diff.err}`);
+  if (!message.trim()) throw new Error(`--${mode} makes a new commit, so it needs a message after --`);
+  // squash 는 이 브랜치를 고쳐 쓴다 — 자식 브랜치의 공통 조상이 사라져 자식을 합칠 때 지운 줄이 되살아나거나 충돌한다 (orchestration 플러그인 worktree.js 의 2026-09-12·09-30 사고)
+  const kids = mode === 'squash' ? openChildren(wt) : [];
+  if (kids.length) throw new Error(`--squash rewrites ${wt.branch}, and branches started from it are still open (${kids.join(', ')}) — land or abandon them first. Nothing was changed`);
+  if (git(at, ['symbolic-ref', '--quiet', '--short', 'HEAD']).out !== wt.branch) throw new Error(`${at} is not on branch ${wt.branch}. Nothing was changed`);
+  const target = git(at, ['rev-parse', `refs/heads/${parent}`]).out;
+  const { tree, files } = mergedTree(at, target, wt.branch);
+  if (tree === null) throw new Error(`merging into ${parent} would conflict in: ${files}. Nothing was changed. Take sync (or run git merge ${parent} here), resolve the files, commit, then merge again`);
+  const stashed = git(at, ['status', '--porcelain']).out !== '';
+  if (stashed) { const s = git(at, ['stash', 'push', '-u', '-q', '-m', `slcode merge: ${wt.branch}`]); if (s.code !== 0) throw new Error(`could not stash the uncommitted changes: ${s.err}. Nothing was changed`); }
+  const unstash = () => (!stashed || git(at, ['stash', 'pop', '--index', '-q']).code === 0 ? '' : `\nyour uncommitted changes could not be put back; they are in the stash (git -C ${at} stash pop --index)`);
+  const orig = git(at, ['rev-parse', 'HEAD']).out;
+  // 되돌리기 — 인덱스와 파일이 orig 그대로일 때(soft reset 뒤 커밋 실패)는 --soft, 그 밖은 --keep (orchestration 플러그인 squashOnto 와 같다)
+  const fail = (why: string, soft = false) => { git(at, ['rebase', '--abort']); git(at, ['reset', '-q', soft ? '--soft' : '--keep', orig]); return new Error(`${why}. Nothing was merged${unstash()}`); };
+  if (mode === 'squash') {
+    // 갈라진 지점으로 soft reset → 커밋 하나 → 부모 위로 rebase (wtree 와 같다 — 커밋 훅·서명이 돈다)
+    const base = git(at, ['merge-base', target, wt.branch]);
+    if (base.code !== 0 || git(at, ['reset', '-q', '--soft', base.out]).code !== 0) throw fail(`could not squash ${wt.branch}`, true);
+    const made = git(at, ['commit', '-q', '-m', message]);
+    if (made.code !== 0) throw fail(`the commit failed (hook or signing?): ${made.err || made.out}`, true);
+    if (git(at, ['rebase', '-q', target]).code !== 0) throw fail(`rebase onto ${parent} failed`);
+  } else {
+    // 미리 합친 트리로 부모 둘짜리 커밋을 만들고 이 브랜치를 그리로 — 이 브랜치는 그 커밋의 부모라 늘 fast-forward 된다
+    const commit = git(at, ['commit-tree', tree, '-p', target, '-p', 'HEAD', '-m', message]);
+    if (commit.code !== 0 || git(at, ['merge', '-q', '--ff-only', commit.out]).code !== 0) throw fail(`could not make the merge commit: ${commit.err}`);
+  }
+  const tip = git(at, ['rev-parse', 'HEAD']).out;
+  // 부모가 어느 checkout 에 꺼내져 있으면 그 폴더의 파일도 함께 움직여야 한다. 아니면 ref 만 — 옛 값을 주어 그사이 움직였으면 실패한다
+  const where = git(at, ['worktree', 'list', '--porcelain']).out.split('\n\n').map((b) => b.split('\n')).find((l) => l.includes(`branch refs/heads/${parent}`))?.[0]?.slice('worktree '.length);
+  const moved = where ? git(where, ['merge', '-q', '--ff-only', tip]) : git(at, ['update-ref', '-m', `slcode merge: ${wt.branch}`, `refs/heads/${parent}`, tip, target]);
+  if (moved.code !== 0) throw fail(`could not move ${parent}${where ? ` in ${where}` : ''} (it moved, or changes there touch the same files): ${moved.err}`);
+  return `merged ${wt.branch} into ${parent} as ${tip.slice(0, 8)} (${mode})${unstash()}`;
+}
+
+/** 부모 브랜치를 이 브랜치에 merge 해 따라잡는다 (wtree sync). 충돌이 예상되면 아무것도 바꾸지 않고 던진다. 이 브랜치를 고쳐 쓰지 않으므로 자식이 있어도 된다 */
+export function syncWorktree(wt: Worktree): string {
+  const parent = liveParent(wt), at = wt.path;
+  if (git(at, ['merge-base', '--is-ancestor', parent, 'HEAD']).code === 0) return `${wt.branch} is already up to date with ${parent}`;
+  const { tree, files } = mergedTree(at, 'HEAD', parent);
+  if (tree === null) throw new Error(`merging ${parent} would conflict in: ${files}. Nothing was changed. To resolve it, run git merge ${parent} here, fix the files, and commit`);
+  const m = git(at, ['merge', '-q', '--no-edit', parent]);
+  if (m.code !== 0) throw new Error(`git merge ${parent} failed: ${m.err || m.out}`);
+  return `synced ${wt.branch} with ${parent}`;
+}
+
 export function removeWorktree(wt: Worktree, force: boolean) {
   if (fs.existsSync(wt.path)) {
     const rm = git(wt.repo, ['worktree', 'remove', ...(force ? ['--force'] : []), wt.path]);

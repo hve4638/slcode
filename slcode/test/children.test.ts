@@ -567,16 +567,8 @@ test('worktree: team new --worktree [이름] 은 리더 HEAD 에서 <이름> 브
   const bad = await cli(dir, lid, ['team', 'new', '--worktree', 'a..b', '-t', '--', 'no-call'], {}, undefined, work);
   assert.equal(bad.code, 1);
   assert.match(bad.err, /valid git branch name/);
-  // 리더가 worktree 안에 있어도 원래 repo 옆에, 그 worktree 의 HEAD 에서
   fs.writeFileSync(path.join(wa, 'a.txt'), 'a\n');
   git(wa, 'add', 'a.txt'); git(wa, 'commit', '-q', '-m', 'a');
-  const nested = await cli(dir, lid, ['team', 'new', '--worktree', 'nested', '-t', '--', 'no-call'], {}, undefined, wa);
-  assert.equal(nested.code, 0, nested.err);
-  const nm = meta(dir, nested.out.trim()).worktree!;
-  assert.equal(nm.path, path.join(`${work}.worktrees`, 'nested'));
-  assert.equal(nm.base, git(wa, 'rev-parse', 'HEAD'));
-  assert.equal(nm.from, wa);
-  assert.equal(git(work, 'config', 'branch.nested.slcodeparent'), 'feat-a', 'worktree 안에서 가르면 그 브랜치가 부모');
 
   // clean-worktree — 커밋하지 않은 변경·부모 브랜치에 없는 커밋이 있으면 키 없이 거절한다. 거절할 때는 팀원을 닫지 않는다
   fs.writeFileSync(path.join(wa, 'b.txt'), 'b\n');
@@ -593,8 +585,43 @@ test('worktree: team new --worktree [이름] 은 리더 HEAD 에서 <이름> 브
   assert.equal(unmerged.code, 1);
   assert.match(unmerged.err, /commits on feat-a not in main/);
   assert.doesNotMatch(unmerged.err, /uncommitted/);
+  // 리더가 worktree 안에 있어도 원래 repo 옆에, 그 worktree 의 HEAD 에서
+  const nested = await cli(dir, lid, ['team', 'new', '--worktree', 'nested', '-t', '--', 'no-call'], {}, undefined, wa);
+  assert.equal(nested.code, 0, nested.err);
+  const nm = meta(dir, nested.out.trim()).worktree!;
+  assert.equal(nm.path, path.join(`${work}.worktrees`, 'nested'));
+  assert.equal(nm.base, git(wa, 'rev-parse', 'HEAD'));
+  assert.equal(nm.from, wa);
+  assert.equal(git(work, 'config', 'branch.nested.slcodeparent'), 'feat-a', 'worktree 안에서 가르면 그 브랜치가 부모');
   // squash 로 합치면 반영된 것으로 본다 (wtree 넷째 시험) — 켜진 팀원은 닫고 지운다
   git(work, 'merge', '-q', '--squash', 'feat-a'); git(work, 'commit', '-q', '-m', 'squash feat-a');
+  // feat-a 에서 갈라진 nested 가 남아 있으면 키로도 지우지 않는다 — 지우면 nested 가 부모 브랜치를 잃는다 (ticket slcode-orchestrate-role-switch, wtree 와 같다)
+  const withKid = await cli(dir, lid, ['team', 'clean-worktree', aid, '--key', 'abcde']);
+  assert.equal(withKid.code, 1);
+  assert.match(withKid.err, /branches started from feat-a are still open \(nested\) — land or abandon them first/);
+  assert.equal(fs.existsSync(wa), true);
+  // merge-worktree·sync-worktree — 자기 worktree 만 (--self). 메시지는 -- 뒤
+  const nid = nested.out.trim();
+  const noSelf = await cli(dir, nid, ['team', 'merge-worktree', '--squash', '--', 'm']);
+  assert.equal(noSelf.code, 2);
+  assert.match(noSelf.err, /only --self/);
+  const noMode = await cli(dir, nid, ['team', 'merge-worktree', '--self', '--', 'm']);
+  assert.equal(noMode.code, 2);
+  assert.equal((await cli(dir, nid, ['team', 'merge-worktree', '--self', '--squash', '--', 'm'])).out.trim(), 'nothing to merge: nested adds no changes to feat-a');
+  fs.writeFileSync(path.join(nm.path, 'n.txt'), 'n\n');
+  git(nm.path, 'add', 'n.txt'); git(nm.path, 'commit', '-q', '-m', 'n');
+  const noMsg = await cli(dir, nid, ['team', 'merge-worktree', '--self', '--squash']);
+  assert.equal(noMsg.code, 1);
+  assert.match(noMsg.err, /needs a message after --/);
+  const merged = await cli(dir, nid, ['team', 'merge-worktree', '--self', '--squash', '--', 'nested work']);
+  assert.equal(merged.code, 0, merged.err);
+  assert.match(merged.out, /^merged nested into feat-a as [0-9a-f]{8} \(squash\)$/m);
+  assert.equal(git(wa, 'log', '-1', '--format=%s'), 'nested work', 'feat-a 가 꺼내진 폴더에서 fast-forward 된다');
+  assert.equal(fs.readFileSync(path.join(wa, 'n.txt'), 'utf8'), 'n\n');
+  assert.equal((await cli(dir, nid, ['team', 'sync-worktree', '--self'])).out.trim(), 'nested is already up to date with feat-a');
+  assert.equal((await cli(dir, nid, ['team', 'clean-worktree', '--self'])).code, 0);
+  // 그새 feat-a 에 nested 커밋이 들어왔다 — main 에 다시 반영한다
+  git(work, 'merge', '-q', '--squash', 'feat-a'); git(work, 'commit', '-q', '-m', 'squash feat-a again');
   const cleaned = await cli(dir, lid, ['team', 'clean-worktree', aid]);
   assert.equal(cleaned.code, 0, cleaned.err);
   assert.equal(await sockAlive(sockOf(dir, aid)), false, '켜진 팀원은 먼저 닫는다');

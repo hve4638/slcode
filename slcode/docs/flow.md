@@ -3,15 +3,34 @@
 flow 는 세션 안의 에이전트가 따르는 절차다. 노드와 선으로 된 `FLOW.yaml` 하나로 적는다. 에이전트가 노드에서 일한 뒤 선을 고르면, 그 길의 스크립트 노드는 slcode 가 실행하고 종료 코드로 판정한다.
 
 ```
-slcode flow start <flow | 경로>                # 시작한다. 맨 위 flow 가 메인 노드에서 기다리면 그 위에 쌓인다
-slcode flow select <flow>:<선> [--<인자> <값>]  # 맨 위 flow 의 지금 노드에서 선을 고른다. 결과는 메시지로 온다
-slcode flow status                             # 지금 위치, flow 가 없으면 쓸 수 있는 목록
-slcode flow stop                               # 맨 위 flow 를 끝낸다
+slcode flow start <flow | 경로> [--var <이름>=<값>]  # 시작한다. 맨 위 flow 가 메인 노드에서 기다리면 그 위에 쌓인다
+slcode flow select <flow>:<선> ['<인자 JSON>']      # 맨 위 flow 의 지금 노드에서 선을 고른다. 결과는 메시지로 온다
+slcode flow status                                  # 지금 위치, flow 가 없으면 쓸 수 있는 목록
+slcode flow stop                                    # 맨 위 flow 를 끝낸다
+slcode flow var <식>                                # flow 변수를 넣거나 읽고 값을 출력한다
+slcode flow inspect [<flow>]                        # flow 변수의 이름·타입·값
 ```
 
 Claude 세션에는 `slcode flow select` 와 같은 일을 하는 FlowSelect 도구가 있다. 거절은 종료 코드 2 이고, 글에 칠 수 있는 명령이 들어 있다.
 
-`slcode team new --flow <flow | 경로>` 로 띄운 팀원은 뜨자마자 그 flow 를 시작한다. 이름은 팀원 폴더(`--worktree` 면 그 worktree)에서 찾는다. 에이전트 정의의 frontmatter `flow:` 가 기본값이고, 그 경로는 정의 파일 폴더 기준이다. 시작하지 못하면 팀원은 뜨지 않고 `team new` 가 같은 거절 글로 종료 코드 2 를 낸다. `--wait` 와는 쓰지 않는다.
+## 선의 인자
+
+인자는 매핑 하나로 넘긴다. 한 줄 JSON 을 낱말 하나로 주거나, 낱말 없이 stdin 에 YAML 을 준다. JSON 도 YAML 로 읽으므로 stdin 에 JSON 을 줘도 된다. 긴 글은 heredoc 의 `키: |` 아래에 들여 쓰면 셸 따옴표와 이스케이프를 신경 쓰지 않아도 된다.
+
+```
+slcode flow select release:commit '{"message": "fix: 로그인"}'
+slcode flow select orchestrator:worker <<'EOF'
+name: fix-login
+wt: squash
+instructions: |
+  로그인 버그를 고친다.
+  "따옴표"와 'apostrophe' 도 그대로 쓴다.
+EOF
+```
+
+값은 글·수·true/false 만 받고 글로 바꾼다. 선이 받는 인자는 노드 글의 선 목록에 `{name, dir?, wt?: squash|rebase}` 처럼 보인다. `?` 가 붙은 키는 빼도 되고, 빼면 스크립트의 `ARG_<이름>` 은 빈 글이다. 값 목록이 붙은 키는 그 가운데 하나만 받는다. 모르는 키, 빠진 키, 목록 밖의 값은 거절한다.
+
+`slcode team new --flow <flow | 경로>` 로 띄운 팀원은 뜨자마자 그 flow 를 시작한다. 이름은 팀원 폴더(`--worktree` 면 그 worktree)에서 찾는다. 에이전트 정의의 frontmatter `flow:` 가 기본값이고, 그 경로는 정의 파일 폴더 기준이다. 시작하지 못하면 팀원은 뜨지 않고 `team new` 가 같은 거절 글로 종료 코드 2 를 낸다. `--wait` 와는 쓰지 않는다. `--var <이름>=<값>` 은 그 flow 의 변수 처음 값이다.
 
 ## 지금 위치 다시 보기
 
@@ -24,14 +43,57 @@ You are in flow release at [work].
 변경을 만든다. 커밋은 commit 선으로 한다.
 </slcode-guide-message>
 Exits (the flow goes on only when you take one):
-  slcode flow select release:commit --message <text>   → lint: lint 뒤 커밋
-  slcode flow select release:finish                    → done
+  slcode flow select release:commit {message}   → lint: lint 뒤 커밋
+  slcode flow select release:finish             → done
 When release ends or is stopped, flow orchestrator resumes at [orchestrate].
 ```
 
 첫 줄은 flow 이름과 지금 노드다. 그 아래는 노드에 닿을 때 받는 글과 같고, 노드의 `guide` 만 `<slcode-guide-message>` 로 감싸 보인다.
 
 팀원 노드를 맡은 팀원이 치면 리더 flow 의 그 노드를 본다. 스크립트가 도는 중이거나 팀원을 기다리는 중이면 첫 줄 아래에 그 상태가 나온다. 끝났거나 멈춘 flow 는 위치 대신 한 줄과 쓸 수 있는 flow 목록을 보인다.
+
+## 변수
+
+flow 는 맨 위 칸 `vars` 에 변수를 적는다. 타입은 `string` 과 `number` 둘이고, 처음 값은 `""` 와 `0` 이다. 값은 돌고 있는 flow 의 상태에 저장되고, flow 가 끝나거나 멈추면 함께 사라진다. `slcode flow status` 에는 나오지 않는다.
+
+```yaml
+vars:
+  parent: string
+  count: number
+```
+
+`slcode flow var` 는 식 하나를 받아 값만 한 줄 출력한다. 스크립트는 `$(slcode flow var …)` 로 받는다.
+
+```
+slcode flow var 'leader:parent="claude:orchestrator"'   # 넣는다 → claude:orchestrator
+slcode flow var leader:parent                           # 읽는다 → claude:orchestrator
+slcode flow var leader:count=leader:count+1             # 1 올린다 → 1
+slcode flow var leader:count+1                          # count 는 그대로 → 2
+slcode flow var \"api-\"+leader:parent                   # → api-claude:orchestrator
+```
+
+- 변수는 `<flow>:<이름>` 이다. 진행 중인 flow 를 이름으로 찾으므로 쌓인 아래 flow 의 변수도 쓸 수 있다.
+- 수는 따옴표 없이 쓴다. 글은 큰따옴표로 감싸고, 안의 `\"` 와 `\\` 만 벗긴다. 셸이 따옴표를 먼저 벗기므로 `'…"글"…'` 이나 `\"글\"` 으로 넘긴다.
+- `+` 는 수를 더하고 글을 잇는다. `-` 는 수에만 쓴다. 수와 글은 섞지 않는다.
+- `<flow>:<이름>=<식>` 은 왼쪽 변수만 바꾸고 그 값을 출력한다. 타입이 선언과 다르면 거절한다.
+- 따옴표 없는 글은 변수로 읽힌다. `leader:parent=claude:x` 는 `claude` flow 의 변수를 찾다가 거절된다.
+- flow 이름에 `-` 가 들 수 있어 `1-leader:count` 는 `1-leader` flow 의 변수다. 수 바로 뒤의 `-` 는 띄어 쓴다.
+
+`slcode flow inspect [<flow>]` 는 그 flow(빼면 맨 위)의 변수를 `<flow>:<이름>: <타입> = <값>` 으로 한 줄씩 보인다. 처음 값은 `flow start --var` 나 `team new --flow <flow> --var` 로 넣는다. 값은 글 그대로이고, 수 변수면 수여야 한다. 스크립트 노드는 env `VAR_<이름>` 으로 읽는다.
+
+노드에 처음 들어올 때만 알릴 일은 노드로 짠다. 스크립트 노드에서 시작해 변수를 보고 갈라지면 된다. 내장 leader flow 는 `parent` 가 비었으면 사용자에게 묻는 노드를 거쳐 lead 로 간다.
+
+```yaml
+start: valid
+nodes:
+  valid: { run: '[ -n "$VAR_parent" ]', sync: true, on: { yes: lead, no: wait } }
+  wait:
+    agent: main
+    guide: Nobody gets your land report. Ask the user who should.
+    exits:
+      fix: { to: fix, args: [parent] }
+  fix: { run: 'slcode flow var "leader:parent=\"$ARG_parent\""', sync: true, on: { ok: lead, fail: wait } }
+```
 
 ## 찾는 곳
 
@@ -95,6 +157,7 @@ nodes:
 | --- | --- | --- |
 | 맨 위 | `description` | 글, 생략 가능 |
 | 맨 위 | `hidden: true` | 에이전트가 보는 flow 목록에서 뺀다. 생략하면 보인다 |
+| 맨 위 | `vars` | 변수 이름 → `string` 또는 `number`. 이름은 인자 이름과 같은 규칙 |
 | 맨 위 | `start` | 시작 노드, 필수 |
 | 맨 위 | `max-visits` | 양의 정수, 생략하면 10 |
 | 맨 위 | `nodes` | 노드 이름 → 노드. 이름은 `[a-z0-9]` 로 시작하는 `[a-z0-9-]` |
@@ -105,10 +168,11 @@ nodes:
 | 메인·팀원 노드 | `guide` | 노드에 닿을 때 에이전트가 보는 글, 생략 가능 |
 | 메인·팀원 노드 | `exits` | 선 이름 → 가는 노드, 또는 `{ to, args, guide }`. 하나 이상 |
 | 선 | `to` | 가는 노드 |
-| 선 | `args` | 인자 이름 목록. 모두 필수이고 `--<이름> <값>` 으로 받는다. 이름은 `[a-z]` 로 시작하는 `[a-z0-9_]` |
+| 선 | `args` | 인자 목록. `이름`(필수), `이름?`(빼도 된다), `{ 이름: [값, ...] }`(그 값 가운데 하나), `{ 이름?: [값, ...] }`. 이름은 `[a-z]` 로 시작하는 `[a-z0-9_]` |
 | 선 | `guide` | 선 옆에 보이는 글 |
-| 스크립트 노드 | `run` | bash 명령. env 에 `ARG_<이름>` 과 `SLCODE_FLOW_DIR` |
+| 스크립트 노드 | `run` | bash 명령. env 에 `ARG_<이름>`, `VAR_<이름>`, `SLCODE_FLOW_DIR` |
 | 스크립트 노드 | `on.ok`, `on.fail` | 종료 코드 0 이면 ok, 아니면 fail. 둘 다 필수 |
+| 스크립트 노드 | `on.yes`, `on.no` | 조건 노드. `ok`·`fail` 대신 쓴다. 종료 코드 0 이면 yes, 아니면 no. 아니오는 실패가 아니라서 화면에 회색 예·아니오로 보이고 지나온 길에는 `→ yes`·`→ no` 로 적힌다. 둘 다 필수 |
 | 스크립트 노드 | `sync: true` | 동기 노드. 생략하면 비동기 |
 | 메인·팀원·스크립트 노드 | `max-visits` | 맨 위 값을 덮는다 |
 | 끝 노드 | `end: true` | 닿으면 flow 가 끝난다. `max-visits` 는 받지 않는다 |

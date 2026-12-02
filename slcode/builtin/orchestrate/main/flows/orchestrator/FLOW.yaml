@@ -12,21 +12,31 @@ nodes:
       Give a large piece to a leader with the leader exit, and a single task to a worker with the worker exit; each
       starts one teammate and comes back here. Start teammates only through these exits, never with
       `slcode team new` or the Subagent tool. Put everything a teammate needs in the instructions; it knows nothing
-      of this conversation. Teammates tell you by message when they land; tell the user what arrived. Answer a
+      of this conversation. By default a teammate works in this folder; give dir for another folder, or wt "true"
+      for a new git worktree of this checkout (on a branch named after the teammate), not both. Teammates tell you
+      by message when they land; tell the user what arrived. Answer a
       teammate with `slcode mail <name> <text>`. Take finish only when the user says the work is over.
     exits:
-      leader: { to: start-leader, args: [name, instructions], guide: start a leader for a large piece of work }
-      worker: { to: start-worker, args: [name, instructions], guide: start a worker for a single task }
+      leader: { to: start-leader, args: [name, instructions, dir?, { wt?: ["true"] }], guide: start a leader for a large piece of work }
+      worker: { to: start-worker, args: [name, instructions, dir?, { wt?: ["true"] }], guide: start a worker for a single task }
       finish: { to: end, guide: the user says the work is over }
   start-leader:
     # 한도를 orchestrate 와 같게 — 없으면 기본 10 이라 11번째에 flow 가 blocked 가 된다 (ticket slcode-flow-superlite-robustness)
     max-visits: 100
-    run: slcode team new --flow leader -n "$ARG_name" -- "$ARG_instructions"
+    # 띄운 세션의 parent 변수에 이 세션을 넣는다 — land 가 그리로 보고한다 (ticket slcode-orchestrate-role-switch).
+    # dir 은 없으면 만든다. wt 면 이 checkout 의 HEAD 에서 worktree 를 만들고(브랜치 이름은 -n 에서) 팀원 flow 의 wt 를 true 로 (사용자 2026-12-03)
+    run: |
+      if [ -n "$ARG_dir" ] && [ -n "$ARG_wt" ]; then echo "give dir or wt, not both: a wt teammate works in a new worktree of this checkout" >&2; exit 1; fi
+      if [ -n "$ARG_dir" ]; then mkdir -p "$ARG_dir" || exit 1; fi
+      slcode team new --flow leader --var parent="$SLCODE_SESSION_ID" ${ARG_dir:+--cwd "$ARG_dir"} ${ARG_wt:+--worktree --var wt=true} -n "$ARG_name" -- "$ARG_instructions"
     sync: true
     on: { ok: orchestrate, fail: orchestrate }
   start-worker:
     max-visits: 100
-    run: slcode team new --flow worker -n "$ARG_name" -- "$ARG_instructions"
+    run: |
+      if [ -n "$ARG_dir" ] && [ -n "$ARG_wt" ]; then echo "give dir or wt, not both: a wt teammate works in a new worktree of this checkout" >&2; exit 1; fi
+      if [ -n "$ARG_dir" ]; then mkdir -p "$ARG_dir" || exit 1; fi
+      slcode team new --flow worker --var parent="$SLCODE_SESSION_ID" ${ARG_dir:+--cwd "$ARG_dir"} ${ARG_wt:+--worktree --var wt=true} -n "$ARG_name" -- "$ARG_instructions"
     sync: true
     on: { ok: orchestrate, fail: orchestrate }
   end: { end: true }

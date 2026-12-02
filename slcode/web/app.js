@@ -1045,7 +1045,8 @@ export function mountAgentFront(root, transport, opts = {}) {
   // GitHub Actions 의 step 처럼 지나온 단계를 한 줄씩: 스크립트는 성공·실패 아이콘·명령·걸린 시간, 누르면 출력 파일을 줄 번호와 함께 아래에 펼친다(실패는 처음부터 펼침).
   // 팀원 판정은 고른 선과 그 인자(이유)를 아래에. 끝에 지금 노드의 안내 — 나가는 선은 보이지 않는다(에이전트가 고른다, 사용자 2026-11-30). 꼴이 맞지 않으면 봉투 그대로
   const FLOW_HEAD = /^flow (\S+)(?:: \[(\S+)\] took (\S+)(.*)| started at \[(\S+)\])$/;
-  const FLOW_RUN = /^\[(\S+)\] (.*) → (exit (-?\d+)|killed by .*) in (\d+s|\d+m \d+s) \(output: (.*)\)$/;
+  // 조건 노드는 exit 대신 yes·no (src/flow.ts trailText, 사용자 2026-12-03 — 아니오는 실패로 보이지 않는다)
+  const FLOW_RUN = /^\[(\S+)\] (.*) → (exit (-?\d+)|killed by .*|yes|no) in (\d+s|\d+m \d+s) \(output: (.*)\)$/;
   const FLOW_MATE = /^\[(\S+)\] teammate (?:(\S+) )?\((\S+)\) took (\S+)(.*) in (\d+s|\d+m \d+s)$/;
   // 스택 (ticket slcode-flow-stack) — 맨 위가 끝나 바깥 flow 로 돌아온 줄, 바깥이 기다린다는 꼬리 줄
   const FLOW_BACK = /^Back in flow (\S+) at \[(\S+)\]\.$/;
@@ -1072,7 +1073,8 @@ export function mountAgentFront(root, transport, opts = {}) {
     if (v.state === 'waiting' && v.kind === 'agent') f.halt = { kind: 'node', node: v.node, visit: `${v.visits[v.node] ?? 0}/${v.maxVisits[v.node]}`, guide: v.guide };
     return f;
   }
-  const flowArgs = (s) => [...s.matchAll(/ --([\w-]+) ("(?:[^"\\]|\\.)*")/g)].map((m) => { try { return [m[1], JSON.parse(m[2])]; } catch { return [m[1], m[2]]; } });
+  // 인자는 JSON 한 줄 (src/flow.ts argText, 사용자 결정 2026-12-03) — 읽지 못하면 없는 것으로
+  const flowArgs = (s) => { try { const o = JSON.parse(s.trim() || '{}'); return o && typeof o === 'object' ? Object.entries(o) : []; } catch { return []; } };
   function parseFlowMail(body) {
     const lines = body.split('\n'), head = FLOW_HEAD.exec(lines[0]);
     if (!head) return null;
@@ -1080,7 +1082,7 @@ export function mountAgentFront(root, transport, opts = {}) {
     let i = 1;
     for (let m; i < lines.length; i++) {
       const l = lines[i];
-      if ((m = FLOW_RUN.exec(l))) steps.push({ node: m[1], command: m[2], ok: m[4] === '0', end: m[3], dur: m[5], log: m[6], tail: [] });
+      if ((m = FLOW_RUN.exec(l))) { const ans = m[3] === 'yes' || m[3] === 'no' ? m[3] : undefined; steps.push({ node: m[1], command: m[2], ok: m[4] === '0' || !!ans, ans, end: m[3], dur: m[5], log: m[6], tail: [] }); }
       else if ((m = FLOW_MATE.exec(l))) steps.push({ node: m[1], as: m[2], exit: m[4], args: flowArgs(m[5]), dur: m[6] });
       else if (l.startsWith('  ') && steps.at(-1)?.tail) steps.at(-1).tail.push(l.slice(2));
       else break;
@@ -1129,12 +1131,12 @@ export function mountAgentFront(root, transport, opts = {}) {
           return [h('div', { class: 'fst mate' }, h('span', { class: 'chev' }), icon('bot'), h('span', { class: 'nd' }, s.node), h('span', { class: 'cmd' }, `팀원 ${s.as ?? ''} · ${s.exit} 선택`), h('span', { class: 'dur' }, s.dur)), ...why];
         }
         let log = null;
-        const row = h('div', { class: `fst run ${s.ok ? 'pass' : 'fail'}`, onclick: () => {
+        const row = h('div', { class: `fst run ${s.ans ? 'cond' : s.ok ? 'pass' : 'fail'}`, onclick: () => {
           row.classList.toggle('open');
           if (!log) row.after(log = flowLog(s));
           log.hidden = !row.classList.contains('open');
-        } }, h('span', { class: 'chev' }, icon('chevron')), icon(s.ok ? 'passed' : 'failed'), h('span', { class: 'nd' }, s.node), h('span', { class: 'cmd' }, s.command),
-          s.ok ? null : h('span', { class: 'bad' }, s.end), h('span', { class: 'dur' }, s.dur));
+        } }, h('span', { class: 'chev' }, icon('chevron')), icon(s.ans ? 'flow' : s.ok ? 'passed' : 'failed'), h('span', { class: 'nd' }, s.node), h('span', { class: 'cmd' }, s.command),
+          s.ans ? h('span', { class: 'ans' }, s.ans === 'yes' ? '예' : '아니오') : s.ok ? null : h('span', { class: 'bad' }, s.end), h('span', { class: 'dur' }, s.dur));
         if (s.ok) return [row];
         row.classList.add('open');
         return [row, log = flowLog(s)];
@@ -1241,7 +1243,8 @@ export function mountAgentFront(root, transport, opts = {}) {
   function trailSteps(t) {
     return t.steps.map((s) => 'teammate' in s
       ? { node: s.node, as: s.as, exit: s.exit, args: Object.entries(s.args), dur: fmtDur(s.ms) }
-      : { node: s.node, command: s.command, ok: s.code === 0, end: s.code !== null ? `exit ${s.code}` : `killed by ${s.signal ?? 'an error'}`, dur: fmtDur(s.ms), log: s.log, tail: [] });
+      : { node: s.node, command: s.command, ok: s.code === 0 || (s.cond && s.code !== null), ans: s.cond && s.code !== null ? (s.code === 0 ? 'yes' : 'no') : undefined,
+        end: s.code !== null ? `exit ${s.code}` : `killed by ${s.signal ?? 'an error'}`, dur: fmtDur(s.ms), log: s.log, tail: [] });
   }
   function setState(state) {
     pill.className = `pill ${state}`; pill.textContent = STATE_LABEL[state] ?? state;
@@ -1818,13 +1821,16 @@ export function mountAgentFront(root, transport, opts = {}) {
   const flowLive = () => (flowView && ['waiting', 'running', 'blocked'].includes(flowView.state) ? flowView : null);
   const since = (ms) => h('span', { 'data-since': String(ms) }, ago(ms)); // 도는 스크립트의 지난 시간 — 1초마다 글자만 바꾼다
   const runEnd = (r) => (r.code !== null ? `exit ${r.code}` : `killed${r.signal ? ` ${r.signal}` : ''}`);
+  // 조건 노드(cond)는 예·아니오를 회색으로 — 아니오는 실패가 아니다 (ticket slcode-orchestrate-role-switch)
+  const runAns = (r) => (r.cond && r.code !== null ? (r.code === 0 ? '예' : '아니오') : null);
   function flowChip(v) {
     const pre = flowCrumb(v, ' › ');
     if (v.state === 'running') return [h('span', { class: 'rd' }), h('span', {}, pre, `${v.flow} · ${v.node} 실행 중 · `, since(v.run?.startedAt ?? Date.now()))];
     if (v.state === 'blocked') return [icon('flow'), h('span', {}, pre, `${v.flow} · ${v.node} 멈춤`)];
     const last = v.runs.at(-1);
     return [icon('flow'), h('span', {}, pre, `${v.flow} · ${v.node}${v.teammate?.as ? ` · 팀원 ${v.teammate.as}` : ''} ${v.visits[v.node] ?? 0}/${v.maxVisits[v.node]}`,
-      last && last.code !== 0 ? h('span', { class: 'bad' }, ` · ${last.node} ${runEnd(last)}`) : null)];
+      // 조건 노드의 아니오는 실패가 아니라 알약에 빨간 글을 붙이지 않는다 (사용자 2026-12-03)
+      last && last.code !== 0 && !runAns(last) ? h('span', { class: 'bad' }, ` · ${last.node} ${runEnd(last)}`) : null)];
   }
   /** 바깥 flow 들 — 맨 아래부터 `a › b › ` 를 흐린 글자로 (ticket slcode-flow-stack, 사용자 2026-11-29 후보 B) */
   const flowCrumb = (v, end) => (v.outer?.length ? h('span', { class: 'fout' }, `${v.outer.map((x) => x.flow).reverse().join(' › ')}${end}`) : null);
@@ -1846,8 +1852,8 @@ export function mountAgentFront(root, transport, opts = {}) {
   }
   // 지나온 스크립트 (사용자 2026-11-28) — GitHub Actions 의 step 처럼 한 줄: 성공·실패 아이콘, 이름, 실패면 exit N, 오른쪽에 걸린 시간. 누르면 로그.
   // 지금 행 위에 최근 셋을 오래된 것이 위로, 위쪽이 그라데이션으로 사라지게. '자세히' 는 전부를 스크롤로 보인다. notice 원문은 에이전트용이라 보이지 않는다(사용자 2026-11-28)
-  const runRow = (r) => flowFile(r.log, `fstep ${r.code === 0 ? 'pass' : 'fail'}`,
-    icon(r.code === 0 ? 'passed' : 'failed'), h('span', { class: 't' }, r.node), r.code === 0 ? null : h('span', { class: 'bad' }, runEnd(r)),
+  const runRow = (r) => flowFile(r.log, `fstep ${runAns(r) ? 'cond' : r.code === 0 ? 'pass' : 'fail'}`,
+    icon(runAns(r) ? 'flow' : r.code === 0 ? 'passed' : 'failed'), h('span', { class: 't' }, r.node), runAns(r) ? h('span', { class: 'ans' }, runAns(r)) : r.code === 0 ? null : h('span', { class: 'bad' }, runEnd(r)),
     h('span', { class: 'gap' }), h('span', { class: 'dur', title: `${ago(r.endedAt)} 전` }, ago(Date.now() - (r.endedAt - r.startedAt))));
   /** '자세히' 의 전부 — 최근 몇 줄 높이로 자르고 맨 아래(최근)에서 시작한다. 위로 가려진 줄이 있으면 위 끝을 서서히 가린다 */
   function flowSteps(runs) {

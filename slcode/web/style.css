@@ -744,6 +744,9 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .fcard .fst.open .chev { transform: none; }
 .acf .fcard .fst.pass > svg { color: var(--acf-ok); }
 .acf .fcard .fst.fail > svg { color: var(--acf-err); }
+/* 조건 노드 — 예·아니오는 실패가 아니라 갈림길이라 회색 (ticket slcode-orchestrate-role-switch) */
+.acf .fcard .fst.cond > svg { color: var(--acf-muted); }
+.acf .fcard .fst .ans { color: var(--acf-muted); font-size: 12px; }
 .acf .fcard .fst.mate > svg { color: var(--acf-muted); }
 .acf .fcard .fst .nd { font-family: var(--acf-mono); font-size: 12.5px; color: var(--acf-fg); }
 .acf .fcard .fst .cmd { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--acf-muted); font-family: var(--acf-mono); font-size: 12px; }
@@ -1527,6 +1530,8 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .wk .fpop .fstep svg { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .acf .wk .fpop .fstep.pass svg { color: var(--acf-ok); }
 .acf .wk .fpop .fstep.fail svg { color: var(--acf-err); }
+.acf .wk .fpop .fstep.cond svg { color: var(--acf-muted); }
+.acf .wk .fpop .fstep .ans { color: var(--acf-muted); font-size: 12px; }
 .acf .wk .fpop .fstep .t { color: var(--acf-fg); }
 .acf .wk .fpop .fstep .gap { flex: 1; }
 .acf .wk .fpop .fstep .dur { color: var(--acf-muted); font-size: 12px; font-variant-numeric: tabular-nums; }

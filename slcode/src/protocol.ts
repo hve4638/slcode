@@ -431,7 +431,7 @@ export type Methods = {
   //      거절(맨 위가 메인 노드에서 기다리지 않는데 start, 같은 이름이 쌓였는데 start, 맨 위가 아닌 flow 의 선, waiting 이 아닌데 select, 선·인자 틀림)은 flow_refused — 글에 칠 수 있는 명령을 넣는다
   /** flow 는 이름 또는 절대 경로 — FLOW.yaml 을 찾아 검사하고 시작 노드에 들어간다.
    *  처음 노드가 에이전트 노드면 그 view, 스크립트·팀원 노드면 select 와 같은 규칙으로 답하고 이어 간다 */
-  'session.flowStart': { params: { id: string; flow: string }; result: { view: FlowView; wait?: boolean; trail?: FlowTrail; back?: FlowView } };
+  'session.flowStart': { params: { id: string; flow: string; vars?: Record<string, string> }; result: { view: FlowView; wait?: boolean; trail?: FlowTrail; back?: FlowView } };
   /** 선을 받으면 곧 decided(고른 선)로 답하고, 그 선을 따라 스크립트 노드를 실행하며 에이전트 노드·팀원 노드·끝에서 멈춘다. flow 는 그 선이 속한 flow — 맨 위가 아니면 거절한다.
    *  메인의 select 는 wait — 지나온 길은 메인에게 할 일이 생길 때(에이전트 노드·끝·막힘) 메시지(kind=flow, from flow:<이름>)로 간다 (사용자 결정 2026-11-29).
    *  동기 노드 (ticket slcode-builtin-orchestrate, 사용자 결정 2026-12-01): 고른 선 바로 뒤가 sync 스크립트 노드면 답을 미루고, sync 노드만 지나 멈추면 메시지 없이 trail(지나온 길)·back(끝나서 이어진 바깥 flow)과 멈춘 곳의 view 로 답한다.
@@ -442,10 +442,14 @@ export type Methods = {
   'session.flowStatus': { params: { id: string; teammate?: string }; result: { view: FlowView | null; flows: FlowEntry[] } };
   /** 맨 위 flow 를 끝낸다 — 도는 스크립트가 있으면 끈다. resumed 는 그 아래에서 이어진 바깥 flow (ticket slcode-flow-stack) */
   'session.flowStop': { params: { id: string }; result: { view: FlowView | null; resumed?: FlowView } };
+  /** flow 변수 (ticket slcode-orchestrate-role-switch, 사용자 결정 2026-12-02) — expr 는 flowExpr 의 식(넣기 `<flow>:<변수>=<합>` 또는 합), value 는 그 값.
+   *  flowStart·spawnChild 의 vars 는 변수 처음 값(글 — 선언 타입으로 바꾼다). inspect 는 진행 중인 그 flow(없으면 맨 위)의 변수 */
+  'session.flowVar': { params: { id: string; expr: string }; result: { value: string | number } };
+  'session.flowInspect': { params: { id: string; flow?: string }; result: { flow: string; vars: { name: string; type: 'string' | 'number'; value: string | number }[] } };
   // ---- 팀원 세션 (ticket slcode-team-agent, 사용자 결정 2026-11-07~08) — 리더 core 가 팀원 core 를 띄우고, link 팀원은 소유한다
   /** 리더 세션 안의 `slcode team new` 가 부른다 — 팀원을 띄우고(link 면 소유하고) id 를 돌려준다. vendor·model·effort·mode 는 주지 않으면 리더를 따른다(모델·effort 는 벤더가 같을 때만).
    *  team 은 관여 옵션 — 빠진 키는 teammate 프리셋 값. 이 세션이 팀원을 만들지 못하면(meta.noTeam) team_disabled. */
-  'session.spawnChild': { params: { id: string; cwd: string; title?: string; vendor?: Vendor; model?: string; effort?: string; mode?: string; profile?: string; env?: Record<string, string>; params?: Record<string, string>; prompt?: string; team?: Partial<TeamOptions>; agent?: TeamAgent; worktree?: Worktree; flow?: string }; result: { id: string } };
+  'session.spawnChild': { params: { id: string; cwd: string; title?: string; vendor?: Vendor; model?: string; effort?: string; mode?: string; profile?: string; env?: Record<string, string>; params?: Record<string, string>; prompt?: string; team?: Partial<TeamOptions>; agent?: TeamAgent; worktree?: Worktree; flow?: string; vars?: Record<string, string> }; result: { id: string } };
   /** 리더 모델의 지시를 소유 연결로 팀원에게 (`slcode prompt·interrupt·respond·close <팀원>`). approve 는 질문 수신 팀원의 질문(AskUserQuestion)만 — 도구 승인은 사람이 답한다.
    *  답하면 닫힘 팀원이 닫혀 있으면 session.send 가 다시 띄운다. wait 는 session.send 만 — 결과는 { answer }, 요청 연결이 끊기면 그 답은 메시지로 간다 (`slcode team new --wait`·`slcode prompt --wait`, MCP 도구) */
   'session.childCall': { params: { id: string; child: string; method: 'session.send' | 'session.interrupt' | 'session.approve' | 'session.close'; params?: Record<string, unknown>; wait?: boolean }; result: unknown };
@@ -554,18 +558,20 @@ export type BgTask = { id: string; command: string; description: string; cwd: st
  *  trail 은 메인의 start·select 뒤 지금까지 지나온 길 — 화면이 그 명령 아래 카드를 실시간으로 채운다. 메인에게 메시지로 보내면 비운다 (사용자 2026-11-29) */
 export type FlowView = {
   flow: string; description: string; file: string; node: string; kind: 'agent' | 'team' | 'script' | 'end'; state: 'waiting' | 'running' | 'blocked' | 'ended' | 'stopped';
-  guide: string; notice?: string; exits: { name: string; to: string; args: string[]; guide?: string }[];
+  /** exits 의 args 는 선의 인자 — optional 은 `이름?`, choices 는 고를 값 (flowDef.FlowArg, ticket slcode-orchestrate-role-switch 2026-12-03) */
+  guide: string; notice?: string; exits: { name: string; to: string; args: { name: string; optional: boolean; choices?: string[] }[]; guide?: string }[];
   visits: Record<string, number>; maxVisits: Record<string, number>;
   /** 이 flow 아래에 쌓인 바깥 flow 들, 가까운 것부터 — 혼자면 빈 목록 (ticket slcode-flow-stack) */
   outer: { flow: string; node: string }[]; teammate?: { id: string; as?: string; startedAt: number };
   run?: { command: string; seq: number; startedAt: number; log: string }; runs: FlowRun[]; trail?: FlowTrail;
 };
 /** 끝난 스크립트 노드 한 번 — code 는 시그널로 끝나면 null, log 는 전체 출력 파일 (ticket slcode-flow-status-line) */
-export type FlowRun = { seq: number; node: string; code: number | null; signal?: string | null; startedAt: number; endedAt: number; log: string };
+/** cond 는 조건 노드의 실행 — 0 이 아닌 종료는 실패가 아니라 아니오 (flowDef, ticket slcode-orchestrate-role-switch) */
+export type FlowRun = { seq: number; node: string; code: number | null; signal?: string | null; cond?: true; startedAt: number; endedAt: number; log: string };
 /** 메인의 start·next 뒤 지나온 길 — exit 가 없으면 start 로 시작한 길. steps 는 스크립트 노드(ms 는 걸린 시간) 또는 팀원 판정(teammate 는 그 세션 id) */
 export type FlowTrail = { from: string; exit?: string; args: Record<string, string>; steps: FlowTrailStep[] };
 export type FlowTrailStep =
-  | { node: string; command: string; code: number | null; signal?: string | null; log: string; ms: number }
+  | { node: string; command: string; code: number | null; signal?: string | null; cond?: true; log: string; ms: number }
   | { node: string; teammate: string; as?: string; exit: string; args: Record<string, string>; ms: number };
 /** 쓸 수 있는 flow — 읽지 못하거나 틀린 파일이면 error */
 /** plugin 은 그 flow 를 실은 에이전트 플러그인 (ticket slcode-flow-plugin) */

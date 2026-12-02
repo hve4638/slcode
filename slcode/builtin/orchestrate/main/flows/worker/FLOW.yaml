@@ -1,9 +1,16 @@
-# worker flow (ticket slcode-builtin-orchestrate, 데모판 사용자 2026-11-30) — leader·orchestrator 가 `slcode team new --flow worker -- <지시>` 로 띄운 팀원, 또는 `/roleas worker` 를 친 세션.
-# 데모판: git·worktree 없이 부모와 같은 폴더에서 일하고, land 는 부모에게 끝났다고 메일하고 자기 세션을 닫는 것뿐이다. 제대로 된 flow 는 flow 기능을 써 본 뒤 다시 짠다(사용자).
+# worker flow (ticket slcode-builtin-orchestrate, 데모판 사용자 2026-11-30) — leader·orchestrator 가 worker 선으로 띄운 팀원, 또는 `/roleas worker` 를 친 세션.
+# 일하는 곳은 띄운 쪽이 정한다 (ticket slcode-orchestrate-role-switch, 사용자 결정 2026-12-03): 부모와 같은 폴더, 지정한 폴더, 또는 새 worktree(wt 변수가 true).
+# worktree 팀원만 sync·merge 가 실제로 일하고 land 가 합친 뒤 worktree 를 지운다. 그 밖의 팀원은 폴더를 지우지 않는다(사용자: "보존 안 함" 은 두지 않는다).
+# 합치는 방식은 역할마다 고정 — worker 는 squash (자식을 띄우지 않아 이 브랜치를 고쳐 써도 꼬일 브랜치가 없다, 사용자 2026-12-03).
+# land·abandon 은 사용자가 허락한 뒤에만 고르게 안내 글로 이른다 — flow 로 막지 않는다 (wtree 오케스트레이션의 worker 지침과 같은 수준, 사용자 2026-12-03).
 # 역할 안내는 노드 guide 에 둔다 — 노드에 닿을 때마다 다시 오므로 긴 대화가 압축되어도 남는다.
-description: Do one task, then land (tell your leader and close this session)
+description: Do one task, then land (report to your parent and close this session)
 # 팀원으로 띄울 때 쓰는 flow 라 세션 지시의 flow 목록에서 뺀다 — 맨 위 세션이 스스로 들어가지 않게 (사용자 2026-12-01)
 hidden: true
+# parent 는 land 의 보고를 받는 곳 — 띄운 세션이 --var 로 넣는다. wt 는 worktree 팀원이면 true (ticket slcode-orchestrate-role-switch)
+vars:
+  parent: string
+  wt: string
 start: work
 nodes:
   work:
@@ -11,16 +18,55 @@ nodes:
     max-visits: 50
     guide: >-
       You are a worker: you own one task. Your leader (the session that started you) or the user gave it to you.
-      Do the work in this folder. Ask the user, not your leader, about anything only the user can decide. When the
-      task is done, take land with a short summary of what you did: it tells your leader and closes this session.
+      Do the work in this folder. Ask the user, not your leader, about anything only the user can decide.
+      If worker:wt is true, this folder is your own git worktree: commit your work there. Take sync to bring your
+      leader's branch into yours, and merge to hand your commits to it as one squashed commit (give a commit
+      message). When the user must judge the result (a new feature, a design or UX change), tell the user how to
+      check it and wait. Take land only after the user tells you to land: it merges your commits (worktree only),
+      sends a short summary to worker:parent, removes the worktree, and closes this session if it can. If
+      worker:parent is empty, nobody gets the summary; tell the user the work is done. Take abandon only after the
+      user agrees to drop the work. If abandon refuses with a key, show the user what would be lost, and pass the
+      key only when the user says so.
     exits:
-      land: { to: land, args: [summary], guide: the task is done }
-  land:
-    # 스스로 닫을 수 없는 세션(사용자가 연 세션·selfEnd 없는 팀원)이면 메일도 보내지 않고 되돌아간다 (사용자 2026-12-01).
-    # 메일을 보낸 뒤 닫기는 조금 늦춰 따로 — flow 가 end 에 닿은 뒤 세션이 닫힌다
+      sync: { to: sync, guide: bring your leader's branch into yours (worktree only) }
+      merge: { to: merge, args: [message?], guide: hand your commits to your leader's branch as one commit (worktree only) }
+      land: { to: land, args: [summary, message?], guide: the user told you to land }
+      abandon: { to: abandon, args: [reason, key?], guide: the user agreed to drop the work }
+  sync:
     run: |
-      if [ "${SLCODE_SELF_END:-}" != 1 ]; then echo "This session cannot close itself (the user opened it, or it was started without selfEnd). Tell the user the work is done instead; the user closes it."; exit 1; fi
-      if [ -n "${SLCODE_PARENT_ID:-}" ]; then slcode mail leader "landed: $ARG_summary"; else echo "no leader to tell (not a teammate): $ARG_summary"; fi
-      setsid -f sh -c 'sleep 1; slcode close "$0"' "$SLCODE_SESSION_ID" >/dev/null 2>&1
+      if [ -z "$VAR_wt" ]; then echo "this teammate does not work in a worktree: nothing to sync"; exit 0; fi
+      slcode team sync-worktree --self
+    sync: true
+    on: { ok: work, fail: work }
+  merge:
+    run: |
+      if [ -z "$VAR_wt" ]; then echo "this teammate does not work in a worktree: nothing to merge"; exit 0; fi
+      slcode team merge-worktree --self --squash -- "$ARG_message"
+    sync: true
+    on: { ok: work, fail: work }
+  land:
+    # worktree 면 합치기 전에 막을 것을 먼저 본다 — 합친 뒤 지우기가 거절되면 부모는 이미 합친 것을 받는다.
+    # 이 브랜치에서 갈라진 브랜치가 남았거나(지우면 그 브랜치들이 부모를 잃는다) 커밋하지 않은 변경이 있으면 거절.
+    # 보고는 지우기 전에 — 보고가 실패해 work 로 돌아갈 때 폴더가 남아 있게. 다시 land 하면 합칠 것이 없다고 지나간다.
+    # 스스로 닫을 수 없는 세션(사용자가 연 세션·selfEnd 없는 팀원)이면 flow 만 끝난다 — 사용자가 닫는다. 닫기는 조금 늦춰 따로 — flow 가 end 에 닿은 뒤 세션이 닫힌다
+    run: |
+      if [ -n "$VAR_wt" ]; then
+        b=$(git branch --show-current)
+        kids=$(git config --get-regexp '^branch\..*\.slcodeparent$' | awk -v b="$b" '$2 == b { n = $1; sub(/^branch\./, "", n); sub(/\.slcodeparent$/, "", n); print n }')
+        if [ -n "$kids" ]; then echo "branches started from $b are still open: $kids. Land or abandon them first" >&2; exit 1; fi
+        if [ -n "$(git status --porcelain)" ]; then git status --short >&2; echo "commit or remove these first: land merges only commits" >&2; exit 1; fi
+        slcode team merge-worktree --self --squash -- "$ARG_message" || exit 1
+      fi
+      if [ -n "${VAR_parent:-}" ]; then slcode mail "$VAR_parent" "landed: $ARG_summary" || exit 1; else echo "no parent set, so no report was sent: $ARG_summary"; fi
+      if [ -n "$VAR_wt" ]; then slcode team clean-worktree --self || exit 1; fi
+      if [ "${SLCODE_SELF_END:-}" = 1 ]; then setsid -f sh -c 'sleep 1; slcode close "$0"' "$SLCODE_SESSION_ID" >/dev/null 2>&1; else echo "this session stays open (the user opened it, or it was started without selfEnd); the user closes it"; fi
+    on: { ok: end, fail: work }
+  abandon:
+    # worktree 면 지운다 — 잃을 작업이 있으면 clean-worktree 가 거절하고 확인 키를 보인다. 사용자가 허락하면 그 키를 key 로 다시 (wtree destroy 와 같다).
+    # 지운 뒤에는 폴더가 없으니 보고가 실패해도 돌아가지 않고 닫는다. worktree 가 아니면 아무것도 지우지 않는다
+    run: |
+      if [ -n "$VAR_wt" ]; then slcode team clean-worktree --self ${ARG_key:+--key "$ARG_key"} || { echo "to drop it anyway, take abandon again with the key, after the user agrees" >&2; exit 1; }; fi
+      if [ -n "${VAR_parent:-}" ]; then slcode mail "$VAR_parent" "abandoned: $ARG_reason" || echo "could not tell $VAR_parent" >&2; else echo "no parent set, so nobody was told: $ARG_reason"; fi
+      if [ "${SLCODE_SELF_END:-}" = 1 ]; then setsid -f sh -c 'sleep 1; slcode close "$0"' "$SLCODE_SESSION_ID" >/dev/null 2>&1; else echo "this session stays open (the user opened it, or it was started without selfEnd); the user closes it"; fi
     on: { ok: end, fail: work }
   end: { end: true }

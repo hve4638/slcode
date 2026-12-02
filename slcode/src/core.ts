@@ -27,7 +27,7 @@ import { ANSWERED, Children, teamOf, teamOptionsError } from './children.js';
 import { familyPrompt, SLCODE_PROMPT } from './prompt.js';
 import { listAgents, modelVendor } from './teamAgents.js';
 import { FLOW_SELECT_TOOL, TEAM_TOOL_NAMES, slcodeMcp } from './teamTools.js';
-import { enterText, Flow, FLOW_DIR, flowText, type Prepared } from './flow.js';
+import { enterText, Flow, FLOW_DIR, flowText, startVars, type Prepared } from './flow.js';
 import { listFlows, type FlowPlugin } from './flowDef.js';
 import { Background, BG_DIR, BG_STOP_TOOL, endText } from './background.js';
 import { blockInspect, CODEX_ROUTE, codexArgs, codexUpstream, inspectBlocked, inspectEnv, keepsFirstParty, sdkVersion, startInspect, turnCalls, upstreamOf, type InspectProxy } from './inspect.js';
@@ -141,6 +141,8 @@ export type CoreOptions = {
   worktree?: Worktree;
   /** 새 세션이 뜨자마자 시작할 flow — 이름 또는 절대 경로 (ticket slcode-team-new-flow). 못 찾거나 틀리면 세션을 만들지 않는다. meta 에는 남기지 않는다 */
   flow?: string;
+  /** 그 flow 의 변수 처음 값 — team new --var (ticket slcode-orchestrate-role-switch). 틀리면 세션을 만들지 않는다 */
+  flowVars?: Record<string, string>;
   log?: (msg: string) => void;
 };
 
@@ -255,6 +257,12 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   }
   /** 요청 연결이 끊기면 끊기는 signal — 동기 노드를 기다리던 flow select·start 가 풀려 결과가 메시지로 간다 (ticket slcode-builtin-orchestrate, 사용자 결정 2026-12-01) */
   const gone = new WeakMap<Conn, AbortController>();
+  /** 이름 → 글 — flow 변수 처음 값 (ticket slcode-orchestrate-role-switch) */
+  const strings = (v: unknown, what: string): Record<string, string> | undefined => {
+    if (v === undefined) return undefined;
+    if (!v || typeof v !== 'object' || Array.isArray(v) || Object.values(v).some((x) => typeof x !== 'string')) throw new CoreError(ERR.badRequest, `${what} must map names to text`);
+    return v as Record<string, string>;
+  };
   const goneSignal = (c: Conn) => { let a = gone.get(c); if (!a) gone.set(c, (a = new AbortController())); return a.signal; };
   const notForTeammate = () => { if (flowLeader) throw new CoreError(ERR.flowRefused, `this session works on node [${logFile.meta.flowNode}] of the flow of session ${flowLeader}; only that session starts or stops flows. Decide with slcode flow select <flow>:<exit>.`); };
   // inspect (ticket slcode-inspect-proxy·slcode-inspect-default-on) — 켜져 있으면 벤더를 띄우기 전에 proxy 를 세우고 벤더 env 의 ANTHROPIC_BASE_URL 을 그리로.
@@ -350,7 +358,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   // team new --flow (ticket slcode-team-new-flow, 사용자 2026-11-30) — 플러그인 flow 도 찾게 플러그인을 실은 뒤, 벤더를 띄우기 전에 거절을 가린다. 거절이면 팀원은 뜨지 않는다
   let entering: Prepared | null = null;
   if (!opts.resume && opts.flow) {
-    try { entering = flow.prepare(opts.flow); } catch (e) { EventLog.remove(P.sessionsDir, logFile.meta.id); throw e; }
+    try { entering = flow.prepare(opts.flow); startVars(entering, opts.flowVars); } catch (e) { EventLog.remove(P.sessionsDir, logFile.meta.id); throw e; }
   }
   // system prompt (ticket slcode-prompt-library, 사용자 2026-11-19) — 세션에 적힌 판의 저장 원본에 그 판의 설정을 입혀 보낸다. Claude Code 를 다시 돌리지 않는다:
   // 모델별 문단은 가져올 때 고른 모델의 것이다. 판이 없거나 원본이 없으면 벤더 기본으로 띄우고 사유를 남긴다. 적힌 것이 없으면 벤더 기본 — SDK 에 덮어쓰지 않는다
@@ -959,7 +967,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     'session.bgList': (_c, p) => { mine(p?.id); return { tasks: bgs.list() }; },
     'session.bgTail': (_c, p) => { mine(p?.id); return bgs.tail(String(p.task ?? ''), Number(p.from) || 0, typeof p.before === 'number' ? p.before : undefined); },
     // ---- flow (ticket slcode-flow-core) — 거절은 flow_refused
-    'session.flowStart': (c, p) => { mine(p?.id); notForTeammate(); if (typeof p.flow !== 'string' || !p.flow) throw new CoreError(ERR.badRequest, 'flow required'); return flow.start(p.flow, goneSignal(c)); },
+    'session.flowStart': (c, p) => { mine(p?.id); notForTeammate(); if (typeof p.flow !== 'string' || !p.flow) throw new CoreError(ERR.badRequest, 'flow required'); return flow.start(p.flow, goneSignal(c), strings(p.vars, 'vars')); },
     'session.flowSelect': (c, p) => {
       mine(p?.id);
       const args = p.args ?? {};
@@ -971,6 +979,9 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     },
     'session.flowStatus': (_c, p) => { mine(p?.id); return typeof p.teammate === 'string' ? flow.status(p.teammate) : flowLeader ? toLeader('session.flowStatus', {}) : flow.status(); },
     'session.flowStop': (_c, p) => { mine(p?.id); notForTeammate(); return flow.stop(); },
+    // flow 변수 (ticket slcode-orchestrate-role-switch, 사용자 결정 2026-12-02) — 팀원 노드를 맡은 팀원은 자기 flow 가 없다
+    'session.flowVar': (_c, p) => { mine(p?.id); notForTeammate(); if (typeof p.expr !== 'string' || !p.expr.trim()) throw new CoreError(ERR.badRequest, 'expr required'); return { value: flow.var(p.expr) }; },
+    'session.flowInspect': (_c, p) => { mine(p?.id); notForTeammate(); if (p.flow !== undefined && typeof p.flow !== 'string') throw new CoreError(ERR.badRequest, 'flow must be a flow name'); return flow.inspect(p.flow); },
     'session.deliver': (_c, p) => {
       mine(p?.id);
       const m = p.mail;
@@ -1078,13 +1089,15 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     { const why = teamOptionsError(options); if (why) throw new CoreError(ERR.badRequest, why); }
     if (p.worktree !== undefined && (typeof p.worktree?.path !== 'string' || path.resolve(p.worktree.path) !== path.resolve(p.cwd))) throw new CoreError(ERR.badRequest, 'worktree.path must be the cwd');
     if (p.flow !== undefined && (typeof p.flow !== 'string' || !p.flow)) throw new CoreError(ERR.badRequest, 'flow must be a flow name or path');
+    const flowVars = strings(p.vars, 'vars');
+    if (flowVars && p.flow === undefined) throw new CoreError(ERR.badRequest, 'vars go with flow — they are the starting values of its variables');
     // 주지 않은 벤더·모델·effort·권한 모드는 리더를 따른다 — 모델·effort 는 벤더가 같을 때만 (사용자 결정 5-1·3)
     // custom 세션의 팀원은 벤더를 주지 않으면 리더의 프로바이더도 따른다 (ticket slcode-custom-provider)
     const vendor = p.vendor ?? logFile.meta.vendor;
     const same = vendor === logFile.meta.vendor;
     return children.spawn({
       cwd: p.cwd, vendor, ...(p.vendor === undefined && logFile.meta.provider ? { provider: logFile.meta.provider } : {}), title: p.title, model: p.model ?? (same ? session.model ?? undefined : undefined), effort: p.effort ?? (same ? session.effort ?? undefined : undefined),
-      permissionMode: p.mode ?? logFile.meta.permissionMode ?? undefined, profile: p.profile, env: p.env, params: p.params, prompt: p.prompt, raw: opts.raw, team: options, ...(p.agent ? { agent: p.agent } : {}), ...(p.worktree ? { worktree: p.worktree } : {}), ...(p.flowNode ? { flowNode: p.flowNode } : {}), ...(p.flow ? { flow: p.flow } : {}),
+      permissionMode: p.mode ?? logFile.meta.permissionMode ?? undefined, profile: p.profile, env: p.env, params: p.params, prompt: p.prompt, raw: opts.raw, team: options, ...(p.agent ? { agent: p.agent } : {}), ...(p.worktree ? { worktree: p.worktree } : {}), ...(p.flowNode ? { flowNode: p.flowNode } : {}), ...(p.flow ? { flow: p.flow } : {}), ...(flowVars ? { flowVars } : {}),
       ...(logFile.meta.inspect ? { inspect: true } : {}),
     });
   }
@@ -1473,7 +1486,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   armOwnerGrace();
   // 첫 메시지는 진입 표시, 지시가 있으면 빈 줄 뒤에 (사용자 2026-11-30). 모든 선언 뒤에 둔다 — start 가 방송하고 스크립트 노드의 결과를 메일로 받는다
   if (entering) {
-    const r = await flow.start(entering), intro = enterText(r.view.flow, flowText(r, sid));
+    const r = await flow.start(entering, undefined, opts.flowVars), intro = enterText(r.view.flow, flowText(r, sid));
     session.send(opts.prompt?.trim() ? `${intro}\n\n${opts.prompt}` : intro);
   }
   // 벤더는 첫 메시지 전에만 바꾼다 — 그때 다른 벤더의 목록을 기억해 둔 것이 없으면 뒤에서 받아 둔다 (modelCache.prefetchModels). 기동·첫 턴과 겹치지 않게 조금 뒤, 팀원은 하지 않는다

@@ -24,7 +24,7 @@ export fn teamTools(o) {
   role: 도구 정의 [Subagent, ContinueSubagent] — 시험은 handler 를 바로 부른다
 }
 export fn flowTools(o) {
-  role: FlowSelect {exit: <flow>:<선>, args?: {<이름>: <글>}} → `slcode flow select <flow>:<선> [--<이름> <글>]...` (ticket slcode-flow-core, 사용자 2026-11-28; ticket slcode-flow-stack 사용자 결정 2026-11-29 에 FlowNext 에서 이름을 바꾸고 flow 이름을 앞에 붙였다). CLI 와 같이 돌아온다 — 기본은 곧 돌아오고 결과는 메시지로 온다(사용자 결정 2026-11-29), 고른 선 뒤에 동기 노드가 이어지면 최대 30초 기다렸다가 지나온 길과 다음 노드를 결과로 준다(ticket slcode-builtin-orchestrate, 사용자 결정 2026-12-01). 설명에 결과에 다음 노드가 있으면 이어 일하고, 결과가 메시지로 온다고 하면 턴을 끝내라고 적는다. 도구 호출이 중단되면 CLI 프로세스가 끊겨 core 가 그 자리에서 비동기로 넘긴다. 출력은 CLI 의 글 그대로, 종료 코드가 0 이 아니면 isError. 승인을 묻지 않는다(FLOW_SELECT_TOOL 을 allowedTools 에)
+  role: FlowSelect {exit: <flow>:<선>, args?: {<이름>: <글 | 수>}} → `slcode flow select <flow>:<선> <args 의 JSON>`(ticket slcode-orchestrate-role-switch 2026-12-03 — 인자는 매핑 하나) (ticket slcode-flow-core, 사용자 2026-11-28; ticket slcode-flow-stack 사용자 결정 2026-11-29 에 FlowNext 에서 이름을 바꾸고 flow 이름을 앞에 붙였다). CLI 와 같이 돌아온다 — 기본은 곧 돌아오고 결과는 메시지로 온다(사용자 결정 2026-11-29), 고른 선 뒤에 동기 노드가 이어지면 최대 30초 기다렸다가 지나온 길과 다음 노드를 결과로 준다(ticket slcode-builtin-orchestrate, 사용자 결정 2026-12-01). 설명에 결과에 다음 노드가 있으면 이어 일하고, 결과가 메시지로 온다고 하면 턴을 끝내라고 적는다. 도구 호출이 중단되면 CLI 프로세스가 끊겨 core 가 그 자리에서 비동기로 넘긴다. 출력은 CLI 의 글 그대로, 종료 코드가 0 이 아니면 isError. 승인을 묻지 않는다(FLOW_SELECT_TOOL 을 allowedTools 에)
 }
 export fn slcodeMcp(o, team) -> McpSdkServerConfigWithInstance {
   role: in-process MCP 서버 slcode — team 이면 teamTools, 모든 Claude 세션에 background.bgTools(ticket slcode-background-run-tool)·flowTools(ticket slcode-flow-core) 를 createSdkMcpServer {name slcode, alwaysLoad, timeout NO_LIMIT_MS} 로 묶는다

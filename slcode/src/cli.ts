@@ -26,14 +26,15 @@ import { loadSpec, type Profile } from './profiles.js';
 import type { ProfileMethod } from './profileMethods.js';
 import { providerMethod, PROVIDER_METHODS, type ProviderMethod } from './providerMethods.js';
 import { findAgent, listAgents, modelVendor, type AgentDef } from './teamAgents.js';
-import { createWorktree, removeWorktree, worktreeLoss, type Loss } from './worktree.js';
+import { createWorktree, mergeWorktree, openChildren, removeWorktree, syncWorktree, worktreeLoss, type Loss } from './worktree.js';
 import { summarize } from './activity.js';
 import { enterText, flowText, parseSelectArgs, whereText } from './flow.js';
+import { valueText } from './flowExpr.js';
 import { isFlowPath } from './flowDef.js';
 import type { Worktree } from './worktree.js';
 import { CoreError, ERR, FILES, PERMISSION_MODES, TEAM_PRESETS, type ApprovalRequest, type BgTask, type LoggedEvent, type Methods, type SessionInfo, type Vendor } from './protocol.js';
 
-type Flags = { port?: string; host?: string; stdio?: boolean; vendor?: string; mode?: string; title?: string; model?: string; effort?: string; profile?: string; env?: string[]; param?: string[]; since?: string; tail?: string; turn?: string; dir?: string; raw?: boolean; 'no-inspect'?: boolean; all?: boolean; force?: boolean; json?: boolean; remember?: boolean; from?: string; unset?: string[]; re?: string; timeout?: string; answer?: string; 'no-web'?: boolean; web?: boolean; takeover?: boolean; version?: boolean; help?: boolean; 'from-start'?: boolean; to?: string[]; remove?: boolean; name?: string; options?: string; subagent?: boolean; teammate?: boolean; detached?: boolean; lazy?: boolean; wait?: boolean; agent?: string; cwd?: string; worktree?: string; flow?: string; self?: boolean; key?: string };
+type Flags = { port?: string; host?: string; stdio?: boolean; vendor?: string; mode?: string; title?: string; model?: string; effort?: string; profile?: string; env?: string[]; param?: string[]; since?: string; tail?: string; turn?: string; dir?: string; raw?: boolean; 'no-inspect'?: boolean; all?: boolean; force?: boolean; json?: boolean; remember?: boolean; from?: string; unset?: string[]; re?: string; timeout?: string; answer?: string; 'no-web'?: boolean; web?: boolean; takeover?: boolean; version?: boolean; help?: boolean; 'from-start'?: boolean; to?: string[]; remove?: boolean; name?: string; options?: string; subagent?: boolean; teammate?: boolean; detached?: boolean; lazy?: boolean; wait?: boolean; agent?: string; cwd?: string; worktree?: string; flow?: string; var?: string[]; self?: boolean; key?: string; squash?: boolean; 'no-ff'?: boolean };
 
 const HELP = `usage: slcode [옵션] | slcode <동사> ...   (<s>·<to> 는 세션 id 또는 유일한 제목. * 는 세션 안(SLCODE_SESSION_ID)에서만)
 
@@ -105,7 +106,7 @@ const HELP = `usage: slcode [옵션] | slcode <동사> ...   (<s>·<to> 는 세�
 * ask <to> <text> [--timeout S]  묻고 답장을 기다린다
 * reply <id> <text>              받은 메시지에 답장
 팀원 (세션 안의 에이전트가 친다 — 사람이 새 세션을 열 때는 new)
-* team new [--cwd <folder> | --worktree [name]] [--subagent|-s | --teammate|-t | --detached|-d] [--wait] [--agent A] [--flow F] [-n name] [-m model] [-e effort] [--mode M] [-o '<JSON>'] [-- <지시>]
+* team new [--cwd <folder> | --worktree [name]] [--subagent|-s | --teammate|-t | --detached|-d] [--wait] [--agent A] [--flow F [--var <이름>=<값>]...] [-n name] [-m model] [-e effort] [--mode M] [-o '<JSON>'] [-- <지시>]
                                  이 세션(리더)이 팀원 세션을 띄우고 id 를 출력한다. 작업 폴더는 --cwd, 생략하면 지금 폴더. 지시는 -- 뒤나 stdin(heredoc).
                                  --worktree: 지금 폴더가 속한 git checkout 의 HEAD 에서 새 브랜치 <name>(feat/x 도 된다)을 만들어 <repo>.worktrees/<name 의 / 를 -> 에서 띄운다.
                                  name 을 빼면 -n 이름에서 짓는다. 가른 브랜치는 git config branch.<name>.slcodeparent 에 적는다.
@@ -120,12 +121,19 @@ const HELP = `usage: slcode [옵션] | slcode <동사> ...   (<s>·<to> 는 세�
                                  --agent 는 .slcode/agents/<A>.md(리더 폴더에서 위로)·<상태 폴더>/agents/<A>.md 의 에이전트 정의 — 본문은 팀원의 지시문, frontmatter 의 model·effort·mode·relation·profile·flow 는 주지 않은 옵션의 기본값.
                                  --flow: 팀원이 뜨자마자 그 flow 를 시작한다(이름은 팀원 폴더에서 flow start 처럼 찾고, 정의의 flow: 경로는 정의 파일 폴더 기준).
                                  첫 메시지는 <slcode-flow-enter:<flow>> 로 감싼 첫 노드 안내와 지시. 시작하지 못하면 팀원을 띄우지 않고 종료 코드 2. --wait 와는 쓰지 않는다.
+                                 --var: 그 flow 의 변수 처음 값(여러 번, 값은 글 그대로 — 수 변수면 수여야 한다).
                                  팀원에게 지시는 prompt·interrupt·respond·close <팀원> 이 리더 core 를 거쳐 간다. prompt <팀원> --wait 는 답을 기다려 출력한다
   team clean-worktree <팀원> [--key K] [--json] | team clean-worktree --self [--key K] [--json]
                                  team new --worktree 로 띄운 팀원의 worktree 와 브랜치를 지운다. 켜져 있으면 먼저 닫는다. 세션 기록은 남는다.
                                  --self 는 팀원 세션 안에서 자기 것을 지운다 (자기 세션은 닫지 않는다).
                                  커밋하지 않은 변경이 있거나 브랜치가 부모 브랜치(slcodeparent)에 반영되지 않았으면 거절하고 확인 키를 보인다.
                                  그 작업을 버리려면 --key <키> 로 다시 친다 — 그사이 무엇이든 바뀌면 키도 바뀐다.
+                                 그 브랜치에서 갈라진 브랜치가 남아 있으면 --key 로도 지우지 않는다.
+  team merge-worktree --self --squash|--no-ff -- <메시지>
+                                 이 세션의 worktree 브랜치를 부모 브랜치(slcodeparent)에 합친다. 세션과 worktree 는 그대로 둔다.
+                                 충돌할 것이면 아무것도 바꾸지 않고 거절한다. 커밋하지 않은 변경은 stash 했다가 되돌린다. 합칠 것이 없으면 그렇다고만 알린다.
+                                 --squash 는 이 브랜치를 커밋 하나로 고쳐 쓰므로, 이 브랜치에서 갈라진 브랜치가 남아 있으면 거절한다.
+  team sync-worktree --self      부모 브랜치를 이 세션의 worktree 브랜치에 merge 한다. 충돌할 것이면 아무것도 바꾸지 않고 거절한다.
                                  --json 이면 결과를 JSON 으로: {removed, path, branch} · 이미 지웠으면 already · 거절이면 {removed: false, reasons, key}
 background 실행 (세션 안의 에이전트가 친다 — Claude 세션은 같은 일을 하는 BackgroundRun·BackgroundStop 도구도 있다)
 * bg run [-n <설명>] [--cwd <folder>] -- <명령>
@@ -135,13 +143,18 @@ background 실행 (세션 안의 에이전트가 친다 — Claude 세션은 같
 * bg stop <id>                   프로세스 그룹에 SIGTERM, 5초 안에 끝나지 않으면 SIGKILL. 끝난 꼴을 출력한다 (메시지는 오지 않는다)
 * bg list                        이 세션의 작업 — id·상태·시작 시각·설명·명령·출력 파일
 flow 절차 (세션 안의 에이전트가 친다 — Claude 세션은 같은 일을 하는 FlowSelect 도구도 있다)
-* flow start <flow | 경로>       절차 .slcode/flows/<flow>/FLOW.yaml(폴더에서 위로, 그다음 상태 폴더의 flows/, 실린 플러그인의 flows/) 또는 그 경로의 FLOW.yaml·.yaml 을 시작한다.
+* flow start <flow | 경로> [--var <이름>=<값>]...
+                                 절차 .slcode/flows/<flow>/FLOW.yaml(폴더에서 위로, 그다음 상태 폴더의 flows/, 실린 플러그인의 flows/) 또는 그 경로의 FLOW.yaml·.yaml 을 시작한다.
                                  진행 중인 flow 가 메인 노드에서 기다리면 그 위에 쌓이고, 끝나거나 멈추면 아래 flow 가 그 노드에서 이어진다
-* flow select <flow>:<선> [--<인자> <값>]...
-                                 맨 위 flow 의 지금 에이전트 노드에서 선을 고른다. 곧 돌아오고, 그 길의 스크립트 노드를 core 가 실행해
+* flow select <flow>:<선> ['<인자 JSON>']
+                                 맨 위 flow 의 지금 에이전트 노드에서 선을 고른다. 인자는 매핑 하나 — 한 줄 JSON 낱말, 또는 낱말 없이 stdin 의 YAML
+                                 (heredoc: flow select release:commit <<'EOF' … EOF — 긴 글은 키: | 아래에 들여 쓴다). 키 뒤 ? 는 빼도 되는 인자. 곧 돌아오고, 그 길의 스크립트 노드를 core 가 실행해
                                  다음 에이전트 노드나 끝에서 멈추면 결과가 메시지로 온다. 거절(맨 위가 아닌 flow, 선·인자 틀림)은 종료 코드 2
 * flow status                    지금 위치 — flow 와 노드, 그 노드의 방문 수·안내·나가는 선 (flow 가 없으면 쓸 수 있는 flow 목록)
 * flow stop                      맨 위 flow 를 끝낸다 (도는 스크립트는 끈다)
+* flow var <식>                  flow 변수(FLOW.yaml 의 vars)를 넣거나 읽고 값만 출력한다. 변수는 <flow>:<이름>, 수, "글"(큰따옴표)을 + 로 잇는다(수는 - 도).
+                                 <flow>:<이름>=<식> 은 넣고 그 값을 출력한다. 예: flow var leader:count=leader:count+1 · flow var 'leader:parent="claude:이름"'
+* flow inspect [<flow>]          진행 중인 그 flow(빼면 맨 위)의 변수 — 이름·타입·값
 에이전트 플러그인 (Claude·Codex 세션에 싣는다. 바꾼 설정은 새 세션부터, 떠 있는 세션은 사이드바의 다시 싣기로 — Codex 는 skill 만)
   plugin add <folder|github url> slcode-plugin.json(애드온은 slcode-addon.json)이 있는 원본 폴더를 설치한다. 같은 내용이면 아무것도 하지 않는다
                                  https://github.com/<owner>/<repo>[/tree/<브랜치·태그>[/<하위 폴더>]] 는 git 으로 받아 설치한다
@@ -210,10 +223,12 @@ try {
       name: { type: 'string', short: 'n' }, options: { type: 'string', short: 'o' }, subagent: { type: 'boolean', short: 's' }, teammate: { type: 'boolean', short: 't' }, detached: { type: 'boolean', short: 'd' }, lazy: { type: 'boolean' }, wait: { type: 'boolean' }, agent: { type: 'string' },
       // team new 의 작업 폴더·worktree (ticket slcode-team-worktree)
       cwd: { type: 'string' }, worktree: { type: 'string' },
-      // team new --flow (ticket slcode-team-new-flow)
-      flow: { type: 'string' },
+      // team new --flow (ticket slcode-team-new-flow), --var 그 flow 의 변수 처음 값 (ticket slcode-orchestrate-role-switch)
+      flow: { type: 'string' }, var: { type: 'string', multiple: true },
       // team clean-worktree --self·--key (ticket slcode-team-worktree-self)
       self: { type: 'boolean' }, key: { type: 'string' },
+      // team merge-worktree 의 방식 (ticket slcode-orchestrate-role-switch)
+      squash: { type: 'boolean' }, 'no-ff': { type: 'boolean' },
     },
   });
 } catch (e) { usage((e as Error).message); }
@@ -343,15 +358,37 @@ async function bg(rest: string[]) {
 async function flowCmd(argv: string[]) {
   const sid = inSession();
   const [sub, ...args] = argv;
-  if (sub === 'start' && (args.length !== 1 || args[0].startsWith('-'))) usage('flow start <flow | path>');
+  // start 의 --var <이름>=<값> (ticket slcode-orchestrate-role-switch) — 값은 글 그대로, 식이 아니다
+  let start: string | undefined, vars: Record<string, string> = {};
+  if (sub === 'start') {
+    const pairs: string[] = [];
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i];
+      if (a === '--var') { if (args[i + 1] === undefined) usage('flow start: --var needs <name>=<value>'); pairs.push(args[++i]); }
+      else if (a.startsWith('--var=')) pairs.push(a.slice(6));
+      else if (a.startsWith('-') || start !== undefined) usage('flow start <flow | path> [--var <name>=<value>]...');
+      else start = a;
+    }
+    if (start === undefined) usage('flow start <flow | path> [--var <name>=<value>]...');
+    vars = varPairs(pairs, 'flow start');
+  }
   if ((sub === 'status' || sub === 'stop') && args.length) usage(`flow ${sub} takes no arguments`);
+  if (sub === 'var' && !args.length) usage(`flow var <expression> — for example: flow var leader:count=leader:count+1, or flow var 'leader:parent="claude:name"'`);
+  if (sub === 'inspect' && args.length > 1) usage('flow inspect [<flow>]');
   let sel: ReturnType<typeof parseSelectArgs> | null = null;
-  if (sub === 'select') try { sel = parseSelectArgs(args); } catch (e) { usage(`flow select: ${(e as Error).message}`); }
-  if (!['start', 'select', 'status', 'stop'].includes(sub)) usage('flow start <flow | path> | select <flow>:<exit> [--<arg> <value>]... | status | stop');
+  // 인자 매핑 — 둘째 낱말이 없으면 stdin(heredoc 의 YAML, team new 의 지시와 같은 규칙) (사용자 결정 2026-12-03)
+  if (sub === 'select') { const input = args.length < 2 ? await stdinPrompt() : undefined; try { sel = parseSelectArgs(args, input); } catch (e) { usage(`flow select: ${(e as Error).message}`); } }
+  if (!['start', 'select', 'status', 'stop', 'var', 'inspect'].includes(sub)) usage(`flow start <flow | path> [--var <name>=<value>]... | select <flow>:<exit> ['<JSON arguments>' | <<'EOF' YAML arguments] | status | stop | var <expression> | inspect [<flow>]`);
   const { client } = await liveClient(sid);
   try {
     // 경로는 이 셸의 폴더 기준 — core 의 폴더(세션 폴더)와 다를 수 있다
-    if (sub === 'start') { const r = await client.request('session.flowStart', { id: sid, flow: isFlowPath(args[0]) ? path.resolve(args[0]) : args[0] }); console.log(enterText(r.view.flow, flowText(r, sid))); }
+    if (sub === 'start') { const r = await client.request('session.flowStart', { id: sid, flow: isFlowPath(start!) ? path.resolve(start!) : start!, ...(Object.keys(vars).length ? { vars } : {}) }); console.log(enterText(r.view.flow, flowText(r, sid))); }
+    // 값만 한 줄 — 스크립트가 $(slcode flow var …) 로 받는다. 셸이 나눈 낱말은 공백 하나로 잇는다
+    else if (sub === 'var') console.log(valueText((await client.request('session.flowVar', { id: sid, expr: args.join(' ') })).value));
+    else if (sub === 'inspect') {
+      const r = await client.request('session.flowInspect', { id: sid, ...(args[0] !== undefined ? { flow: args[0] } : {}) });
+      console.log(r.vars.length ? r.vars.map((v) => `${r.flow}:${v.name}: ${v.type} = ${typeof v.value === 'string' ? JSON.stringify(v.value) : v.value}`).join('\n') : `flow ${r.flow} has no vars.`);
+    }
     else if (sub === 'select') console.log(flowText(await client.request('session.flowSelect', { id: sid, ...sel! }), sid));
     else if (sub === 'stop') console.log(flowText(await client.request('session.flowStop', { id: sid })) || 'no flow is running.');
     else {
@@ -365,6 +402,18 @@ async function flowCmd(argv: string[]) {
     console.error(e.message);
     process.exitCode = 2;
   } finally { client.close(); }
+}
+/** --var <이름>=<값> 낱말들 — = 앞이 이름, 뒤가 값(글 그대로). 같은 이름 두 번은 usage 오류 (ticket slcode-orchestrate-role-switch) */
+function varPairs(pairs: string[], cmd: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const p of pairs) {
+    const eq = p.indexOf('=');
+    if (eq <= 0) usage(`${cmd}: --var takes <name>=<value>, got '${p}'`);
+    const k = p.slice(0, eq);
+    if (Object.hasOwn(out, k)) usage(`${cmd}: --var ${k} is given twice`);
+    out[k] = p.slice(eq + 1);
+  }
+  return out;
 }
 /** `slcode team new` (ticket slcode-team-agent, 사용자 결정 2026-11-07~08) — 세션 안의 모델이 Bash 로 친다. 그 세션(리더)의 core 에 팀원을 청하고 id 를 출력하고 바로 끝난다.
  *  관계 프리셋(--subagent·--teammate·--detached, 생략하면 teammate)이 관여 옵션의 기본값을 채우고 -o 의 JSON 이 그 위에 얹힌다. 주지 않은 값은 리더를 따른다(core).
@@ -389,6 +438,8 @@ async function teamNew(args: string[]): Promise<void> {
   // --wait — 첫 지시의 답을 기다려 출력한다. 리더 core 가 그 답을 메시지 대신 이 명령에 넘긴다 (사용자 2026-11-08, MCP 도구 Subagent 가 이 길을 쓴다)
   if (flags.wait && !prompt) usage('team new --wait needs instructions (after -- or on stdin)');
   if (flags.wait && !team.outputToLeader) usage('team new --wait needs a teammate that reports its answers (outputToLeader) — use --subagent');
+  if (flags.var?.length && teamFlow === undefined) usage('team new --var sets variables of the flow the teammate starts — give --flow (or an agent with flow:)');
+  const teamVars = flags.var?.length ? varPairs(flags.var, 'team new') : undefined;
   if (flags.wait && teamFlow !== undefined) usage(`team new --wait does not take a flow (${flags.flow !== undefined ? '--flow' : `flow: of agent ${def!.name}`}) — a flow teammate reports with messages; drop --wait`);
   const pm = sessionMeta(P.sessionsDir, me);
   if (!pm) { err(`no session ${me} (SLCODE_SESSION_ID)`); process.exit(1); }
@@ -405,7 +456,7 @@ async function teamNew(args: string[]): Promise<void> {
     ({ id } = await client.request('session.spawnChild', {
       id: me, cwd, title: flags.name, vendor: flags.vendor as Vendor | undefined, model: flags.model, effort: flags.effort, mode: flags.mode, profile: flags.profile,
       env: newEnv(), params: newParams(), prompt: flags.wait ? undefined : prompt, team: team as never, ...(def ? { agent: { name: def.name, instructions: def.instructions } } : {}),
-      ...(wt ? { worktree: wt } : {}), ...(teamFlow !== undefined ? { flow: teamFlow } : {}),
+      ...(wt ? { worktree: wt } : {}), ...(teamFlow !== undefined ? { flow: teamFlow } : {}), ...(teamVars ? { vars: teamVars } : {}),
     }));
   } catch (e) {
     client.close(); if (wt) try { removeWorktree(wt, true); } catch {}
@@ -444,6 +495,9 @@ async function teamCleanWorktree(args: string[]): Promise<void> {
   if (!wt) { err(`session ${id} has no worktree made by slcode team new --worktree`); process.exit(1); }
   if (!flags.self && id === me) usage(`${id} is this session — to remove its own worktree without closing it, use --self`);
   if (wt.removedAt) { if (flags.json) print({ removed: true, already: true, path: wt.path, branch: wt.branch }); else err(`the worktree of ${id} was already removed (${wt.path})`); return; }
+  // 이 브랜치에서 갈라진 브랜치가 남아 있으면 키로도 넘지 못한다 — 지우면 자식들이 부모 브랜치를 잃는다 (wtree 와 같다, ticket slcode-orchestrate-role-switch 사용자 2026-12-03)
+  const kids = openChildren(wt);
+  if (kids.length) { const why = `branches started from ${wt.branch} are still open (${kids.join(', ')}) — land or abandon them first`; if (flags.json) print({ removed: false, reasons: [why] }); else err(`kept the worktree of ${id}: ${why}`); process.exit(1); }
   const again = `slcode team clean-worktree ${flags.self ? '--self' : id}`;
   const refuse = (l: Loss) => { if (flags.json) print({ removed: false, reasons: l.reasons, key: l.key }); else err(`kept the worktree of ${id}: ${l.reasons.join('; ')}\n  to discard that work: ${again} --key ${l.key}`); process.exit(1); };
   const first = worktreeLoss(wt);
@@ -460,6 +514,24 @@ async function teamCleanWorktree(args: string[]): Promise<void> {
   try { removeWorktree(wt, !!loss); } catch (e) { err((e as Error).message); process.exit(1); }
   EventLog.open(P.sessionsDir, id)?.updateMeta({ worktree: { ...wt, removedAt: Date.now() } });
   if (flags.json) print({ removed: true, path: wt.path, branch: wt.branch }); else console.log(`removed worktree ${wt.path} and branch ${wt.branch}`);
+}
+/** `slcode team merge-worktree --self --squash|--no-ff -- <메시지>` · `slcode team sync-worktree --self` (ticket slcode-orchestrate-role-switch, 사용자 결정 2026-12-03) — 내장 orchestrate 의
+ *  merge·land·sync 선이 부른다. 이 세션이 team new --worktree 로 받은 worktree 의 브랜치를 부모 브랜치에 합치거나(worktree.mergeWorktree) 부모를 따라잡는다(syncWorktree).
+ *  세션을 닫거나 worktree 를 지우지 않는다. 메시지는 team new 의 지시처럼 -- 뒤 (-m 은 --model 이다) */
+function teamOwnWorktree(verb: 'merge-worktree' | 'sync-worktree', args: string[]): void {
+  const merge = verb === 'merge-worktree';
+  const how = merge ? 'team merge-worktree --self --squash|--no-ff -- <message>' : 'team sync-worktree --self';
+  if (!flags.self || args.length) usage(`${how} (only --self: it works on this session's own worktree)`);
+  const modes = (['squash', 'no-ff'] as const).filter((m) => flags[m]);
+  if (merge ? modes.length !== 1 : modes.length) usage(how);
+  if (!merge && firstPrompt !== undefined) usage(how);
+  const me = process.env.SLCODE_SESSION_ID;
+  if (!me) { err('--self works only inside a slcode session (SLCODE_SESSION_ID)'); process.exit(2); }
+  const { worktree: wt } = openLog(me).meta;
+  if (!wt) { err(`session ${me} has no worktree made by slcode team new --worktree`); process.exit(1); }
+  if (wt.removedAt) { err(`the worktree of ${me} was removed (${wt.path})`); process.exit(1); }
+  try { console.log(merge ? mergeWorktree(wt, modes[0], firstPrompt ?? '') : syncWorktree(wt)); }
+  catch (e) { err((e as Error).message); process.exit(1); }
 }
 /** 이 세션(SLCODE_SESSION_ID)의 link 팀원이면 리더 core 를 거쳐 지시한다 — 입력 제어 중인 팀원은 리더의 소유 연결로 온 지시만 받는다. 팀원이 아니면 null */
 async function viaParent(s: string | undefined, method: 'session.send' | 'session.interrupt' | 'session.approve' | 'session.close', params: Record<string, unknown> = {}, wait = false): Promise<{ result: unknown } | null> {
@@ -854,7 +926,8 @@ try {
     case 'bg': { await bg(rest); break; } // background 실행 (ticket slcode-background-run-tool) — 세션 안 전용
     case 'team': { // 팀원 (ticket slcode-team-agent) — 세션 안 전용
       if (rest[0] === 'clean-worktree') { await teamCleanWorktree(rest.slice(1)); break; }
-      if (rest[0] !== 'new') usage('team new [--cwd <folder> | --worktree [name]] [--subagent|--teammate|--detached] [--agent A] [--flow F] [-n name] [-m model] [-e effort] [--mode M] [-o JSON] [-- <instructions>] | team clean-worktree <teammate> | --self [--key K]');
+      if (rest[0] === 'merge-worktree' || rest[0] === 'sync-worktree') { teamOwnWorktree(rest[0], rest.slice(1)); break; }
+      if (rest[0] !== 'new') usage('team new [--cwd <folder> | --worktree [name]] [--subagent|--teammate|--detached] [--agent A] [--flow F] [-n name] [-m model] [-e effort] [--mode M] [-o JSON] [-- <instructions>] | team clean-worktree <teammate> | --self [--key K] | team merge-worktree --self --squash|--no-ff -- <message> | team sync-worktree --self');
       await checkNew();
       await teamNew(rest.slice(1));
       break;

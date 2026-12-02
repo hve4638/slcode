@@ -10,10 +10,15 @@
 // 중간에 팀원 노드에 닿을 때는 메인을 깨우지 않는다
 // 동기 노드 (ticket slcode-builtin-orchestrate, 사용자 결정 2026-12-01): 고른 선 바로 뒤에 sync 스크립트 노드가 이어지면 select 가 답을 붙잡는다(hold).
 // sync 노드만 지나 메인에게 할 일이 생기면 지나온 길을 메시지 대신 그 답으로. sync 아닌 노드에 들어갈 때·30초·요청이 끊길 때 풀려 그 뒤는 메시지로
+// flow 변수 (ticket slcode-orchestrate-role-switch, 사용자 결정 2026-12-02) — 부모 같은 값을 flow 에 고정된 정보가 아니라 변수로. 값은 flow 와 함께 살고 스크립트는 VAR_<이름> 으로 읽는다.
+// status 에는 싣지 않는다 — 리더 줄을 뺀 결정 그대로.
+// 선의 인자는 매핑 하나 (사용자 결정 2026-12-03) — `select <flow>:<선> '<JSON>'` 또는 stdin 의 YAML(heredoc). 빠진 `이름?` 은 ARG_<이름>="" 로
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { parse as parseYaml } from 'yaml';
 import { findFlow, flowAt, isFlowPath, listFlows, parseFlow, type FlowDef, type FlowExit, type FlowNode, type FlowPlugin } from './flowDef.js';
+import { evalVarExpr, parseVarExpr, type FlowValue } from './flowExpr.js';
 import { findAgent, type AgentDef } from './teamAgents.js';
 import { CoreError, ERR, type FlowEntry, type FlowRun, type FlowTrail, type FlowView } from './protocol.js';
 
@@ -36,6 +41,8 @@ type FlowState = {
   /** 메인이 select(또는 start)를 친 뒤 지나온 길 — 메인에게 할 일이 생기면 메시지로 보내고 비운다 */
   trail?: FlowTrail;
   notice?: string; startedAt: number;
+  /** flow 변수 — 정의의 vars 마다 값 (ticket slcode-orchestrate-role-switch) */
+  vars: Record<string, FlowValue>;
   /** 끝난 스크립트 노드 — 화면의 실행 기록 (ticket slcode-flow-status-line) */
   runs: FlowRun[];
 };
@@ -54,14 +61,18 @@ export type FlowTeam = { start: (node: string, n: TeamNode, prompt: string, agen
 
 const refuse = (msg: string): never => { throw new CoreError(ERR.flowRefused, msg); };
 const live = (s: FlowState | null): s is FlowState => !!s && (s.state === 'waiting' || s.state === 'running' || s.state === 'blocked');
-const argText = (args: Record<string, string>) => Object.entries(args).map(([k, v]) => ` --${k} ${JSON.stringify(v)}`).join('');
-const exitCommand = (flow: string, e: FlowExit) => `slcode flow select ${flow}:${e.name}${e.args.map((a) => ` --${a} <text>`).join('')}`;
+/** 지나온 길에 보이는 인자 — 준 매핑의 JSON 한 줄 (웹이 읽는다) */
+const argText = (args: Record<string, string>) => (Object.keys(args).length ? ` ${JSON.stringify(args)}` : '');
+/** 선의 인자 꼴 — `{name, dir?, wt?: squash|rebase}` */
+const argsShape = (e: FlowExit) => `{${e.args.map((a) => `${a.name}${a.optional ? '?' : ''}${a.choices ? `: ${a.choices.join('|')}` : ''}`).join(', ')}}`;
+const exitCommand = (flow: string, e: FlowExit) => `slcode flow select ${flow}:${e.name}${e.args.length ? ` ${argsShape(e)}` : ''}`;
 const exitList = (flow: string, exits: FlowExit[]) => {
   const w = Math.max(...exits.map((e) => exitCommand(flow, e).length));
   return exits.map((e) => `  ${exitCommand(flow, e).padEnd(w)}   → ${e.to}${e.guide ? `: ${e.guide}` : ''}`).join('\n');
 };
 /** flow 폴더 하나는 놓인 곳(repo·상태 폴더·플러그인·경로)과 상관없이 똑같이 돈다 (ticket slcode-flow-plugin, 사용자 2026-11-29) — 스크립트의 SLCODE_FLOW_DIR, 팀원 정의는 <flow 폴더>/agents 먼저 */
 const flowDir = (file: string) => path.dirname(file);
+const QUOTE_HINT = `Text needs double quotes inside the expression; in the shell: slcode flow var '<flow>:<var>="<text>"'.`;
 const onTop = (flow: string) => `Another flow can start on top only while ${flow} waits at a main node; its result comes as a message.`;
 
 export class Flow {
@@ -139,8 +150,9 @@ export class Flow {
     return { name, file, def };
   }
 
-  /** arg 는 flow 이름·경로 또는 prepare 한 것. 맨 위가 메인 노드에서 기다리면 그 위에 쌓는다 (ticket slcode-flow-stack) */
-  async start(arg: string | Prepared, signal?: AbortSignal): Promise<Result> {
+  /** arg 는 flow 이름·경로 또는 prepare 한 것. 맨 위가 메인 노드에서 기다리면 그 위에 쌓는다 (ticket slcode-flow-stack).
+   *  vars 는 변수 처음 값 — 띄우는 쪽이 글로 넣고 선언 타입으로 바꾼다 (ticket slcode-orchestrate-role-switch) */
+  async start(arg: string | Prepared, signal?: AbortSignal, vars: Record<string, string> = {}): Promise<Result> {
     const top = live(this.top) ? this.top : null;
     if (top) {
       const n = top.def.nodes[top.node];
@@ -151,7 +163,7 @@ export class Flow {
     const { name, file, def } = typeof arg === 'string' ? this.prepare(arg) : arg;
     const same = this.stack.find((s) => live(s) && s.flow === name);
     if (same) refuse(`flow ${name} is already in progress in this session (at [${same.node}]); a flow cannot start on top of itself.`);
-    const st: FlowState = { flow: name, file, def, node: def.start, state: 'waiting', visits: {}, args: {}, startedAt: Date.now(), runs: [] };
+    const st: FlowState = { flow: name, file, def, node: def.start, state: 'waiting', visits: {}, args: {}, startedAt: Date.now(), runs: [], vars: startVars({ name, file, def }, vars) };
     if (top) this.stack.push(st);
     else { fs.rmSync(this.o.dir, { recursive: true, force: true }); this.stack = [st]; this.seq = 0; } // 진행 중인 것이 없으면 비우고 시작
     this.o.log(`flow ${name} started (${file})${top ? ` on top of ${top.flow} at ${top.node}` : ''}`);
@@ -182,10 +194,14 @@ export class Flow {
     if (node.kind !== 'agent' && node.kind !== 'team') return refuse(`[${st.node}] is not an agent node`);
     const e = node.exits.find((x) => x.name === exit);
     if (!e) return refuse(`[${st.node}] has no exit '${exit}'. Exits:\n${exitList(st.flow, node.exits)}`);
-    const missing = e.args.filter((a) => !Object.hasOwn(args, a));
-    const extra = Object.keys(args).filter((a) => !e.args.includes(a));
-    if (missing.length || extra.length) refuse(`${missing.length ? `exit ${e.name} needs ${missing.map((a) => `--${a} <text>`).join(' ')}` : `exit ${e.name} takes no --${extra.join(', --')}`}. Run: ${exitCommand(st.flow, e)}`);
-    st.args = { ...args };
+    const extra = Object.keys(args).filter((k) => !e.args.some((a) => a.name === k));
+    const missing = e.args.filter((a) => !a.optional && !Object.hasOwn(args, a.name)).map((a) => a.name);
+    const off = e.args.find((a) => a.choices && Object.hasOwn(args, a.name) && !a.choices.includes(args[a.name]));
+    const why = extra.length ? `exit ${e.name} takes no ${extra.join(', ')}` : missing.length ? `exit ${e.name} needs ${missing.join(', ')}`
+      : off ? `${off.name} must be one of ${off.choices!.join(', ')}; got ${JSON.stringify(args[off.name])}` : '';
+    if (why) refuse(`${why}. Arguments: ${argsShape(e)} (a key with ? may be left out). Run: ${exitCommand(st.flow, e)}`);
+    // 빠진 ? 인자는 빈 글 — 스크립트가 [ -n "$ARG_x" ] 로 본다
+    st.args = { ...Object.fromEntries(e.args.map((a) => [a.name, ''])), ...args };
     st.notice = undefined;
     if (teammate === undefined) {
       st.trail = { from: st.node, exit: e.name, args: { ...args }, steps: [] };
@@ -244,7 +260,10 @@ export class Flow {
         break;
       }
       st.visits[target] = (st.visits[target] ?? 0) + 1;
-      if (n.kind === 'agent') { st.node = target; st.state = 'waiting'; break; }
+      if (n.kind === 'agent') {
+        st.node = target; st.state = 'waiting';
+        break;
+      }
       if (n.kind === 'team') {
         this.release(); // 팀원 노드는 오래 걸린다 — 기다리던 select 를 푼다
         // 들어갈 때마다 새 팀원 (사용자 결정 2026-11-28) — 띄우는 동안 메인의 select 는 거절된다
@@ -262,12 +281,13 @@ export class Flow {
       const seq = ++this.seq;
       st.node = target; st.state = 'running';
       const step = await this.run(st, target, n.run, from, seq);
-      st.trail?.steps.push({ ...step, ms: Date.now() - st.running!.startedAt });
+      st.trail?.steps.push({ ...step, ...(n.cond ? { cond: true as const } : {}), ms: Date.now() - st.running!.startedAt });
       if (this.closed) throw new CoreError('closed', `the session closed while [${target}] ran; it was stopped and will not run again`); // running 으로 두어 다음 기동이 중단으로 처리한다
-      st.runs.push({ seq, node: target, code: step.code, ...(step.signal ? { signal: step.signal } : {}), startedAt: st.running!.startedAt, endedAt: Date.now(), log: step.log });
+      st.runs.push({ seq, node: target, code: step.code, ...(step.signal ? { signal: step.signal } : {}), ...(n.cond ? { cond: true as const } : {}), startedAt: st.running!.startedAt, endedAt: Date.now(), log: step.log });
       st.running = undefined;
       if ((st.state as FlowView['state']) === 'stopped') break;
-      if (step.code !== 0) st.notice = `${label}: ${target} failed (${step.code !== null ? `exit ${step.code}` : `killed by ${step.signal}`}), so ${n.ok} did not run.`;
+      // 조건 노드의 아니오는 실패가 아니다 — 끊긴 것(신호)만 알린다
+      if (step.code !== 0 && !(n.cond && step.code !== null)) st.notice = `${label}: ${target} failed (${step.code !== null ? `exit ${step.code}` : `killed by ${step.signal}`}), so ${n.ok} did not run.`;
       target = step.code === 0 ? n.ok : n.fail;
     }
     if (this.top !== st) { this.o.onIdle?.(); return; } // stop 이 이미 스택에서 뺐다
@@ -292,7 +312,7 @@ export class Flow {
     const log = this.logFile(seq, node);
     fs.mkdirSync(this.o.dir, { recursive: true });
     const fd = fs.openSync(log, 'a');
-    const env = { ...this.o.env, ...Object.fromEntries(Object.entries(st.args).map(([k, v]) => [`ARG_${k}`, v])), SLCODE_FLOW_DIR: flowDir(st.file) };
+    const env = { ...this.o.env, ...Object.fromEntries(Object.entries(st.args).map(([k, v]) => [`ARG_${k}`, v])), ...Object.fromEntries(Object.entries(st.vars).map(([k, v]) => [`VAR_${k}`, String(v)])), SLCODE_FLOW_DIR: flowDir(st.file) };
     let child: ChildProcess;
     try { child = spawn('bash', ['-c', command], { cwd: this.o.cwd, env, detached: true, stdio: ['ignore', fd, fd] }); }
     finally { fs.closeSync(fd); }
@@ -325,6 +345,43 @@ export class Flow {
 
   status(teammate?: string): { view: FlowView | null; flows: FlowEntry[] } {
     return { view: this.view(), flows: teammate !== undefined ? [] : listFlows(this.o.cwd, this.o.stateDir, this.o.plugins()) };
+  }
+
+  /** flow 변수의 식 — 넣기면 그 flow 의 변수를 바꾸고 저장한다. 값은 넣기도 읽기도 식의 값 (ticket slcode-orchestrate-role-switch, 사용자 결정 2026-12-02) */
+  var(expr: string): FlowValue {
+    let e: ReturnType<typeof parseVarExpr>;
+    try { e = parseVarExpr(expr); } catch (err) { return refuse(`${(err as Error).message}. ${QUOTE_HINT}`); }
+    const read = (flow: string, name: string) => { const st = this.owner(flow), v = st.vars[name]; return v !== undefined ? v : this.noVar(st, name); };
+    let v: FlowValue;
+    try { v = evalVarExpr(e, read); } catch (err) { if (err instanceof CoreError) throw err; return refuse((err as Error).message); }
+    if (!e.set) return v;
+    const st = this.owner(e.set.flow), type = st.def.vars[e.set.name];
+    if (!type) return this.noVar(st, e.set.name);
+    if (typeof v !== type) refuse(`${st.flow}:${e.set.name} is ${type === 'number' ? 'a number' : 'text'}; the value is ${typeof v === 'number' ? `the number ${v}` : `the text ${JSON.stringify(v)}`}`);
+    st.vars[e.set.name] = v;
+    this.write();
+    this.o.log(`flow ${st.flow}: ${e.set.name} = ${JSON.stringify(v)}`);
+    return v;
+  }
+
+  /** 진행 중인 그 flow(없으면 맨 위)의 변수 */
+  inspect(flow?: string): { flow: string; vars: { name: string; type: 'string' | 'number'; value: FlowValue }[] } {
+    const top = this.top;
+    const st = flow !== undefined ? this.owner(flow) : live(top) ? top : refuse('no flow is running in this session.');
+    return { flow: st.flow, vars: Object.entries(st.def.vars).map(([name, type]) => ({ name, type, value: st.vars[name] })) };
+  }
+
+  /** 변수를 가진 flow — 스택에서 진행 중인 것을 이름으로 (이름은 스택 안에서 하나다) */
+  private owner(flow: string): FlowState {
+    const st = this.stack.find((s) => live(s) && s.flow === flow);
+    if (st) return st;
+    const going = this.stack.filter(live).map((s) => s.flow);
+    return refuse(`no flow ${flow} is running in this session (${going.length ? `running: ${going.join(', ')}` : 'none is running'}). ${QUOTE_HINT}`);
+  }
+
+  private noVar(st: FlowState, name: string): never {
+    const names = Object.keys(st.def.vars);
+    return refuse(`flow ${st.flow} has no variable '${name}' (${names.length ? names.map((k) => `${st.flow}:${k}`).join(', ') : 'it declares none'})`);
   }
 
   private agent(file: string, as: string): AgentDef | null { return findAgent(this.o.cwd, this.o.stateDir, as, path.join(flowDir(file), 'agents')); }
@@ -387,6 +444,19 @@ export class Flow {
   }
 }
 
+/** 변수 처음 값 — 정의의 vars 마다 "" · 0 에 띄우는 쪽이 준 글을 선언 타입으로 바꿔 덮는다. 선언하지 않은 이름·수가 아닌 글은 거절.
+ *  team new --flow 팀원의 core 가 벤더를 띄우기 전에도 불러 거절을 가린다 (ticket slcode-orchestrate-role-switch) */
+export function startVars(p: Prepared, vars: Record<string, string> = {}): Record<string, FlowValue> {
+  const { name, def } = p;
+  const values: Record<string, FlowValue> = Object.fromEntries(Object.entries(def.vars).map(([k, t]) => [k, t === 'number' ? 0 : '']));
+  for (const [k, v] of Object.entries(vars)) {
+    if (!Object.hasOwn(def.vars, k)) refuse(`flow ${name} has no variable '${k}' (${Object.keys(def.vars).join(', ') || 'it declares none'})`);
+    if (def.vars[k] === 'number' && (!v.trim() || !Number.isFinite(Number(v)))) refuse(`variable ${name}:${k} is a number; got '${v}'`);
+    values[k] = def.vars[k] === 'number' ? Number(v) : v;
+  }
+  return values;
+}
+
 /** 출력 파일의 끝 TAIL_LINES 줄 — 큰 파일은 끝 64KB 만 읽는다 */
 function tail(file: string): string {
   let fd: number;
@@ -441,6 +511,7 @@ function viewText(r: { decided?: string; wait?: boolean }, v: FlowView, self?: s
  *  첫 줄에 flow 와 노드, 그 아래는 flowText 그대로이되 노드의 guide 만 태그로 감싼다 — slcode 가 붙인 줄과 flow 가 준 안내를 가른다.
  *  노드에 닿을 때의 메시지·도구 결과는 감싸지 않는다 — 웹 flow 카드가 그 꼴을 읽는다 */
 export function whereText(v: FlowView, self?: string): string {
+  // 처음 한 번 글은 닿을 때 한 번만 — 다시 보이면 이미 처리한 경고가 낡은 채 남는다 (ticket slcode-orchestrate-role-switch, 사용자 2026-12-02)
   return `You are in flow ${v.flow} at [${v.node}].\n${flowText({ view: v }, self, true)}`;
 }
 
@@ -455,8 +526,12 @@ export function trailText(flow: string, t: FlowTrail, v: FlowView, back?: FlowVi
   const out = [t.exit === undefined ? `flow ${flow} started at [${t.from}]` : `flow ${flow}: [${t.from}] took ${t.exit}${argText(t.args)}`];
   for (const s of t.steps) {
     if ('teammate' in s) { out.push(`[${s.node}] teammate ${s.as ? `${s.as} ` : ''}(${s.teammate}) took ${s.exit}${argText(s.args)} in ${duration(s.ms)}`); continue; }
-    out.push(`[${s.node}] ${s.command} → ${s.code !== null ? `exit ${s.code}` : `killed by ${s.signal ?? 'an error'}`} in ${duration(s.ms)} (output: ${s.log})`);
-    const tl = s.code !== 0 ? tail(s.log) : '';
+    // 여러 줄 명령은 첫 줄과 … — 한 단계가 한 줄이어야 웹 flow 카드가 읽는다 (전문은 FLOW.yaml·출력 파일, ticket slcode-orchestrate-role-switch)
+    const cmd = s.command.trim().split('\n'), shown = cmd.length > 1 ? `${cmd[0]} …` : cmd[0];
+    // 조건 노드는 exit 대신 yes·no — 아니오는 실패가 아니라 갈림길이다 (사용자 2026-12-03)
+    const end = s.code === null ? `killed by ${s.signal ?? 'an error'}` : s.cond ? (s.code === 0 ? 'yes' : 'no') : `exit ${s.code}`;
+    out.push(`[${s.node}] ${shown} → ${end} in ${duration(s.ms)} (output: ${s.log})`);
+    const tl = s.code !== 0 && !(s.cond && s.code !== null) ? tail(s.log) : '';
     if (tl) out.push(tl.split('\n').map((l) => `  ${l}`).join('\n'));
   }
   // 에이전트 노드의 notice(어느 스크립트가 실패해 어디로 왔는지)는 위 줄들과 같은 말이라 뺀다 — blocked 는 notice 가 곧 까닭이라 둔다
@@ -470,27 +545,25 @@ function duration(ms: number): string {
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
 }
 
-/** `select` 뒤의 낱말 — 위치 인자 <flow>:<선> 하나와 --<이름> <값> (ticket slcode-flow-stack) */
-export function parseSelectArgs(argv: string[]): SelectArgs {
-  let target: string | undefined;
-  const args: Record<string, string> = {};
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (!a.startsWith('--')) {
-      if (target !== undefined) throw new Error(`select takes one <flow>:<exit>, got '${target}' and '${a}'`);
-      target = a;
-      continue;
-    }
-    const eq = a.indexOf('=');
-    const k = eq > 0 ? a.slice(2, eq) : a.slice(2);
-    const v = eq > 0 ? a.slice(eq + 1) : argv[++i];
-    if (!k) throw new Error(`'${a}' is not an argument`);
-    if (v === undefined) throw new Error(`--${k} needs a value`);
-    if (Object.hasOwn(args, k)) throw new Error(`--${k} is given twice`);
-    args[k] = v;
-  }
+/** `select` 뒤의 낱말과 stdin 글 — <flow>:<선> 하나와 인자 매핑 (사용자 결정 2026-12-03). 매핑은 둘째 낱말(한 줄 JSON) 또는 input(heredoc 의 YAML).
+ *  YAML 로 읽는다 — JSON 도 YAML 이고, 긴 지시는 `|` 블록으로 셸 따옴표·JSON 이스케이프 없이 넣는다 */
+export function parseSelectArgs(argv: string[], input?: string): SelectArgs {
+  const [target, given, ...more] = argv;
   if (target === undefined) throw new Error('select needs <flow>:<exit>, for example release:ok');
   const c = target.indexOf(':');
   if (c <= 0 || c === target.length - 1) throw new Error(`'${target}' is not <flow>:<exit>, for example release:ok`);
+  if (more.length) throw new Error(`select takes <flow>:<exit> and one mapping of arguments; got '${more[0]}' after it. Put the arguments in one JSON object, or in YAML on stdin`);
+  if (given !== undefined && input?.trim()) throw new Error('give the arguments either as one JSON argument or on stdin, not both');
+  const text = given ?? input ?? '';
+  const args: Record<string, string> = {};
+  if (text.trim()) {
+    let doc: unknown;
+    try { doc = parseYaml(text); } catch (e) { throw new Error(`the arguments are not valid JSON or YAML: ${(e as Error).message.split('\n')[0]}`); }
+    if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw new Error('the arguments must be one mapping, for example \'{"message": "fix: …"}\'');
+    for (const [k, v] of Object.entries(doc)) {
+      if (typeof v !== 'string' && typeof v !== 'number' && typeof v !== 'boolean') throw new Error(`${k} must be text or a number; leave the key out to give no value`);
+      args[k] = String(v);
+    }
+  }
   return { flow: target.slice(0, c), exit: target.slice(c + 1), args };
 }
