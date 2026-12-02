@@ -2346,6 +2346,8 @@ export function mountAgentFront(root, transport, opts = {}) {
     if (now) go(); else draftTimer = setTimeout(go, 300);
   }
   function send() {
+    // 보내면 명령 메뉴를 닫는다 — Enter 든 전송 버튼이든 (ticket slcode-slash-menu-stays-open)
+    if (slashMenu.matches(':popover-open')) slashMenu.hidePopover();
     const t = resolveSlash(input.value.trim()); if ((!t && !pendingFiles.length) || !current) return;
     if (t === '/fork' && !pendingFiles.length) { input.value = ''; input.style.height = ''; paintInputHl(); canSend(); hist.reset(); saveDraft(true); void fork(null); return; }
     const attachments = pendingFiles.splice(0).map(({ dataUrl, ...a }) => { if (a.mediaType.startsWith('image/')) sentFiles.set(a.name, dataUrl); return a; });
@@ -2436,7 +2438,7 @@ export function mountAgentFront(root, transport, opts = {}) {
     // Tab·Shift+Tab 은 포커스를 입력창 밖으로 옮기지 않고 아무것도 하지 않는다 (ticket slcode-input-wheel-tab, 사용자 2026-11-24). 목록이 열려 있으면 위에서 후보를 넣었다
     if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey) { e.preventDefault(); return; }
     if (hist.key(e)) { e.preventDefault(); argRes = null; argSeq++; if (slashMenu.matches(':popover-open')) slashMenu.hidePopover(); return; }
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (slashMenu.matches(':popover-open')) slashMenu.hidePopover(); send(); } else if (e.key === 'Escape' && !busy.hidden && current) { e.preventDefault(); esc.reset(); rpc('session.interrupt', { id: current }); } else if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); onEscape(); } };
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } else if (e.key === 'Escape' && !busy.hidden && current) { e.preventDefault(); esc.reset(); rpc('session.interrupt', { id: current }); } else if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); onEscape(); } };
   // 높이를 재려고 잠깐 기본 높이로 줄이면 그동안 피드가 늘어 scrollTop 이 그 높이의 바닥으로 깎인 채 남는다 — 재고 나서 자리를 되돌린다 (ticket slcode-scroll-follow-fixes)
   // 불러온 글로 `/` 메뉴를 열지 않는다 — 위·아래 키를 메뉴가 가져가 다음 기록으로 못 간다. 글을 고치면(nav 풀림) 다시 연다
   // 한 줄이면 높이를 적지 않고 rows=1 의 제 높이에 둔다 — px 로 적어 두면 폭이 좁아져 글꼴이 16px 로 바뀔 때 1px 넘쳐 화살표가 보이고 휠이 대화로 가지 않았다 (ticket slcode-narrow-textarea-overflow)

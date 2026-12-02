@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { addPlugin } from 'slcode-plugin/agentPlugins';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const tmp = (p: string) => fs.mkdtempSync(path.join(os.tmpdir(), p));
@@ -580,6 +581,54 @@ test('웹: Claude 의 Monitor 는 실행 중 목록의 background 칸에 터미�
     await b.until(`(() => { const d = [...document.querySelectorAll('details.tool')].find((x) => x.querySelector('summary .name').textContent === 'Monitor'); return d?.open && !document.querySelector('.wk .pop'); })()`, '목록이 닫히고 Monitor 카드가 열린다');
   } finally {
     c.close();
+    await b.close().catch(() => {});
+    await h.close('test');
+    api.srv.close();
+    for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
+    Object.assign(process.env, saved);
+  }
+});
+
+// 보내면 명령 메뉴가 닫힌다 (ticket slcode-slash-menu-stays-open) — 전송 버튼으로 보내면 메뉴가 빈 입력창 위에 남았다. Enter 만 닫고 있었다
+test('웹: 슬래시 명령을 전송 버튼이나 Enter 로 보내면 명령 메뉴가 닫힌다 — 이름 단계·인자 단계 모두', { skip: !chrome && 'chrome 없음', timeout: 120000 }, async (t) => {
+  const b = await openChrome(chrome!).catch((e: Error) => e);
+  if (b instanceof Error) { t.skip(b.message); return; }
+  const api = await fakeApi();
+  const saved = { ...process.env };
+  for (const k of Object.keys(process.env)) if (k.startsWith('CLAUDE') || k.startsWith('ANTHROPIC')) delete process.env[k];
+  Object.assign(process.env, { HOME: tmp('slcode-menu-home-'), ANTHROPIC_API_KEY: 'sk-ant-api03-FAKEKEYFAKEKEY', ANTHROPIC_BASE_URL: api.url, SLCODE_GRACE_SECS: '1' });
+  const dir = tmp('slcode-menu-'), src = tmp('slcode-menu-src-');
+  const files: Record<string, string> = {
+    'slcode-plugin.json': JSON.stringify({ name: 'orch', version: '1.0.0', parts: { main: {} } }),
+    'main/commands/roleas/COMMAND.ts': `import { slcode } from 'slcode/api';
+      slcode.command({ description: '역할을 정한다', argumentHint: '<역할>', complete: (c) => ['leader', 'worker'].filter((r) => r.startsWith(c.value)), run: () => {} });`,
+  };
+  for (const [rel, body] of Object.entries(files)) { const f = path.join(src, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, body); }
+  await addPlugin(src, dir);
+  const { serveSession } = await import('../src/serve.ts');
+  const h = await serveSession({ dir, cwd: tmp('slcode-menu-work-'), web: true, permissionMode: 'default' });
+  const open = `document.querySelector('.menu.slash:not(.dirs)').matches(':popover-open')`;
+  const click = async (sel: string) => {
+    const p = await b.ev(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+    for (const type of ['mousePressed', 'mouseReleased']) await b.send('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, button: 'left', clickCount: 1 });
+  };
+  /** 입력창에 글을 치고 메뉴가 그 줄을 보일 때까지 기다린 뒤 보낸다 — 입력창이 비면 보낸 것이다 */
+  const sent = async (text: string, item: string, how: 'button' | 'enter') => {
+    await click('textarea');
+    await b.send('Input.insertText', { text });
+    await b.until(`${open} && [...document.querySelectorAll('.menu.slash:not(.dirs) button.item .name')].some((x) => x.textContent.startsWith(${JSON.stringify(item)}))`, `메뉴: ${text}`);
+    if (how === 'button') await click('button.send'); else await b.key('Enter');
+    await b.until(`document.querySelector('textarea').value === ''`, `보내기: ${text}`);
+    return b.ev(open);
+  };
+  try {
+    await b.send('Page.navigate', { url: h.url });
+    await b.until(`document.querySelector('.pill')?.textContent === '대기'`, '화면');
+    await b.until(`(() => { const i = document.querySelector('textarea'); i.value = '/roleas x'; i.oninput(); const ok = !!document.querySelector('.input-hl .slash'); i.value = ''; i.oninput(); return ok; })()`, '명령 목록');
+    assert.equal(await sent('/roleas leader', 'leader', 'button'), false, '인자 단계에서 전송 버튼');
+    assert.equal(await sent('/orch:roleas', '/orch:roleas', 'button'), false, '이름 단계에서 전송 버튼');
+    assert.equal(await sent('/roleas leader', 'leader', 'enter'), false, '인자 단계에서 Enter');
+  } finally {
     await b.close().catch(() => {});
     await h.close('test');
     api.srv.close();
