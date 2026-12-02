@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import type { ApprovalDecision, ApprovalRequest, Attachment, Limits, LimitWindow, McpStatus, RewindPreview, Vendor } from './protocol.js';
+import type { ApprovalDecision, ApprovalRequest, Attachment, Limits, LimitWindow, McpStatus, Vendor } from './protocol.js';
 import { AgentSession, type ApproveOpts, type Command, type ContextUsage, type ModelsResult, type VendorSources } from './base.js';
 import type { EventLog } from './eventLog.js';
 import { SLCODE_PROMPT } from './prompt.js';
@@ -541,8 +541,7 @@ export class AcpSession extends AgentSession {
   async sources(): Promise<VendorSources> { return null; }
   async mcp(): Promise<McpStatus[]> { return []; }
   async reconnectMcp(): Promise<McpStatus[]> { throw new Error(`mcp reconnect is not supported for ${this.v.vendor} sessions`); }
-  async rewind(): Promise<string[] | null> { throw new Error(`rewind is not supported for ${this.v.vendor} sessions`); }
-  async rewindPreview(): Promise<RewindPreview> { return { conversation: false, files: null, error: `rewind is not supported for ${this.v.vendor} sessions` }; }
+  async rewind(): Promise<void> { throw new Error(`rewind is not supported for ${this.v.vendor} sessions`); }
 
   /** 기동 전·턴 중에 줄 선 턴 수 */
   get queued(): number { return this.queue.length; }

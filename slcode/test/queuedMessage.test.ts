@@ -148,7 +148,7 @@ test('claude: 턴 중 메시지는 도구 결과에 끼지 않고 대기에 보�
     await s.c.request('session.send', { id, text: 'MAIL-B', origin: 'mail' });
     await s.until(() => ends() === 9 && idle(), 'mail turn');
     assert.deepEqual(api.turns.at(-1), ['MAIL-A\nMAIL-B'], '한 턴으로 합쳐졌다');
-    assert.ok(s.evs.filter((e) => e.kind === 'turn.end').slice(-2).every((e) => e.userUuid), '턴마다 되돌리기 기준 uuid');
+    assert.ok(s.evs.filter((e) => e.kind === 'turn.end').slice(-2).every((e) => e.uuid), '턴마다 되돌리기 기준 uuid');
     await human('HUMAN');
     await human('/compact');
     await human('AFTER');

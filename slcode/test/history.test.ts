@@ -32,7 +32,7 @@ const newLog = (vendor: 'claude' | 'codex', cwd: string) =>
 const evs = (log: EventLog) => log.all.map((e) => e.ev);
 const end = (e: CoreEvent) => e as Extract<CoreEvent, { kind: 'turn.end' }>;
 
-test('claudeEvents: 실제 기록 — 프롬프트마다 turn.start, 도구 짝, turn.end 에 프롬프트 uuid·마지막 항목 uuid·사용량', async () => {
+test('claudeEvents: 실제 기록 — 프롬프트마다 turn.start, 도구 짝, turn.end 에 마지막 항목 uuid·사용량', async () => {
   const { getSessionMessages } = await import('@anthropic-ai/claude-agent-sdk');
   const { work } = claudeHome(rows());
   const out = claudeEvents((await getSessionMessages(CID)) as any).map((e) => e.ev);
@@ -41,7 +41,7 @@ test('claudeEvents: 실제 기록 — 프롬프트마다 turn.start, 도구 짝,
   assert.deepEqual([(out[1] as any).name, (out[1] as any).input.file_path], ['Write', path.join(work, 'hello.txt')]);
   assert.equal((out[2] as any).ok, true);
   const [e1, e2] = [end(out[4]), end(out[9])];
-  assert.deepEqual([e1.userUuid, e1.uuid, e2.userUuid, e2.uuid], [U[0], U[4], U[5], U[8]]);
+  assert.deepEqual([e1.uuid, e2.uuid], [U[4], U[8]]);
   assert.equal((out[7] as any).summary, '1\thi');
   assert.ok(e1.usage && e1.usage.output > 0 && e1.durationMs! > 0, JSON.stringify(e1));
   assert.equal(e1.costUsd, null);
@@ -70,13 +70,13 @@ test('claudeEvents: SDK 가 주는 꼴 — compact 요약·로컬 명령·슬래
     { type: 'assistant', uuid: 'a5', timestamp: at(6), error: 'authentication_failed', message: { id: 'm5', model: '<synthetic>', role: 'assistant', content: [{ type: 'text', text: 'Not logged in · Please run /login' }] } },
   ] as any).map((e) => e.ev as any);
   assert.deepEqual(out.map((e) => e.kind), ['context.compacted', 'text.delta', 'turn.end', 'turn.start', 'thinking.delta', 'tool.start', 'tool.end', 'turn.end', 'turn.start', 'text.delta', 'turn.end', 'turn.start', 'text.delta', 'turn.end', 'text.delta', 'turn.end', 'turn.start', 'turn.end']);
-  assert.deepEqual([out[2].userUuid, out[2].uuid], [null, 'pre'], 'compact 뒤 남은 앞 대화는 turn.start 없는 턴');
+  assert.deepEqual(out[2].uuid, 'pre', 'compact 뒤 남은 앞 대화는 turn.start 없는 턴');
   assert.equal(out[3].text, '/core:b fix it');
   assert.deepEqual([out[6].ok, out[7].interrupted, out[7].ok, out[7].uuid], [false, true, false, 'r1']);
   assert.deepEqual([out[8].text, out[9].text], ['! pwd', '```\n/w\n```']);
   assert.deepEqual(out[11].attachments, [{ name: 'image 1', mediaType: 'image/png', size: 3 }]);
   assert.equal(out[13].durationMs, 3000);
-  assert.deepEqual([out[15].userUuid, out[15].uuid], ['n4', 'a4'], '작업 알림 턴은 말풍선 없이 응답만');
+  assert.deepEqual(out[15].uuid, 'a4', '작업 알림 턴은 말풍선 없이 응답만');
   assert.deepEqual([out[17].ok, out[17].error, out[17].errorKind], [false, 'Not logged in · Please run /login', 'auth'], '인증 실패 문구는 답변이 아니라 실패 (ticket slcode-auth-error-shown-as-answer)');
 });
 
@@ -115,7 +115,7 @@ test('pullHistory(claude): 처음엔 전부 + 표지, 다시 부르면 늘어난
   const m = log.all.length;
   assert.deepEqual(await pullHistory(log, CID), { turns: 1, rewound: true });
   const after = evs(log).slice(m);
-  assert.deepEqual(after[0], { kind: 'turn.rewound', seq: t2, conversation: true, files: false, filesChanged: null });
+  assert.deepEqual(after[0], { kind: 'turn.rewound', seq: t2 });
   assert.deepEqual([(after[1] as any).text, (after.at(-1) as any).uuid], ['again', 'n-2']);
 
   // 기록 파일의 API 오류 항목(isApiErrorMessage) — SDK 는 이 표지를 넘기지 않아 파일에서 읽는다

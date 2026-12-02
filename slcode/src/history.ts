@@ -24,7 +24,7 @@ const INTERRUPTED = '[Request interrupted by user'; // 뒤에 ']' 또는 ' for t
 /** Claude 기록 → 이벤트. 턴은 사용자 프롬프트부터 다음 프롬프트 앞까지, turn.end 의 uuid 는 그 턴의 마지막 항목(대화 되돌리기의 유지 지점) */
 export function claudeEvents(msgs: ClaudeMsg[]): TimedEvent[] {
   const out: TimedEvent[] = [];
-  type Turn = { start: number; at: number; userUuid: string | null; uuid: string | null; interrupted: boolean; usage: Map<string, any>; error?: { code: string; text: string | null } };
+  type Turn = { start: number; at: number; uuid: string | null; interrupted: boolean; usage: Map<string, any>; error?: { code: string; text: string | null } };
   let t: Turn | null = null;
   const push = (at: number, ev: CoreEventBody) => out.push({ at, ev });
   const end = () => {
@@ -37,11 +37,11 @@ export function claudeEvents(msgs: ClaudeMsg[]): TimedEvent[] {
     }
     const e = t.error;
     push(t.at, { kind: 'turn.end', ok: !t.interrupted && !e, error: e ? e.text || e.code : null, ...(e ? { errorKind: e.code === 'authentication_failed' ? 'auth' : null } : {}),
-      interrupted: t.interrupted, costUsd: null, durationMs: t.at - t.start, usage, userUuid: t.userUuid, uuid: t.uuid });
+      interrupted: t.interrupted, costUsd: null, durationMs: t.at - t.start, usage, uuid: t.uuid });
     t = null;
   };
   // 프롬프트 앞에 놓인 항목·백그라운드 작업 알림은 turn.start 없는 턴 — 실시간에도 사용자 말풍선 없이 온다
-  const cur = (at: number): Turn => (t ??= { start: at, at, userUuid: null, uuid: null, interrupted: false, usage: new Map() });
+  const cur = (at: number): Turn => (t ??= { start: at, at, uuid: null, interrupted: false, usage: new Map() });
   for (const m of msgs) {
     if (m.type !== 'user' && m.type !== 'assistant') continue;
     const at = Date.parse(m.timestamp ?? '') || Date.now();
@@ -78,7 +78,7 @@ export function claudeEvents(msgs: ClaudeMsg[]): TimedEvent[] {
     if (!text && !files.length) continue;
     end();
     const tt = cur(at);
-    tt.userUuid = tt.uuid = m.uuid;
+    tt.uuid = m.uuid;
     if (m.origin?.kind === 'task-notification') continue;
     const cmd = tag(text, 'command-name'), bash = tag(text, 'bash-input');
     const prompt = cmd ? `${cmd.trim()} ${tag(text, 'command-args')?.trim() ?? ''}`.trim() : bash !== undefined ? `! ${bash.trim()}` : text;
@@ -159,7 +159,7 @@ export async function pullHistory(log: EventLog, from: string, mark: { vendorSes
   const turns = events.filter((e) => e.ev.kind === 'turn.end').length;
   if (log.lastSeq && !turns && cut === null) return { turns: 0, rewound: false };
   const add = (at: number, ev: CoreEventBody) => log.append({ seq: log.lastSeq + 1, at, ev });
-  if (cut !== null) add(Date.now(), { kind: 'turn.rewound', seq: cut, conversation: true, files: false, filesChanged: null });
+  if (cut !== null) add(Date.now(), { kind: 'turn.rewound', seq: cut });
   for (const e of events) add(e.at, e.ev);
   add(Date.now(), { kind: 'session.imported', vendor: log.meta.vendor, vendorSessionId: mark.vendorSessionId, uuid: ids.at(-1) ?? null, ...(mark.fork ? { fork: true } : {}) });
   return { turns, rewound: cut !== null };

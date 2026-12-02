@@ -161,10 +161,8 @@ export type PreviewSkill = { name: string; source: Origin; plugin: string | null
 export type PreviewMemory = { path: string; source: Origin };
 /** 요청 목록 한 줄 (ticket slcode-prompt-outline) — turn.start 의 seq·origin·앞 300자(메일 턴은 전부 — 웹이 머리표를 풀어 보낸 이·본문 첫 줄을 보인다)·첨부 이름 */
 export type OutlineItem = { seq: number; origin: string | null; text: string; files: string[] };
-/** 이 세션의 지난 입력 하나 (session.prompts) — 되돌린 턴을 뺀 turn.start 는 전문·시각·그 턴에서 도구로 고친 파일(edits), 에이전트 플러그인 명령은 친 글 그대로(command) */
-export type PromptTurn = OutlineItem & { at: number; edits: string[]; command?: true };
-/** 되돌리기 미리 보기 (session.rewindPreview) — 그 턴으로 되돌릴 수 있는 것. files 는 파일 체크포인트가 있을 때 SDK dry-run 결과, 없으면 null. error 는 대화도 못 되돌리는 사유 */
-export type RewindPreview = { conversation: boolean; files: { changed: string[]; insertions: number; deletions: number } | null; error?: string };
+/** 이 세션의 지난 입력 하나 (session.prompts) — 되돌린 턴을 뺀 turn.start 는 전문·시각, 에이전트 플러그인 명령은 친 글 그대로(command) */
+export type PromptTurn = OutlineItem & { at: number; command?: true };
 
 /** 활동 기록 원자료 한 줄 (activity.ts, ticket slcode-activity-state) — 세션 폴더의 activity.jsonl. t 는 core 의 시계.
  *  agent 는 session.state 를 넷으로 접은 것(starting → idle, requires_action → asking), sent·answered 는 사람이 보낸 요청·처리한 질문(점),
@@ -223,10 +221,10 @@ export type CoreEventBody =
   | { kind: 'turn.end'; ok: boolean; error: string | null; interrupted: boolean; costUsd: number | null; durationMs: number | null; usage: Usage | null;
       /** 실패의 벤더 중립 분류 — 'auth' 는 그 머신에 로그인이 없거나 풀린 것 (웹이 로그인 안내를 붙인다). 그 밖의 실패·옛 세션은 null 또는 없음 */
       errorKind?: 'auth' | null;
-      /** 벤더 쪽 이 턴의 사용자 메시지 uuid(파일 되돌리기 기준)와 마지막 항목 uuid(대화 되돌리기의 유지 지점). Codex 의 uuid 는 turn id (다시 import 할 때 이어 붙일 기준) */
-      userUuid?: string | null; uuid?: string | null }
+      /** 벤더 쪽 이 턴의 마지막 항목 uuid(되돌리기의 유지 지점). Codex 의 uuid 는 turn id (다시 import 할 때 이어 붙일 기준) */
+      uuid?: string | null }
   /** 되돌리기 — seq(turn.start) 부터의 턴을 버렸다. 화면은 그 seq 이후를 지운다. 로그는 그대로 쌓인다 */
-  | { kind: 'turn.rewound'; seq: number; conversation: boolean; files: boolean; filesChanged: string[] | null }
+  | { kind: 'turn.rewound'; seq: number }
   | { kind: 'context.compacted'; trigger: string; preTokens: number | null }
   | { kind: 'hook'; event: string; phase: 'started' | 'response'; ok: boolean | null }
   /** 에이전트 플러그인 js/ts 훅 (ticket slcode-agent-plugin-hooks) — ready 는 worker 가 스크립트를 싣고 등록한 콜백(errors 는 싣지 못한 스크립트·잘못된 on()),
@@ -380,12 +378,10 @@ export type Methods = {
   'session.setProfile': { params: { id: string; profile: string }; result: { ok: true } };
   /** 에이전트 플러그인 다시 싣기 — idle 이면 바로, 턴 중이면 그 턴이 끝난 뒤 (deferred). 결과는 plugins.reloaded 이벤트로. Codex 는 skill 만 */
   'session.reloadPlugins': { params: { id: string }; result: { deferred: boolean } };
-  /** 턴 되돌리기 (claude 의 Esc-Esc). seq 는 버릴 첫 턴의 turn.start seq. conversation 은 벤더 세션을 그 앞 지점에서 다시 열고, files 는 벤더 체크포인트로 파일을 되돌린다. idle 일 때만 */
-  'session.rewind': { params: { id: string; seq: number; conversation: boolean; files: boolean }; result: { ok: true; filesChanged: string[] | null } };
+  /** 턴 되돌리기 (claude 의 Esc-Esc). seq 는 버릴 첫 턴의 turn.start seq. 벤더 세션을 그 앞 지점에서 다시 연다 — 파일은 되돌리지 않는다. idle 일 때만 */
+  'session.rewind': { params: { id: string; seq: number }; result: { ok: true } };
   /** 웹 입력창 history·Esc 두 번 되돌리기 창의 목록 (ticket slcode-input-history-arrows, slcode-rewind-esc-picker) */
   'session.prompts': { params: { id: string }; result: PromptTurn[] };
-  /** 되돌리기 창 확인 단계 — 실제로 바꾸지 않는다 */
-  'session.rewindPreview': { params: { id: string; seq: number }; result: RewindPreview };
   /** remember 는 벤더 제안 규칙을 세션 한정으로 기억 (영구 설정 파일에 쓰지 않는다). AskUserQuestion 은 updatedInput.answers */
   'session.approve': { params: { id: string; requestId: string; decision: ApprovalDecision; remember?: boolean; updatedInput?: Record<string, unknown>; message?: string; interrupt?: boolean }; result: { ok: boolean } };
   /** 대기 승인 cancel 뒤 벤더 프로세스 종료 — 프로세스도 내려간다 (Ctrl-C 와 같다). 로그는 남는다 */

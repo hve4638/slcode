@@ -164,7 +164,7 @@ test('acp: initialize→session/new(지시·slcode MCP), 도구·승인·turn.en
     evs = await turn(c, id, 'auth');
     const ae = evs.find((e) => e.kind === 'turn.end'); assert.equal(ae.ok, false); assert.equal(ae.errorKind, 'auth'); assert.match(ae.error, /로그인/);
 
-    await assert.rejects(c.request('session.rewind', { id, seq: 1, conversation: true, files: false }), /not supported/);
+    await assert.rejects(c.request('session.rewind', { id, seq: 1 }), /not supported/);
     await assert.rejects(c.request('session.setInspect', { id, on: true }), /not supported/);
     await assert.rejects(c.request('session.systemPrompt', { id }), /Claude sessions/);
   } finally { c.close(); await h.close('test'); }

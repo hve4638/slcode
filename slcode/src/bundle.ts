@@ -107,7 +107,7 @@ export async function importBundle(file: string, sessionsDir: string, stateDir: 
     }
   }
   const re = (u: string | null | undefined) => (u ? map.get(u) ?? null : u ?? null);
-  const events = vsid ? b.events.map((e) => e.ev.kind === 'turn.end' ? { ...e, ev: { ...e.ev, userUuid: re(e.ev.userUuid), uuid: re(e.ev.uuid) } }
+  const events = vsid ? b.events.map((e) => e.ev.kind === 'turn.end' ? { ...e, ev: { ...e.ev, uuid: re(e.ev.uuid) } }
     : e.ev.kind === 'session.imported' ? { ...e, ev: { ...e.ev, uuid: re(e.ev.uuid) } } : e) : b.events;
   // 이 머신에 없는 관계(parent·team·agent·worktree)와 pid·fromStart·옛 복제 지점은 잇지 않는다
   // provider 는 id 만 — 설정·키(providers.json)는 담지 않는다, 이 머신에 없으면 core 가 열지 않고 알린다

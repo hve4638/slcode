@@ -53,9 +53,9 @@ function claudeSession(a: ReturnType<typeof machine>) {
   // turn.end 의 uuid 는 그 턴의 사용자 메시지·마지막 항목 (되돌리기가 쓴다)
   const second = r.indexOf(users[1]);
   log.append({ seq: 1, at: 11, ev: { kind: 'turn.start', text: users[0].message.content } as any });
-  log.append({ seq: 2, at: 12, ev: { kind: 'turn.end', ok: true, error: null, interrupted: false, costUsd: null, durationMs: 1, usage: null, userUuid: users[0].uuid, uuid: r[second - 1].uuid } as any });
+  log.append({ seq: 2, at: 12, ev: { kind: 'turn.end', ok: true, error: null, interrupted: false, costUsd: null, durationMs: 1, usage: null, uuid: r[second - 1].uuid } as any });
   log.append({ seq: 3, at: 13, ev: { kind: 'turn.start', text: users[1].message.content } as any });
-  log.append({ seq: 4, at: 14, ev: { kind: 'turn.end', ok: true, error: null, interrupted: false, costUsd: null, durationMs: 1, usage: null, userUuid: users[1].uuid, uuid: r.at(-1).uuid } as any });
+  log.append({ seq: 4, at: 14, ev: { kind: 'turn.end', ok: true, error: null, interrupted: false, costUsd: null, durationMs: 1, usage: null, uuid: r.at(-1).uuid } as any });
   log.close();
   return { transcript };
 }
@@ -103,8 +103,8 @@ test('import <파일> (claude): 새 머신·새 폴더의 새 세션 — 원본 
   const newOf = new Map(fork.map((o) => [o.forkedFrom.messageUuid, o.uuid]));
   const ends = EventLog.open(P.sessionsDir, m.id)!.all.filter((e) => e.ev.kind === 'turn.end').map((e) => e.ev as any);
   const old = (await withEnv(a.env, async () => EventLog.open(corePaths(a.dir).sessionsDir, 'aaaa1111')!)).all.filter((e) => e.ev.kind === 'turn.end').map((e) => e.ev as any);
-  assert.deepEqual(ends.map((e) => [e.userUuid, e.uuid]), old.map((e) => [newOf.get(e.userUuid), newOf.get(e.uuid)]));
-  assert.ok(ends.every((e) => e.uuid && e.userUuid));
+  assert.deepEqual(ends.map((e) => e.uuid), old.map((e) => newOf.get(e.uuid)));
+  assert.ok(ends.every((e) => e.uuid));
   assert.equal(fs.readFileSync(path.join(P.dir, 'prompts', 'mine', 'v2.json'), 'utf8'), '{"savedAt":1,"original":null,"spec":null}');
 
   const second = await withEnv(b.env, () => importBundle(file, P.sessionsDir, P.dir, b.work));

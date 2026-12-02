@@ -114,7 +114,7 @@ test('웹: 되돌리기로 돌아온 요청에 입력창 높이가 맞는다 —
     await b.send('Page.navigate', { url: h.url });
     await b.until(`document.querySelector('.pill')?.textContent === '대기'`, '화면');
 
-    // Esc 두 번 창 — 맨 아래 '지금' 에서 ↑ 한 번이 마지막 요청, Enter 로 확인 단계, 첫 동작(대화만 되돌리기)을 Enter 로
+    // Esc 두 번 창 — 맨 아래 '지금' 에서 ↑ 한 번이 마지막 요청, Enter 로 확인 단계, 첫 동작(대화 되돌리기)을 Enter 로
     for (const text of [ONE, MULTI, LONG]) await turn(text);
     for (const text of [LONG, MULTI, ONE]) {
       await b.until(`document.querySelector('.pill')?.textContent === '대기'`, '대기');
@@ -127,12 +127,12 @@ test('웹: 되돌리기로 돌아온 요청에 입력창 높이가 맞는다 —
       await check(text, `Esc 창 (${text.split('\n').length}줄)`);
     }
 
-    // 턴 옆 버튼 — 이 턴부터 되돌리기 → 답변만
+    // 턴 옆 버튼 — 이 턴으로 되돌리기 → 되돌리기
     for (const text of [ONE, MULTI, LONG]) await turn(text);
     for (const text of [LONG, MULTI, ONE]) {
       await b.until(`document.querySelector('.pill')?.textContent === '대기'`, '대기');
-      await b.ev(`[...document.querySelectorAll('button[aria-label="이 턴부터 되돌리기"]')].at(-1).click()`);
-      await b.ev(`[...document.querySelectorAll('.acts button')].findLast((x) => x.textContent === '답변만').click()`);
+      await b.ev(`[...document.querySelectorAll('button[aria-label="이 턴으로 되돌리기"]')].at(-1).click()`);
+      await b.ev(`[...document.querySelectorAll('.acts button')].findLast((x) => x.textContent === '되돌리기').click()`);
       await check(text, `턴 버튼 (${text.split('\n').length}줄)`);
     }
   } finally {

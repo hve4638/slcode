@@ -65,11 +65,8 @@ export class CodexSession {
   export fn approve(requestId, decision, opts) -> Bool {
     role: 대기 중인 서버 요청에 응답을 써 준다. deny 에 interrupt 면 취소로 답하고(명령·편집은 cancel) 턴을 중단한다. deny 의 message 는 쓰지 않는다 — Codex 응답에 거절 사유 자리가 없다 (ticket slcode-question-esc-chat)
   }
-  export fn rewind(seq, conversation, files) {
+  export fn rewind(seq) {
     role: 미지원 — 오류
-  }
-  export fn rewindPreview(seq) -> RewindPreview {
-    role: 미지원 — conversation false, files null, error
   }
   export fn setSkillRoots(roots) {
     role: 에이전트 플러그인 skill 다시 싣기 — 기동을 기다린 뒤 skillRoots 를 바꾸고 skills/extraRoots/set(빈 목록이면 뗀다). 다음 턴부터 바뀐 목록이 간다

@@ -109,7 +109,7 @@ test('historyPage·summarize: 되돌린 턴을 빼고 화면 항목(delta 묶음
   add({ kind: 'text.delta', text: 'gone' });
   add({ kind: 'session.ready', model: 'm2', tools: [] });
   add({ kind: 'turn.end', ok: true, error: null, interrupted: false, costUsd: 0.07, durationMs: 1, usage: null });
-  add({ kind: 'turn.rewound', seq: eSeq, conversation: true, files: false, filesChanged: null });
+  add({ kind: 'turn.rewound', seq: eSeq });
   turn('f', 3, 0.08);
 
   assert.ok(!visible(evs).some((e) => e.seq >= eSeq && e.seq < eSeq + 4), '되돌린 턴은 빠진다');
@@ -121,7 +121,7 @@ test('historyPage·summarize: 되돌린 턴을 빼고 화면 항목(delta 묶음
   // 그 앞 — d 는 열린 도구 때문에 자름 지점이 아니라 c 에서 자른다
   const p2 = historyPage(evs, p1.history[0].seq, 5);
   assert.equal(p2.history[0].seq, cSeq); assert.ok(p2.history.some((e) => e.seq === dSeq)); assert.equal(p2.history.at(-1)!.seq < p1.history[0].seq, true);
-  assert.ok(p2.history.some((e) => e.ev.kind === 'turn.rewound'), '되돌림 표지는 남는다 (파일 되돌림 안내)');
+  assert.ok(p2.history.some((e) => e.ev.kind === 'turn.rewound'), '되돌림 표지는 남는다');
   // delta 50개는 한 항목 — 턴 하나가 4항목(시작·글·훅·끝). limit 3 이면 b 안에 자름 지점이 없어 그 너머 첫 지점 b, limit 5 도 b
   assert.equal((historyPage(evs, cSeq, 3).history[0].ev as any).text, 'b');
   const p3 = historyPage(evs, cSeq, 5);
@@ -147,7 +147,7 @@ test('outline: 되돌린 턴을 뺀 요청마다 seq·origin·앞 300자·첨부
   add({ kind: 'turn.start', text: 'a', origin: null });
   add({ kind: 'turn.end', ok: true, error: null, interrupted: false, costUsd: null, durationMs: 1, usage: null });
   const gone = add({ kind: 'turn.start', text: 'gone', origin: null });
-  add({ kind: 'turn.rewound', seq: gone, conversation: true, files: false, filesChanged: null });
+  add({ kind: 'turn.rewound', seq: gone });
   const long = add({ kind: 'turn.start', text: 'x'.repeat(400), origin: null, attachments: [{ name: 'a.png', mediaType: 'image/png', size: 1 }] });
   const mail = add({ kind: 'turn.start', text: 'm'.repeat(400), origin: 'mail' });
   assert.deepEqual(outline(evs).map((o) => [o.seq, o.origin, o.text.length, o.files]), [[2, null, 1, []], [long, null, 300, ['a.png']], [mail, 'mail', 400, []]]);

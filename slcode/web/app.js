@@ -906,15 +906,14 @@ export function mountAgentFront(root, transport, opts = {}) {
     try { return document.execCommand('copy'); } finally { ta.remove(); }
   }
   const copyOf = (text) => async (e) => { const b = e.currentTarget; const ok = await copyText(text, b.closest('dialog') ?? document.body); b.replaceChildren(icon(ok ? 'check' : 'x')); setTimeout(() => b.replaceChildren(icon('copy')), 1200); };
-  const runRewind = (seq, text, conversation, files) => rpc('session.rewind', { id: current, seq, conversation, files }).then(() => { if (conversation) { hist.reset(); input.value = text; input.oninput(); input.focus(); } });
+  const runRewind = (seq, text) => rpc('session.rewind', { id: current, seq }).then(() => { hist.reset(); input.value = text; input.oninput(); input.focus(); });
   function rewindBtn(seq, text) {
-    const row = acts(iconBtn('copy', '복사', copyOf(text)), iconBtn('rewind', '이 턴부터 되돌리기', () => ask()));
+    const row = acts(iconBtn('copy', '복사', copyOf(text)), iconBtn('rewind', '이 턴으로 되돌리기', () => ask()));
     function ask() {
       const orig = [...row.children]; // 취소는 원래 버튼을 되돌린다 — 새 줄의 버튼을 옮겨 오면 그 버튼은 떨어진 줄을 고쳐 먹통이 된다
-      const go = (conversation, files) => runRewind(seq, text, conversation, files).catch((e) => push(h('div', { class: 'meta err' }, e.message)));
-      row.replaceChildren(h('span', { class: 'q' }, '이 턴부터 되돌리기:'),
-        h('button', { class: 'ghost', onclick: () => go(true, false) }, '답변만'), h('button', { class: 'ghost', onclick: () => go(false, true) }, '코드만'),
-        h('button', { class: 'ghost', onclick: () => go(true, true) }, '둘 다'), h('button', { class: 'ghost', onclick: () => row.replaceChildren(...orig) }, '취소'));
+      const go = () => runRewind(seq, text).catch((e) => push(h('div', { class: 'meta err' }, e.message)));
+      row.replaceChildren(h('span', { class: 'q' }, '이 턴으로 되돌리기:'),
+        h('button', { class: 'ghost', onclick: go }, '되돌리기'), h('button', { class: 'ghost', onclick: () => row.replaceChildren(...orig) }, '취소'));
     }
     return row;
   }
@@ -1391,16 +1390,12 @@ export function mountAgentFront(root, transport, opts = {}) {
       case 'session.exit': endText(); tasks.clear(); if (!replaying) renderSide(); if (live) exitNote = push(h('div', { class: 'meta' }, `세션 종료: ${ev.reason}`)); break;
       case 'turn.rewound': {
         endText();
-        if (ev.conversation) { // 코드만 되돌리면 대화는 그대로다 — 벤더 쪽 대화도 남아 있다 (Claude Code 실측 2026-11-03)
-          for (const n of [...col.children, ...(replaying ? [] : older.children)]) if (Number(n.dataset.seq) >= ev.seq) n.remove();
-          if (!replaying) backlog = backlog.filter((b) => b.seq < ev.seq);
-          outlineCut(ev.seq, e.seq);
-          hist.cut(ev.seq, e.seq);
-          for (const [k, sc] of subs) if (!sc.col.isConnected) subs.delete(k);
-          for (const [k, t] of tasks) if (!t.card.isConnected) tasks.delete(k);
-        }
-        // 답변 되돌리기는 화면에서 보이므로 안내가 없다. 파일 되돌리기만 결과를 남긴다 (사용자 2026-09-30)
-        if (ev.files) push(h('div', { class: 'notice' }, `되돌림 · 파일${ev.filesChanged?.length ? ` ${ev.filesChanged.length}개` : ''}`));
+        for (const n of [...col.children, ...(replaying ? [] : older.children)]) if (Number(n.dataset.seq) >= ev.seq) n.remove();
+        if (!replaying) backlog = backlog.filter((b) => b.seq < ev.seq);
+        outlineCut(ev.seq, e.seq);
+        hist.cut(ev.seq, e.seq);
+        for (const [k, sc] of subs) if (!sc.col.isConnected) subs.delete(k);
+        for (const [k, t] of tasks) if (!t.card.isConnected) tasks.delete(k);
         break;
       }
     }
@@ -1979,7 +1974,7 @@ export function mountAgentFront(root, transport, opts = {}) {
       if (k === 'session.exit') exited = true; else if (k !== 'session.state' && k !== 'error') exited = false;
       if (k === 'error' && exited) continue;
       // 되돌린 턴은 미리 뺀다. 끝 이벤트는 화면을 안 만들고 앞 카드를 갱신하므로 남긴다 (되살아난 승인 카드가 대기로 남았다)
-      if (k === 'turn.rewound' && e.ev.conversation) { const keep = evs.filter((x) => x.seq < e.ev.seq || x.ev.kind === 'tool.end' || x.ev.kind === 'approval.resolved'); evs.length = 0; evs.push(...keep); }
+      if (k === 'turn.rewound') { const keep = evs.filter((x) => x.seq < e.ev.seq || x.ev.kind === 'tool.end' || x.ev.kind === 'approval.resolved'); evs.length = 0; evs.push(...keep); }
       if ((k === 'text.delta' || k === 'thinking.delta') && last?.ev.kind === k && last.ev.parent === e.ev.parent) { evs[evs.length - 1] = { ...e, ev: { ...e.ev, text: last.ev.text + e.ev.text } }; continue; }
       evs.push(e);
     }

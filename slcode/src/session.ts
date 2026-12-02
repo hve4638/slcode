@@ -6,7 +6,7 @@ import { captureOriginal, captureSystem, type Capture, type SystemCapture } from
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { AgentCommandEvent, AgentHookEvent, ApprovalDecision, ApprovalRequest, Attachment, CoreEvent, RewindPreview, Usage, Limits, LimitWindow, McpStatus } from './protocol.js';
+import type { AgentCommandEvent, AgentHookEvent, ApprovalDecision, ApprovalRequest, Attachment, CoreEvent, Usage, Limits, LimitWindow, McpStatus } from './protocol.js';
 import { EventLog, unrewound } from './eventLog.js';
 import { AgentSession, CLAUDE_EFFORTS, effortMisfit, type ApproveOpts, type Command, type ModelsResult, type VendorSources } from './base.js';
 import { originOf } from './preview.js';
@@ -141,7 +141,7 @@ export class ClaudeSession extends AgentSession {
   private variants = new Map<string, Promise<SystemCapture>>();
   private running: Promise<void> = Promise.resolve();
   private restarting = false;
-  /** 대화 되돌리기의 뒤에서 도는 재기동 — 옛 프로세스가 내려가고 새 run 이 뜨면 풀린다. 벤더에 묻는 rewind·rewindPreview·reopen·interrupt 가 기다린다 */
+  /** 대화 되돌리기의 뒤에서 도는 재기동 — 옛 프로세스가 내려가고 새 run 이 뜨면 풀린다. 벤더에 묻는 rewind·reopen·interrupt 가 기다린다 */
   private restart: Promise<void> = Promise.resolve();
   /** 대화 되돌리기: 다음 run 의 resumeSessionAt */
   private resumeAt: string | null = null;
@@ -309,61 +309,33 @@ export class ClaudeSession extends AgentSession {
     this.pending.clear();
   }
 
-  /** 턴 되돌리기 — seq 의 turn.start 부터 버린다. files 는 SDK rewindFiles(그 턴의 사용자 메시지 uuid), conversation 은 벤더 세션을 앞 턴의 마지막 uuid 에서 다시 연다(첫 턴이면 새 벤더 세션) */
-  async rewind(seq: number, conversation: boolean, files: boolean): Promise<string[] | null> {
+  /** 턴 되돌리기 — seq 의 turn.start 부터 버리고 벤더 세션을 앞 턴의 마지막 uuid 에서 다시 연다(첫 턴이면 새 벤더 세션). 파일은 되돌리지 않는다 — 벤더 체크포인트는 Bash·하위 에이전트 편집을 담지 않아 코드가 일부만 돌아갔다 (사용자 2026-12-02, ticket slcode-rewind-file-notice) */
+  async rewind(seq: number): Promise<void> {
     await this.restart;
     if (this.state !== 'idle') throw new Error('rewind needs an idle session');
     // 되돌림을 반영한 로그 — 앞선 turn.rewound 가 버린 턴은 벤더 쪽에도 없으므로 유지 지점 후보에서 뺀다 (2026-09-27 실측: 버린 턴의 uuid 로 다시 열면 No message found)
     const evs = unrewound(this.log.since(0));
     const i = evs.findIndex((e) => e.seq === seq && e.ev.kind === 'turn.start');
     if (i < 0) throw new Error(`no turn at seq ${seq}`);
-    const end = evs.slice(i).find((e) => e.ev.kind === 'turn.end')?.ev as Extract<CoreEvent, { kind: 'turn.end' }> | undefined;
     // 유지 지점: 앞 턴의 끝, 또는 가져온 표지(slcode import) — 표지는 가져온 턴들 뒤에 서고 uuid 는 그때 벤더 쪽 마지막 항목이다. 대상보다 앞의 것만 본다
     const prev = evs.slice(0, i).reverse().find((e) => e.ev.kind === 'turn.end' || e.ev.kind === 'session.imported')?.ev as Extract<CoreEvent, { kind: 'turn.end' | 'session.imported' }> | undefined;
-    let filesChanged: string[] | null = null;
-    if (files) {
-      if (!end?.userUuid || !this.q) throw new Error('no checkpoint for that turn');
-      const r = await this.q.rewindFiles(end.userUuid);
-      if (!r.canRewind) throw new Error(r.error ?? 'cannot rewind files');
-      filesChanged = r.filesChanged ?? [];
-    }
-    if (conversation) {
-      // 표지에 uuid 가 없으면 새 벤더 세션으로 갈 수밖에 없다 — 가져온 대화가 사라진다
-      if (prev?.kind === 'session.imported' && !prev.uuid) throw new Error('cannot rewind before the imported conversation');
-      this.resumeAt = prev?.uuid ?? null;
-      if (!this.resumeAt) this.log.updateMeta({ vendorSessionId: null });
-      this.lastUuid = this.resumeAt; // 벤더 쪽 마지막 항목은 이제 유지 지점 — 다음 turn.end 가 옛 uuid 를 물지 않게
-      // 재기동은 기다리지 않는다 (ticket slcode-rewind-latency) — 옛 claude 는 stdin 을 닫고 0.5초쯤 뒤에 내려가 기다리면 화면이 그만큼 늦다.
-      // 큐를 먼저 바꾼다 — 옛 생성기의 대기자가 큐에 남아 새 프롬프트를 삼킨다 (2026-09-27 실측). 그사이 보낸 프롬프트는 새 큐에 쌓여 새 프로세스가 받는다.
-      // q 도 먼저 비운다 — 내려가는 옛 프로세스에 제어 요청을 보내지 않게
-      this.input = new AsyncQueue();
-      this.restarting = true;
-      const old = this.q;
-      this.q = null;
-      try { (old as any)?.return?.(); } catch {}
-      // 새 프로세스는 옛 것이 내려간 뒤에 — 옛 claude 가 나가면서 기록 파일에 last-prompt·cost-state 를 쓴다 (2026-11-12 실측). 그사이 닫혔으면 띄우지 않는다
-      this.restart = this.running.then(() => { if (!this.ended) this.running = this.run({ ...this.opts, resume: null }); });
-      this.emit({ kind: 'session.state', state: 'idle' }); // 새 프로세스의 init 은 다음 프롬프트 뒤에 온다 — 보낼 수 있는 상태
-    }
-    this.emit({ kind: 'turn.rewound', seq, conversation, files, filesChanged });
-    return filesChanged;
-  }
-
-  /** 되돌리기 미리 보기 — rewind 와 같은 턴·유지 지점을 보고 파일은 SDK dry-run 으로만 잰다 */
-  async rewindPreview(seq: number): Promise<RewindPreview> {
-    await this.restart;
-    const evs = unrewound(this.log.since(0));
-    const i = evs.findIndex((e) => e.seq === seq && e.ev.kind === 'turn.start');
-    if (i < 0) throw new Error(`no turn at seq ${seq}`);
-    const end = evs.slice(i).find((e) => e.ev.kind === 'turn.end')?.ev as Extract<CoreEvent, { kind: 'turn.end' }> | undefined;
-    const prev = evs.slice(0, i).reverse().find((e) => e.ev.kind === 'turn.end' || e.ev.kind === 'session.imported')?.ev as Extract<CoreEvent, { kind: 'turn.end' | 'session.imported' }> | undefined;
-    const lost = prev?.kind === 'session.imported' && !prev.uuid;
-    let files: RewindPreview['files'] = null;
-    if (end?.userUuid && this.q) {
-      const r = await this.q.rewindFiles(end.userUuid, { dryRun: true });
-      if (r.canRewind) files = { changed: r.filesChanged ?? [], insertions: r.insertions ?? 0, deletions: r.deletions ?? 0 };
-    }
-    return { conversation: !lost, files, ...(lost ? { error: 'cannot rewind before the imported conversation' } : {}) };
+    // 표지에 uuid 가 없으면 새 벤더 세션으로 갈 수밖에 없다 — 가져온 대화가 사라진다
+    if (prev?.kind === 'session.imported' && !prev.uuid) throw new Error('cannot rewind before the imported conversation');
+    this.resumeAt = prev?.uuid ?? null;
+    if (!this.resumeAt) this.log.updateMeta({ vendorSessionId: null });
+    this.lastUuid = this.resumeAt; // 벤더 쪽 마지막 항목은 이제 유지 지점 — 다음 turn.end 가 옛 uuid 를 물지 않게
+    // 재기동은 기다리지 않는다 (ticket slcode-rewind-latency) — 옛 claude 는 stdin 을 닫고 0.5초쯤 뒤에 내려가 기다리면 화면이 그만큼 늦다.
+    // 큐를 먼저 바꾼다 — 옛 생성기의 대기자가 큐에 남아 새 프롬프트를 삼킨다 (2026-09-27 실측). 그사이 보낸 프롬프트는 새 큐에 쌓여 새 프로세스가 받는다.
+    // q 도 먼저 비운다 — 내려가는 옛 프로세스에 제어 요청을 보내지 않게
+    this.input = new AsyncQueue();
+    this.restarting = true;
+    const old = this.q;
+    this.q = null;
+    try { (old as any)?.return?.(); } catch {}
+    // 새 프로세스는 옛 것이 내려간 뒤에 — 옛 claude 가 나가면서 기록 파일에 last-prompt·cost-state 를 쓴다 (2026-11-12 실측). 그사이 닫혔으면 띄우지 않는다
+    this.restart = this.running.then(() => { if (!this.ended) this.running = this.run({ ...this.opts, resume: null }); });
+    this.emit({ kind: 'session.state', state: 'idle' }); // 새 프로세스의 init 은 다음 프롬프트 뒤에 온다 — 보낼 수 있는 상태
+    this.emit({ kind: 'turn.rewound', seq });
   }
 
   /** 벤더 프로세스를 같은 대화로 env 만 바꿔 다시 띄운다 — inspect 토글 (ticket slcode-inspect-proxy). rewind 의 재기동과 같은 길이고, 세션 한정 승인 규칙은 잃는다 */
@@ -527,7 +499,6 @@ export class ClaudeSession extends AgentSession {
       options: {
         ...this.loadOptions(opts),
         includePartialMessages: true,
-        enableFileCheckpointing: true,
         includeHookEvents: true,
         forwardSubagentText: true,      // 서브에이전트의 텍스트·thinking 도 parent_tool_use_id 를 달고 온다 — 작업 카드 안에 중첩해 그린다
         agentProgressSummaries: true,   // task_progress 에 한 줄 진행 요약 (약 30초마다 짧은 포크, 비용은 작다)
@@ -644,7 +615,7 @@ export class ClaudeSession extends AgentSession {
         // 하나씩 꺼내면 합쳐진 턴마다 하나가 남아 core 가 끝없이 턴 중으로 보고 사람 메시지를 대기에 묶어 뒀다 (ticket slcode-queue-while-idle, 2026-12-02)
         const took: string[] = r.user_message_uuids ?? [];
         this.turnUuids = this.turnUuids.filter((u) => !took.includes(u));
-        const base = { costUsd: r.total_cost_usd ?? null, durationMs: r.duration_ms ?? null, usage: usageOf(r.usage), userUuid: r.user_message_uuid ?? null, uuid: this.lastUuid };
+        const base = { costUsd: r.total_cost_usd ?? null, durationMs: r.duration_ms ?? null, usage: usageOf(r.usage), uuid: this.lastUuid };
         const te = this.turnError; this.turnError = null;
         // subtype 은 인증 실패에도 success 다 (is_error true, 2026-10-15 실측) — 성공은 is_error·error 칸이 둘 다 없을 때만
         if (r.subtype === 'success' && !r.is_error && !te) this.emit({ kind: 'turn.end', ok: true, error: null, interrupted: false, ...base }, raw);

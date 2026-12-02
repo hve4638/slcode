@@ -72,7 +72,7 @@ test('claude: 대화 되돌리기는 재기동을 기다리지 않고 돌아오�
 
     // 1. 대화만 — 옛 프로세스가 내려가길(0.5초쯤) 기다리지 않는다
     const t0 = performance.now();
-    await c.request('session.rewind', { id, seq: seqOf('talk three'), conversation: true, files: false });
+    await c.request('session.rewind', { id, seq: seqOf('talk three') });
     const ms = performance.now() - t0;
     assert.ok(ms < 300, `rewind took ${ms.toFixed(0)}ms`);
     assert.ok(evs.some((e) => e.ev.kind === 'turn.rewound'));
@@ -83,12 +83,11 @@ test('claude: 대화 되돌리기는 재기동을 기다리지 않고 돌아오�
     const sent = api.seen.at(-1)!.join('\n');
     assert.ok(sent.includes('talk two') && sent.includes('talk four') && !sent.includes('talk three'), sent);
 
-    // 3. 대화 되돌리기 바로 뒤의 미리 보기·코드 되돌리기 — 재기동이 끝나길 기다려 새 프로세스에 묻는다
-    await c.request('session.rewind', { id, seq: seqOf('talk four'), conversation: true, files: false });
-    const p = await c.request('session.rewindPreview', { id, seq: seqOf('WRITE a.txt one') });
-    assert.deepEqual(p.files?.changed.map((f: string) => path.basename(f)), ['a.txt']);
-    await c.request('session.rewind', { id, seq: seqOf('WRITE a.txt one'), conversation: false, files: true });
-    assert.ok(!fs.existsSync(path.join(work, 'a.txt')), '코드 되돌리기로 a.txt 가 사라진다');
+    // 3. 대화 되돌리기 바로 뒤의 되돌리기 — 재기동이 끝나길 기다린다. 파일은 그대로고 벤더 파일 사본도 남지 않는다 (ticket slcode-rewind-file-notice)
+    await c.request('session.rewind', { id, seq: seqOf('talk four') });
+    await c.request('session.rewind', { id, seq: seqOf('WRITE a.txt one') });
+    assert.ok(fs.existsSync(path.join(work, 'a.txt')), '되돌려도 a.txt 는 남는다');
+    assert.ok(!fs.existsSync(path.join(process.env.HOME!, '.claude', 'file-history')), '파일 체크포인트를 켜지 않는다');
   } finally {
     c.close();
     await h.close();

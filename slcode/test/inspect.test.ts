@@ -17,7 +17,7 @@ const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'slcode-inspect-'));
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** 기록이 끝날 때까지 — 응답이 끝난 뒤 푸는 사본은 비동기 */
 async function until(f: () => boolean, ms = 3000) { const t = Date.now(); while (!f()) { if (Date.now() - t > ms) throw new Error('timed out'); await sleep(10); } }
-const turnEnd = (seq: number, at: number): LoggedEvent => ({ seq, at, ev: { kind: 'turn.end', ok: true, error: null, interrupted: false, costUsd: null, durationMs: null, usage: null, userUuid: null, uuid: null } });
+const turnEnd = (seq: number, at: number): LoggedEvent => ({ seq, at, ev: { kind: 'turn.end', ok: true, error: null, interrupted: false, costUsd: null, durationMs: null, usage: null, uuid: null } });
 
 /** gzip SSE 를 청크 셋으로 나눠 사이에 쉬면서 보내는 업스트림 */
 async function fakeUpstream(seen: { path?: string; auth?: string; body?: string }[]) {

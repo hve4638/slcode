@@ -24,7 +24,7 @@ export const UNITS: Record<string, UnitDef> = {
   'claude.userMd': { spec: 'userMd' },
   'claude.projectMd': { spec: 'projectMd' },
   'claude.builtinSkills': { spec: 'builtinSkills' },
-  // 기능 — 글보다 기능을 켜고 끈다 (사용자 2026-12-01 "일단 다 추가"). 파일 스냅샷(DISABLE_FILE_CHECKPOINTING)은 slcode 턴 되돌리기가 rewindFiles 로 쓰므로 뺀다
+  // 기능 — 글보다 기능을 켜고 끈다 (사용자 2026-12-01 "일단 다 추가"). 파일 스냅샷(DISABLE_FILE_CHECKPOINTING)은 slcode 가 늘 켜지 않으므로 뺀다
   'claude.agent': { tools: ['Agent'] },
   'claude.builtinAgents': { env: 'CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS' },
   'claude.web': { tools: ['WebFetch', 'WebSearch'] },

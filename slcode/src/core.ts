@@ -918,15 +918,10 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     },
     'session.rewind': async (_c, p) => {
       if (typeof p?.seq !== 'number') throw new CoreError(ERR.badRequest, 'seq required');
-      try { return { ok: true, filesChanged: await mine(p.id).rewind(p.seq, !!p.conversation, !!p.files) }; }
+      try { await mine(p.id).rewind(p.seq); return { ok: true }; }
       catch (e) { if (e instanceof CoreError) throw e; throw new CoreError(ERR.badRequest, (e as Error).message); }
     },
     'session.prompts': (_c, p) => promptTurns(mine(p?.id).log.all),
-    'session.rewindPreview': async (_c, p) => {
-      if (typeof p?.seq !== 'number') throw new CoreError(ERR.badRequest, 'seq required');
-      try { return await mine(p.id).rewindPreview(p.seq); }
-      catch (e) { if (e instanceof CoreError) throw e; throw new CoreError(ERR.badRequest, (e as Error).message); }
-    },
     'session.approve': (_c, p) => {
       const s = mine(p?.id);
       if (p.decision !== 'allow' && p.decision !== 'deny') throw new CoreError(ERR.badRequest, 'decision allow|deny');
