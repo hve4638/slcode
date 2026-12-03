@@ -543,6 +543,11 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   const draftFile = path.join(logFile.dir, DRAFT_FILE);
   let draft = '';
   try { draft = fs.readFileSync(draftFile, 'utf8'); fs.unlinkSync(draftFile); } catch {}
+  /** 질문의 고른 것(session.approve·interrupt 의 answers) — 질문별 글 목록이 아니면 bad_request */
+  const answersOf = (a: unknown): string[][] => {
+    if (!Array.isArray(a) || !a.every((q) => Array.isArray(q) && q.every((x) => typeof x === 'string'))) throw new CoreError(ERR.badRequest, 'answers must be a list of string lists, one per question');
+    return a;
+  };
   const mine = (id: unknown) => { if (id !== sid) throw new CoreError(ERR.badRequest, `this process serves session ${sid} only`); return session; };
   const webs = () => [...conns].flatMap((c) => (c.web ? [c.web] : []));
   type Handler<K extends MethodName> = (conn: Conn, params: Methods[K]['params']) => Promise<Methods[K]['result']> | Methods[K]['result'];
@@ -716,6 +721,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     // 대기 항목은 거둬 입력창으로 (사용자 결정 2026-11-08). 중단으로 idle 이 되면 drainWaiting 이 바로 보내므로 먼저 거둔다
     'session.interrupt': async (_c, p) => {
       const s = mine(p?.id);
+      for (const [requestId, a] of Object.entries(p?.answers ?? {})) s.noteAnswers(requestId, answersOf(a));
       const rest = waiting.splice(0);
       await s.interrupt();
       giveBack(rest);
@@ -946,6 +952,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     'session.approve': (_c, p) => {
       const s = mine(p?.id);
       if (p.decision !== 'allow' && p.decision !== 'deny') throw new CoreError(ERR.badRequest, 'decision allow|deny');
+      if (p.answers !== undefined) s.noteAnswers(p.requestId, answersOf(p.answers));
       const ok = s.approve(p.requestId, p.decision, { remember: p.remember, updatedInput: p.updatedInput, message: p.message, interrupt: p.interrupt === true });
       // 거절해 턴을 끝내면 Stop 처럼 대기 항목을 입력창으로 — 끝난 턴의 idle 은 벤더에서 나중에 오니 drainWaiting 보다 먼저다
       if (ok && p.decision === 'deny' && p.interrupt === true) giveBack(waiting.splice(0));

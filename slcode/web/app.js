@@ -1341,7 +1341,7 @@ export function mountAgentFront(root, transport, opts = {}) {
         break;
       }
       case 'approval.requested': endText(); renderCard(ev); break;
-      case 'approval.resolved': resolveCard(ev.requestId, ev.decision); break;
+      case 'approval.resolved': resolveCard(ev.requestId, ev.decision, ev.answers); break;
       case 'turn.end': {
         endText(); main.inTurn = false;
         if (live) { tally(ev); loadStatus(); loadPlugins(); } // 기록의 턴은 replayHistory 가 센다 — 열 때 턴마다 status 를 부르지 않게
@@ -1421,6 +1421,7 @@ export function mountAgentFront(root, transport, opts = {}) {
     const card = h('div', { class: isQ ? 'card ask' : 'card' }, !isQ || from ? h('div', { class: 'head' }, isQ ? null : h('span', {}, toolLabel(req.name)), from) : null);
     if (isQ) buildQuestion(card, req); else buildApproval(card, req);
     cards.set(req.requestId, card);
+    card._req = req; card._who = parentCard ? `${parentCard._agent ?? 'Agent'} · ` : '';
     const mark = push(h('div', { class: `mark pending${isQ ? ' ask' : ''}`, onclick: () => showDock(card) }, h('span', { class: 'kind' }, isQ ? '질문' : '승인'), h('span', { class: 'what' }, `${parentCard ? `${parentCard._agent ?? 'Agent'} · ` : ''}${isQ ? `${req.input?.questions?.length ?? 1}개` : `${toolLabel(req.name)} ${toolArg(req.name, req.input)}`}`), h('span', { class: 'res' })));
     card._mark = mark;
     if (replaying) return card;
@@ -1457,20 +1458,24 @@ export function mountAgentFront(root, transport, opts = {}) {
   }
   // 질문 카드 — Claude Code TUI 를 따른다 (사용자 2026-09-28): 질문마다 탭, 마지막 탭은 제출(답변 검토), 'Chat about this' 는 선택지 목록 맨 아래 구분선 밑 항목 (사용자 2026-11-08).
   // 질문이 하나면 탭 없이 헤더 칩만, 단일 선택은 고르는 즉시 제출.
-  function buildQuestion(card, req) {
+  // answers 를 주면 읽기 전용 — 닫힌 질문 줄을 눌러 그 아래에 펼치는 같은 꼴의 카드, 고른 것(approval.resolved answers)이 골라져 있다 (ticket slcode-ask-card-compact, 사용자 2026-12-04)
+  function buildQuestion(card, req, answers) {
     const qs = req.input?.questions ?? [];
-    const state = qs.map(() => ({ picked: new Set(), other: '', otherSet: false, cur: 0 })); // otherSet — 단일 선택에서 직접 입력을 Enter 로 확정했다
+    const ro = answers !== undefined;
+    // otherSet — 단일 선택에서 직접 입력을 Enter 로 확정했다. 고른 것 중 선택지 label 이 아닌 것은 직접 입력
+    const state = qs.map((q, qi) => { const a = answers?.[qi] ?? [], labels = new Set((q.options ?? []).map((o) => o.label)); return { picked: new Set(a.filter((x) => labels.has(x))), other: a.filter((x) => !labels.has(x)).join(', '), otherSet: false, cur: 0 }; });
     const answerOf = (qi) => { const a = [...state[qi].picked]; if (state[qi].other.trim()) a.push(state[qi].other.trim()); return a; };
+    const picks = () => qs.map((_, qi) => answerOf(qi)); // 닫힐 때 core 에 넘겨 approval.resolved 에 남긴다 — 답변·채팅으로·취소 모두
     const multi = qs.length > 1;
     let tab = 0; // 0..qs.length-1 질문, qs.length = 제출
     const done = () => { card.classList.remove('live'); };
     const send = () => {
       const answers = {};
       qs.forEach((q, qi) => { answers[q.question] = answerOf(qi).join(', '); });
-      rpc('session.approve', { id: current, requestId: req.requestId, decision: 'allow', updatedInput: { ...req.input, answers } }); done();
+      rpc('session.approve', { id: current, requestId: req.requestId, decision: 'allow', updatedInput: { ...req.input, answers }, answers: picks() }); done();
     };
     // Esc — Claude Code 의 cancel: 질문을 닫고 턴을 끝낸다. 대기는 cancelled('취소됨'), 모델이 받는 글은 각 벤더의 중단 기록과 같다 (ticket slcode-question-esc-chat, 실측 2026-11-08)
-    const cancel = () => { rpc('session.interrupt', { id: current }); done(); };
+    const cancel = () => { rpc('session.interrupt', { id: current, answers: { [req.requestId]: picks() } }); done(); };
     // 'Chat about this' — Claude Code 와 같은 피드백으로 deny 한다 (cli 2.1.319 Oht): 모델이 무엇을 명확히 할지 먼저 묻고 기다린다. 거절 앞말은 Claude 어댑터가 붙인다
     const chat = () => {
       if (card.classList.contains('resolved')) return;
@@ -1478,10 +1483,15 @@ export function mountAgentFront(root, transport, opts = {}) {
       const told = (q, qi) => { const st = state[qi]; return q.multiSelect ? answerOf(qi).join(', ') : st.otherSet && st.other.trim() ? st.other.trim() : [...st.picked][0] ?? ''; };
       const asked = qs.map((q, qi) => `- "${q.question}"\n  ${told(q, qi) ? `Answer: ${told(q, qi)}` : '(No answer provided)'}`).join('\n');
       const message = `The user wants to clarify these questions.\n    This means they may have additional information, context or questions for you.\n    Take their response into account and then reformulate the questions if appropriate.\n    Start by asking them what they would like to clarify.\n\n    Questions asked:\n${asked}`;
-      rpc('session.approve', { id: current, requestId: req.requestId, decision: 'deny', message }); done();
+      rpc('session.approve', { id: current, requestId: req.requestId, decision: 'deny', message, answers: picks() }); done();
     };
     const strip = h('div', { class: 'tabs' });
     const panel = h('div', { class: 'panel' });
+    // 접기 (ticket slcode-ask-card-compact, 사용자 2026-12-04 F1안) — 접으면 지금 탭의 한 줄만 남고 입력창은 숨은 채다. 키는 계속 카드로 와서 펼친다, 한 줄을 눌러도 펼친다
+    const fline = h('div', { class: 'fline' });
+    const fold = h('button', { class: 'fold', tabindex: -1, title: '접기', 'aria-label': '접기', onclick: (e) => { e.stopPropagation(); setFold(!card.classList.contains('folded')); } }, icon('chevron'));
+    const setFold = (on) => { card.classList.toggle('folded', on); fold.title = on ? '펼치기' : '접기'; fold.setAttribute('aria-label', fold.title); card.focus({ preventScroll: true }); };
+    card.addEventListener('click', () => { if (card.classList.contains('folded')) setFold(false); });
     const show = (i) => { tab = Math.max(0, Math.min(i, multi ? qs.length : 0)); draw(); };
     let items = []; // 현재 패널에서 ↑↓ 로 오가는 것들 — 선택지 label 들 + 직접 입력 + Chat about this
     function draw() {
@@ -1492,21 +1502,23 @@ export function mountAgentFront(root, transport, opts = {}) {
       } else if (qs[0]?.header) strip.append(h('span', { class: 'tab on' }, qs[0].header));
       panel.innerHTML = '';
       if (tab < qs.length) panel.append(questionPane(tab)); else { items = []; panel.append(reviewPane()); }
-      if (document.activeElement !== card && !panel.contains(document.activeElement)) card.focus({ preventScroll: true });
+      const q = qs[tab];
+      fline.replaceChildren(...[h('span', { class: 'k' }, '질문'), q?.header ? h('span', { class: 'tab on' }, q.header) : null, h('span', { class: 't' }, q ? q.question : '답변 검토'), multi ? h('span', { class: 'n' }, q ? `${tab + 1}/${qs.length}` : '제출') : null].filter(Boolean)); // replaceChildren 은 null 을 글자로 넣는다
+      if (!ro && document.activeElement !== card && !panel.contains(document.activeElement)) card.focus({ preventScroll: true });
     }
     const mark = (qi) => items.forEach((el, i) => el.classList.toggle('cur', i === state[qi].cur));
     function questionPane(qi) {
       const q = qs[qi], st = state[qi];
       const name = `q${req.requestId}-${qi}`;
       const opts = (q.options ?? []).map((o, oi) => {
-        const inp = h('input', { type: q.multiSelect ? 'checkbox' : 'radio', name, value: o.label, tabindex: -1, checked: st.picked.has(o.label) ? '' : null });
+        const inp = h('input', { type: q.multiSelect ? 'checkbox' : 'radio', name: ro ? `${name}-ro` : name, value: o.label, tabindex: -1, checked: st.picked.has(o.label) ? '' : null, disabled: ro ? '' : null });
         inp.onchange = () => {
           if (q.multiSelect) { if (inp.checked) st.picked.add(o.label); else st.picked.delete(o.label); }
           else { st.picked = new Set([o.label]); st.otherSet = false; if (!multi) return send(); show(qi + 1); }
         };
         return h('label', {}, inp, h('span', { class: 'n' }, `${oi + 1}.`), h('span', {}, h('div', {}, o.label), o.description ? h('div', { class: 'd' }, o.description) : null));
       });
-      const other = h('input', { type: 'text', placeholder: '직접 입력', value: st.other });
+      const other = h('input', { type: 'text', placeholder: '직접 입력', value: st.other, disabled: ro ? '' : null });
       other.oninput = () => { st.other = other.value; };
       other.onkeydown = (e) => {
         if (e.key === 'Escape' || (e.key === 'ArrowUp' && !other.value)) { e.preventDefault(); card.focus(); }
@@ -1524,18 +1536,23 @@ export function mountAgentFront(root, transport, opts = {}) {
     }
     function reviewPane() {
       const missing = qs.filter((_, qi) => !answerOf(qi).length).length;
+      // 머리말 | 답 두 칸 표, 줄을 누르면 그 질문 탭, 질문 글은 올리면 (ticket slcode-ask-card-compact, 사용자 2026-12-04 R1안)
       return h('div', { class: 'review' },
-        h('div', { class: 'qt' }, '답변 검토'),
-        missing ? h('div', { class: 'warn' }, `답하지 않은 질문 ${missing}개`) : null,
-        h('ul', {}, ...qs.map((q, qi) => h('li', {}, h('div', {}, q.question), h('div', { class: answerOf(qi).length ? 'a' : 'a none' }, answerOf(qi).join(', ') || '—')))),
-        h('div', { class: 'btns' }, h('button', { class: 'primary', onclick: send }, '제출'), h('button', { onclick: () => show(0) }, '처음')),
+        h('div', { class: 'rows' }, ...qs.flatMap((q, qi) => {
+          const a = answerOf(qi).join(', ');
+          return [h('div', { class: 'hd', title: q.question, onclick: () => show(qi) }, q.header || `질문 ${qi + 1}`), h('div', { class: a ? 'a' : 'a none', title: q.question, onclick: () => show(qi) }, a || '답하지 않음')];
+        })),
+        h('div', { class: 'foot' }, missing ? h('span', { class: 'warn' }, `답하지 않은 질문 ${missing}개`) : null,
+          h('div', { class: 'btns' }, h('button', { onclick: () => show(0) }, '처음'), h('button', { class: 'primary', onclick: send }, '제출'))),
       );
     }
+    if (ro) { card.classList.add('ro'); draw(); card.append(strip, panel); return; }
     // 키보드 — 카드 자체에 포커스가 있을 때: ←→ 탭, ↑↓ 선택지, Enter 고르기·제출(Chat about this 면 채팅으로), Esc 질문 취소·턴 종료 (TUI 와 같게)
     card.tabIndex = 0; card.classList.add('live');
     card.onkeydown = (e) => {
       if (e.target !== card) return;
       const k = e.key;
+      if (card.classList.contains('folded') && k !== 'Escape' && k !== 'Tab') { setFold(false); if (k.length !== 1) return void e.preventDefault(); } // 글자는 펼친 뒤 아래에서 직접 입력으로
       if (k === 'ArrowLeft' || k === 'ArrowRight') { if (multi) show(tab + (k === 'ArrowRight' ? 1 : -1)); }
       else if (k === 'ArrowUp' || k === 'ArrowDown') { if (tab < qs.length && items.length) { const st = state[tab]; st.cur = Math.max(0, Math.min(items.length - 1, st.cur + (k === 'ArrowDown' ? 1 : -1))); mark(tab); items[st.cur].scrollIntoView({ block: 'nearest' }); } }
       else if (k === 'Enter') { if (tab >= qs.length) return void send(); const el = items[state[tab].cur]; if (!el) return; if (el.tagName === 'LABEL') { const inp = el.querySelector('input'); if (inp.type === 'checkbox') inp.checked = !inp.checked; else inp.checked = true; inp.dispatchEvent(new Event('change')); } else if (el.tagName === 'INPUT') el.focus(); else el.click(); }
@@ -1546,18 +1563,30 @@ export function mountAgentFront(root, transport, opts = {}) {
       e.preventDefault();
     };
     draw();
-    card.append(strip, panel);
+    card.append(fold, fline, strip, panel);
   }
-  function resolveCard(requestId, decision) {
+  function resolveCard(requestId, decision, answers) {
     const card = cards.get(requestId);
     if (!card) return;
     card.classList.add('resolved'); card.classList.remove('live'); card.removeAttribute('tabindex');
     card.querySelector('.btns')?.remove();
     card.querySelectorAll('input').forEach((i) => (i.disabled = true));
     const res = (card.classList.contains('ask') ? { allow: '답변함', deny: '채팅으로', cancelled: '취소됨' } : { allow: '허용됨', deny: '거절됨', cancelled: '취소됨' })[decision] ?? decision;
-    if (card._mark) { card._mark.classList.remove('pending'); card._mark.classList.add(decision); card._mark.querySelector('.res').textContent = res; card._mark.onclick = null; }
+    if (card._mark) { card._mark.classList.remove('pending'); card._mark.classList.add(decision); card._mark.querySelector('.res').textContent = res; card._mark.onclick = null; if (card.classList.contains('ask')) askDone(card, answers); }
     if (dock.contains(card)) showDock();
     renderSide();
+  }
+
+  // 닫힌 질문 줄 — 고른 것을 줄 안에 '머리말 답 · …' 로 적고(넘치면 …), 누르면 그 아래에 같은 꼴의 읽기 전용 질문 카드 (ticket slcode-ask-card-compact, 사용자 2026-12-04)
+  function askDone(card, answers) {
+    const m = card._mark, qs = card._req.input?.questions ?? [], what = m.querySelector('.what');
+    if (answers?.some((a) => a.length)) { what.classList.add('ans'); what.replaceChildren(...[card._who, ...qs.flatMap((q, qi) => [qi ? ' · ' : '', h('b', {}, q.header || `질문 ${qi + 1}`), ` ${answers[qi]?.length ? answers[qi].join(', ') : '답하지 않음'}`])].filter(Boolean)); }
+    m.classList.add('done'); m.append(icon('chevron'));
+    let ro = null;
+    m.onclick = () => {
+      if (!ro) { ro = h('div', { class: 'card ask' }); buildQuestion(ro, card._req, answers ?? []); m.after(ro); } else ro.hidden = !ro.hidden;
+      m.classList.toggle('open', !ro.hidden);
+    };
   }
 
   const fmtReset = (iso) => { // 남은 기간 — claude 상태줄과 같은 꼴 (55m · 4h55m · 2d10h)

@@ -121,8 +121,13 @@ export abstract class AgentSession {
   mute() { this.muted = true; }
   private muted = false;
 
+  /** 질문의 고른 것 — 화면이 approve·interrupt 와 함께 넘기면 그 요청의 approval.resolved 에 싣는다. 벤더 어댑터마다 따로 싣지 않으려고 emit 한 곳에서 (ticket slcode-ask-card-compact) */
+  private answers = new Map<string, string[][]>();
+  noteAnswers(requestId: string, answers: string[][]) { this.answers.set(requestId, answers); }
+
   protected emit(ev: CoreEvent, raw?: unknown) {
     if (this.muted) return;
+    if (ev.kind === 'approval.resolved' && this.answers.has(ev.requestId)) { const answers = this.answers.get(ev.requestId)!; this.answers.delete(ev.requestId); ev = { ...ev, answers }; }
     if (ev.kind === 'session.state') this.state = ev.state;
     if (this.rawOn && raw !== undefined) ev = { ...ev, raw };
     const e: LoggedEvent = { seq: ++this.seq, at: Date.now(), ev };

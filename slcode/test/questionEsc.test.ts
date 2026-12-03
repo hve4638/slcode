@@ -117,7 +117,10 @@ test('claude: 질문 Chat 은 TUI 와 같은 피드백 거절로 턴이 이어�
     let q = await req;
     const feedback = CLARIFY('- "Which color do you prefer?"\n  Answer: Red\n- "Which size?"\n  (No answer provided)');
     let end = s.next((e) => e.kind === 'turn.end', 'Chat 턴 끝');
-    await s.c.request('session.approve', { id: s.id, requestId: q.requestId, decision: 'deny', message: feedback });
+    // 화면이 넘긴 고른 것은 approval.resolved 에 남는다 — 닫힌 질문 줄이 다시 열어도 보여 준다 (ticket slcode-ask-card-compact)
+    const chatted = s.next((e) => e.kind === 'approval.resolved', 'Chat 해소');
+    await s.c.request('session.approve', { id: s.id, requestId: q.requestId, decision: 'deny', message: feedback, answers: [['Red'], []] });
+    assert.deepEqual((await chatted).answers, [['Red'], []]);
     assert.equal((await end).interrupted, false, 'Chat 은 턴을 끊지 않는다 — 모델이 이어서 답한다');
     let r = resultOf(api.convos, q.toolUseId)!;
     assert.equal(r.content, WITH_FEEDBACK + feedback);
@@ -132,8 +135,10 @@ test('claude: 질문 Chat 은 TUI 와 같은 피드백 거절로 턴이 이어�
     const resolved = s.next((e) => e.kind === 'approval.resolved', 'Esc 해소');
     end = s.next((e) => e.kind === 'turn.end', 'Esc 턴 끝');
     const asked = api.convos.length;
-    await s.c.request('session.interrupt', { id: s.id });
-    assert.equal((await resolved).decision, 'cancelled');
+    await s.c.request('session.interrupt', { id: s.id, answers: { [q.requestId]: [['Blue', '직접 쓴 답'], []] } });
+    const cancelled = await resolved;
+    assert.equal(cancelled.decision, 'cancelled');
+    assert.deepEqual(cancelled.answers, [['Blue', '직접 쓴 답'], []], '취소해도 그때까지 고른 것이 남는다');
     assert.equal((await end).interrupted, true);
     assert.equal(api.convos.length, asked, 'Esc 뒤에 모델을 다시 부르지 않는다');
     end = s.next((e) => e.kind === 'turn.end', '다음 턴');

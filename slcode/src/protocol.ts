@@ -217,7 +217,8 @@ export type CoreEventBody =
   | { kind: 'tool.end'; toolUseId: string; ok: boolean; summary: string; parent?: string }
   | TaskEvent
   | ({ kind: 'approval.requested' } & ApprovalRequest)
-  | { kind: 'approval.resolved'; requestId: string; decision: ResolvedDecision }
+  /** answers — 질문(AskUserQuestion)에서 사용자가 고른 것, 질문 순서대로 고른 선택지 label 과 직접 입력 글. 답변·채팅으로·취소 모두 그때까지 고른 것이고, 화면이 넘기지 않았으면 없다 (ticket slcode-ask-card-compact, 사용자 2026-12-04) */
+  | { kind: 'approval.resolved'; requestId: string; decision: ResolvedDecision; answers?: string[][] }
   | { kind: 'turn.end'; ok: boolean; error: string | null; interrupted: boolean; costUsd: number | null; durationMs: number | null; usage: Usage | null;
       /** 실패의 벤더 중립 분류 — 'auth' 는 그 머신에 로그인이 없거나 풀린 것 (웹이 로그인 안내를 붙인다). 그 밖의 실패·옛 세션은 null 또는 없음 */
       errorKind?: 'auth' | null;
@@ -328,7 +329,8 @@ export type Methods = {
    *  provider 를 주면 그 프로바이더의 model 로 (vendor 는 그 프로바이더의 엔진), 주지 않거나 null 이면 공식 계정 (ticket slcode-custom-provider) */
   'session.setVendor': { params: { id: string; vendor: Vendor; provider?: string | null; model?: string }; result: { ok: true } };
   /** 진행 턴 중단 — 대기 항목(session.queue)도 거둬 session.restored 로 화면 입력창에 돌려준다 (ticket slcode-queued-message-bubble) */
-  'session.interrupt': { params: { id: string }; result: { ok: true } };
+  /** answers — 이 중단으로 취소되는 질문의 고른 것 (requestId → 질문별 답), approval.resolved 에 실린다 */
+  'session.interrupt': { params: { id: string; answers?: Record<string, string[][]> }; result: { ok: true } };
   /** 대기 항목 하나를 빼서 그 글·첨부를 돌려준다 — 화면이 입력창에 넣는다. 이미 처리되기 시작했으면 bad_request */
   'session.unqueue': { params: { id: string; item: string }; result: { text: string; attachments: Attachment[] } };
   /** 권한 모드 전환 — 즉시 적용, meta 에 남아 --resume 뒤에도 유지. 현재 값은 SessionInfo.permissionMode (session.changed 로 갱신) */
@@ -383,7 +385,7 @@ export type Methods = {
   /** 웹 입력창 history·Esc 두 번 되돌리기 창의 목록 (ticket slcode-input-history-arrows, slcode-rewind-esc-picker) */
   'session.prompts': { params: { id: string }; result: PromptTurn[] };
   /** remember 는 벤더 제안 규칙을 세션 한정으로 기억 (영구 설정 파일에 쓰지 않는다). AskUserQuestion 은 updatedInput.answers */
-  'session.approve': { params: { id: string; requestId: string; decision: ApprovalDecision; remember?: boolean; updatedInput?: Record<string, unknown>; message?: string; interrupt?: boolean }; result: { ok: boolean } };
+  'session.approve': { params: { id: string; requestId: string; decision: ApprovalDecision; remember?: boolean; updatedInput?: Record<string, unknown>; message?: string; interrupt?: boolean; answers?: string[][] }; result: { ok: boolean } };
   /** 대기 승인 cancel 뒤 벤더 프로세스 종료 — 프로세스도 내려간다 (Ctrl-C 와 같다). 로그는 남는다 */
   'session.close': { params: { id: string }; result: { ok: true } };
   'session.rename': { params: { id: string; title: string | null }; result: { ok: true } };
