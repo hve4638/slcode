@@ -232,6 +232,34 @@ test('--stdio: 첫 줄은 hello JSON, 그 뒤 stdin 의 JSON 줄은 요청·stdo
   assert.equal(await a.exit, 0);
 });
 
+test('SLCODE_ISOLATE=1 이면 --stdio 가 물려받은 SUPERLITE_SERVICE_WEB 을 열지 않는다 — 그 주소의 소켓(띄운 slcode 세션의 카드 웹)을 unlink 하고 가로채지 않는다 (ticket slcode-isolate-service-web)', async (t) => {
+  const net = await import('node:net');
+  const dir = tmp('slcode-cli-');
+  const svc = path.join(dir, 'svc.sock');
+  const fake = net.createServer((c) => c.end('fake'));
+  await new Promise<void>((r) => fake.listen(svc, r));
+  t.after(() => fake.close());
+  /** svc 에 HTTP 요청을 보내 받은 첫 응답 — 가짜는 'fake', slcode 서비스 웹이면 HTTP 응답 */
+  const reach = () => new Promise<string>((resolve, reject) => {
+    const c = net.connect(svc, () => c.write('GET / HTTP/1.0\r\n\r\n'));
+    let b = ''; c.setEncoding('utf8'); c.on('data', (d: string) => (b += d)); c.on('end', () => resolve(b)); c.on('error', reject);
+  });
+  const env = { SUPERLITE_SERVICE_WEB: svc }; // SLCODE_ISOLATE=1 은 test-env 가 켠다
+  const a = start(dir, ['new', tmp('slcode-work-'), '--no-web', '--stdio'], env); // 꺼진 세션을 띄우는 길 (serve)
+  t.after(() => { if (a.child.exitCode === null) a.child.kill('SIGINT'); });
+  const { id } = JSON.parse(await a.out);
+  const px = start(dir, ['resume', id, '--stdio'], env); // 살아 있는 세션에 붙는 길 (attachStdio)
+  await px.out;
+  assert.equal(await reach(), 'fake');
+  px.child.stdin!.end(); assert.equal(await px.exit, 0);
+  assert.equal(await reach(), 'fake', '끝날 때도 그 주소를 지우지 않는다');
+  // 격리하지 않으면 지금처럼 그 주소에 서비스 웹을 연다 (superlite 데몬이 띄운 카드 서비스)
+  const own = start(dir, ['resume', id, '--stdio'], { ...env, SLCODE_ISOLATE: '0' });
+  await own.out;
+  assert.match(await reach(), /^HTTP\/1\.1 200/);
+  own.child.stdin!.end(); assert.equal(await own.exit, 0);
+});
+
 test('resume·continue (superlite 밖): 살아 있는 세션은 웹 주소, continue 는 살아 있는 세션을 빼고 최근 꺼진 세션, id 없는 resume 은 꺼진 순서 목록', async (t) => {
   const dir = tmp('slcode-cli-');
   const work = fs.realpathSync(tmp('slcode-work-'));

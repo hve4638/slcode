@@ -187,7 +187,7 @@ flow 절차 (세션 안의 에이전트가 친다 — Claude 세션은 같은 �
   start-call <method> [<json>]   superlite 카드 시작 화면의 요청 (plugins.list|check|set|export|add|update, prompt.list|create|remove|get|fetch|save [--cwd F], profile.list|add|set|remove|rename, provider.list|save|remove|models|keySave|keyRemove, 플러그인이 쓴다)
   discard <s>                    시작 화면에서 연 빈 세션(첫 메시지 전)을 닫고 지운다 — 카드의 '시작 화면으로' (플러그인이 쓴다, new --from-start 로 연 세션)
 공통: --dir D (SLCODE_DIR 대체), --help, --version [--json] (--json 이면 {"version","build"} — build 는 dist/cli.js 의 mtime)
-env SLCODE_ISOLATE=1: superlite 터미널 안이어도 밖처럼 — 카드를 열지 않는다 (new·resume·continue·import·slcode·team new). 시험·데모용, 하위 프로세스에도 넘어간다`;
+env SLCODE_ISOLATE=1: superlite 터미널 안이어도 밖처럼 — 카드를 열지 않는다 (new·resume·continue·import·slcode·team new), --stdio 는 물려받은 서비스 웹 소켓(SUPERLITE_SERVICE_WEB)을 열지 않는다. 시험·데모용, 하위 프로세스에도 넘어간다`;
 
 /** 카드 서비스(--stdio)의 stderr 는 tmux pane 으로만 가 카드에 닿지 않는다 — hello 전에 오류로 끝나면 마지막 오류를 stdout 프레임 {"fatal"} 로도 낸다 (ticket slcode-sidebar-new-stuck) */
 let lastError = '', helloSent = false;
@@ -662,7 +662,7 @@ async function serve(opts: { cwd: string; resume?: string }) {
       dir: flags.dir, ...opts, title: flags.title, raw: flags.raw, inspect, noTeam, permissionMode: flags.mode, model: flags.model, effort: flags.effort, profile: flags.profile, env: newEnv(), params: newParams(), prompt: firstPrompt, vendor: flags.vendor === 'codex' || flags.vendor === 'antigravity' ? flags.vendor : 'claude',
       fromStart: flags['from-start'], web: !flags['no-web'], host: flags.host, port: flags.port ? Number(flags.port) : undefined, stdio: flags.stdio, log: err,
       // superlite 서비스(serviceStart web)면 데몬이 정한 웹 소켓 주소 (ticket plugin-service-web)
-      webSock: flags.stdio ? process.env.SUPERLITE_SERVICE_WEB || undefined : undefined,
+      webSock: flags.stdio ? serviceWeb() : undefined,
     });
     const bye = () => { err(`session ${h.session.id} closed. To continue: slcode resume ${h.session.id}`); process.exit(0); };
     const stop = () => void h.close('signal').then(bye);
@@ -713,6 +713,9 @@ async function startWeb(cwd: string) {
 /** superlite 터미널 안인가 — SLCODE_ISOLATE=1 이면 밖으로 친다: 시험·데모가 사용자 superlite 에 카드를 열지 않게. 하위 프로세스(시험이 띄운 팀원)에도
  *  넘어가도록 플래그가 아닌 env (ticket slcode-isolated-no-card, 사용자 2026-12-04 — 세션 폴더로 자동 판단하는 안은 기각) */
 const inSuperlite = () => !!process.env.SUPERLITE_SOCK && process.env.SLCODE_ISOLATE !== '1';
+/** superlite 데몬이 정한 카드 서비스 웹 소켓 (ticket plugin-service-web) — SLCODE_ISOLATE=1 이면 읽지 않는다: slcode 세션 셸에서 띄운 시험·데모의
+ *  --stdio 가 물려받은 그 세션의 주소를 unlink 하고 가로채 그 세션의 카드 웹이 끊겼다 (ticket slcode-isolate-service-web) */
+const serviceWeb = () => (process.env.SLCODE_ISOLATE === '1' ? undefined : process.env.SUPERLITE_SERVICE_WEB || undefined);
 /** new·resume·continue 공통 — 카드로 갈 자리인가: superlite 터미널 안(inSuperlite)이고 --web·--stdio(카드 서비스 자신 — 다시 카드를
  *  열면 돈다)가 없을 때 (ticket slcode-resume-like-new). --host·--port 는 웹일 때만이라 --no-web 과 함께면 오류, 카드로 갈 자리에서
  *  --web 없이 주면 카드인지 웹인지 모호해 아무것도 열지 않고 끝낸다 */
@@ -822,7 +825,7 @@ async function attachStdio(log: EventLog) {
   const { serveSession } = await import('./serve.js');
   const h = await serveSession({
     dir: flags.dir, cwd: log.meta.cwd, web: false, stdio: true, attach: { id: log.meta.id, sock: log.sockPath, url, takeover: flags.takeover }, log: err,
-    webSock: process.env.SUPERLITE_SERVICE_WEB || undefined,
+    webSock: serviceWeb(),
   });
   // 빼앗은 소유자면 serve() 처럼 시그널에 세션을 닫는다 — 없으면 superlite 가 카드를 멈출 때 core 가 owner gone 유예 뒤에야 닫았다. hello 전에 단다 (serve() 와 같은 까닭)
   if (flags.takeover) {
