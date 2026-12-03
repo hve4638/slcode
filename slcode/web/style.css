@@ -1928,3 +1928,73 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .prpanel.prv .tbtn.ico svg.i { width: 12px; height: 12px; }
 .prpanel.prv .pane .add { margin-left: -10px; } /* + 가 칸 제목의 왼쪽 끝에 오게 — 올렸을 때 바탕만 밖으로 나간다 */
 .prpanel.prv .chips > .desc { font-size: 12px; line-height: 24px; color: var(--acf-muted); }
+
+/* raw 보기 (ticket slcode-inspect-raw-chat) — 헤더의 raw 알약이 채팅 칸 위에 덮는 칸. 피드는 그 아래에 그대로 있어 끄면 보던 자리로 돌아간다.
+   모델에 보낸 요청 하나: 요청 줄·헤더, 본문의 낱값, "system"·"tools"(접힘), 메시지, 응답. 보낸 쪽 메시지만 상자, 직접 입력은 강조색 바탕 */
+.acf .main > .rawpane { position: absolute; inset: 0; z-index: 1; background: var(--acf-bg); }
+/* 스크롤 칸은 입력창 쪽(--below) 위에서 끝난다 — 피드와 달리 글이 입력 상자 뒤로 지나가지 않고, 스크롤바가 입력창 쪽에 가리지 않는다 (사용자 2026-12-04) */
+.acf .rawpane > .rscroll { position: absolute; inset: 0 0 var(--below, 0px) 0; overflow-y: auto; padding: 16px; }
+.acf .main > .rawpane[hidden] { display: none; }
+.acf .main:has(> .rawpane:not([hidden])) .outline { display: none; } /* 채팅의 '기록' 목록은 피드의 것 — 덮인 동안은 숨긴다 */
+.acf .hdr button.insp.rawtg { padding: 0 10px; }
+.acf .rawpane .rbody, .acf .rawpane .rnote { max-width: 780px; margin: 0 auto; } /* 입력창과 같은 폭 (사용자 2026-12-04) */
+.acf .rawpane .rnote { color: var(--acf-muted); font-size: 13px; padding: 24px 0; text-align: center; }
+.acf .rawpane .rnote.err { color: var(--acf-err); }
+.acf .rawpane pre { margin: 0; font: 12.5px/1.55 var(--acf-mono); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }
+.acf .rawpane code { font-size: 12.5px; }
+.acf .rawpane summary { cursor: pointer; color: var(--acf-muted); font-size: 12.5px; padding: 2px 4px; border-radius: 4px; }
+.acf .rawpane summary:hover { background: var(--acf-soft); }
+.acf .rawpane summary code, .acf .rawpane .rbar code { font-weight: 600; color: var(--acf-fg); margin-right: 6px; }
+.acf .rawpane .rline { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; font: 13px var(--acf-mono); padding-bottom: 6px; }
+.acf .rawpane .rline b { color: var(--acf-accent); }
+.acf .rawpane .rline .rcall { margin-left: auto; font: 12px var(--acf-sans); color: var(--acf-muted); }
+.acf .rawpane .rline details { flex-basis: 100%; }
+.acf .rawpane .rline details pre, .acf .rawpane .rparams, .acf .rawpane .rlist { margin-top: 4px; background: var(--acf-panel); border: 1px solid var(--acf-line); border-radius: 7px; }
+.acf .rawpane .rline details pre { padding: 8px 12px; }
+.acf .rawpane .rhead { display: flex; align-items: baseline; gap: 10px; font-size: 12px; color: var(--acf-muted); padding: 8px 0 2px; border-top: 1px solid var(--acf-line); overflow-wrap: anywhere; }
+.acf .rawpane .rhead b { flex: none; color: var(--acf-fg); font-size: 14px; }
+.acf .rawpane .rparams { margin-bottom: 8px; }
+.acf .rawpane .rparams > div { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 12px; padding: 5px 14px; }
+.acf .rawpane .rparams > div + div { border-top: 1px solid var(--acf-line); }
+.acf .rawpane .rparams code { font-weight: 600; }
+.acf .rawpane .rfold { padding: 3px 0; }
+.acf .rawpane .rbar { display: flex; align-items: center; gap: 4px; margin: 14px 0 10px; padding-top: 10px; border-top: 1px solid var(--acf-line); font-size: 12.5px; color: var(--acf-muted); }
+.acf .rawpane .rbar code { font-size: 14px; }
+.acf .rawpane .rjump { margin-left: auto; max-width: 50%; font-size: 12px; color: var(--acf-muted); background: var(--acf-panel); border: 1px solid var(--acf-line); border-radius: 6px; padding: 3px 6px; }
+.acf .rawpane .rmsg { margin-bottom: 14px; min-width: 0; scroll-margin-top: 8px; }
+.acf .rawpane .rmsg.boxed { background: var(--acf-panel); border: 1px solid var(--acf-line); border-radius: 10px; overflow: clip; }
+.acf .rawpane .rmh { display: flex; align-items: center; gap: 9px; padding: 7px 14px; font-size: 12px; color: var(--acf-muted); border-bottom: 1px solid var(--acf-line); }
+.acf .rawpane .rmsg.boxed > .rmh { background: var(--acf-user); border-bottom: 0; }
+.acf .rawpane .rmh .gap { flex: 1; }
+.acf .rawpane .rrole { display: inline-flex; align-items: center; gap: 7px; font: 600 14px var(--acf-mono); color: var(--acf-fg); }
+.acf .rawpane .rrole::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--acf-muted); }
+.acf .rawpane .rrole.model::before { border-radius: 50%; background: var(--acf-ok); }
+.acf .rawpane .rrow { display: grid; grid-template-columns: 104px minmax(0, 1fr) auto; column-gap: 12px; align-items: start; padding: 7px 14px; min-width: 0; }
+.acf .rawpane .rrow + .rrow, .acf .rawpane .rmsg.boxed > .rmh + .rrow { border-top: 1px solid var(--acf-line); }
+.acf .rawpane .rwho { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 12px; font-weight: 550; color: var(--acf-muted); overflow-wrap: anywhere; }
+.acf .rawpane .rwho code { font-size: 11px; font-weight: 400; }
+.acf .rawpane .rrow.hook .org { color: var(--acf-warn); }
+.acf .rawpane .rrow.human { background: color-mix(in srgb, var(--acf-accent) 9%, var(--acf-panel)); box-shadow: inset 3px 0 var(--acf-accent); }
+.acf .rawpane .rrow.human .org { color: var(--acf-accent); }
+.acf .rawpane .rrow.human pre, .acf .rawpane .rrow.answer pre { font: 15px/1.55 var(--acf-sans); }
+.acf .rawpane .rtxt { min-width: 0; }
+.acf .rawpane .rmeta { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-bottom: 3px; font: 11px/1.5 var(--acf-mono); color: var(--acf-muted); overflow-wrap: anywhere; }
+.acf .rawpane .tg { color: var(--acf-muted); }
+.acf .rawpane .rrow.shut pre { max-height: 3.1em; overflow: hidden; }
+.acf .rawpane .rrow.shut.json pre { max-height: 4.65em; }
+.acf .rawpane .rsize { font: 11px/1.6 var(--acf-mono); color: var(--acf-muted); white-space: nowrap; text-align: right; }
+.acf .rawpane .rrow:not(.shut) > .rsize { position: sticky; top: 4px; }
+.acf .rawpane .rexp { display: inline-flex; align-items: center; gap: 6px; padding: 1px 7px; border: 1px solid var(--acf-line); border-radius: 6px; background: var(--acf-bg); color: inherit; font: inherit; cursor: pointer; }
+.acf .rawpane .rexp:hover { background: var(--acf-soft); }
+.acf .rawpane .rexp i { width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); margin: -3px 2px 0 1px; }
+.acf .rawpane .rexp[aria-expanded=true] i { transform: rotate(225deg); margin-top: 3px; }
+.acf .rawpane .rsep { display: flex; align-items: center; gap: 10px; margin: 24px 0 10px; color: var(--acf-muted); font-size: 12px; }
+.acf .rawpane .rsep::after { content: ""; flex: 1; border-top: 1px solid var(--acf-line); }
+.acf .rawpane .rtext { color: var(--acf-muted); }
+@container (max-width: 640px) {
+  .acf .rawpane .rrow { grid-template-columns: minmax(0, 1fr) auto; row-gap: 4px; }
+  .acf .rawpane .rwho { grid-column: 1; flex-direction: row; gap: 8px; align-items: baseline; }
+  .acf .rawpane .rtxt { grid-column: 1 / -1; grid-row: 2; }
+  .acf .rawpane .rparams > div { grid-template-columns: 1fr; gap: 2px; }
+}
+.acf .hdr button.insp.rawtg.on { color: var(--acf-accent); border-color: color-mix(in srgb, var(--acf-accent) 45%, var(--acf-line)); background: color-mix(in srgb, var(--acf-accent) 10%, transparent); }

@@ -6,6 +6,7 @@
 import { fileLink, renderMarkdown } from './markdown.js';
 import { DEFAULTS, applySettings, closeOnBackdrop, ctxLevel, glyph, settingsDialog } from './settings.js';
 import { inspectDialog } from './inspect.js';
+import { rawView } from './raw.js';
 import { activityPanel } from './activity.js';
 import { previewDialog } from './preview.js';
 import { bgTerm } from './bgterm.js';
@@ -510,6 +511,14 @@ export function mountAgentFront(root, transport, opts = {}) {
     inspAct.textContent = on ? '끄기' : '켜기';
     inspAct.hidden = !can;
   }
+  // raw 알약 (ticket slcode-inspect-raw-chat, 사용자 결정 2026-12-04) — inspect 알약 옆. 켜면 채팅 칸 위에 모델 API 로 보낸 요청을 그대로 덮는다 (raw.js).
+  // 그리는 것은 마지막으로 끝난 턴의 요청 — 켜 둔 동안 턴이 끝나면 그 턴의 것으로 바뀐다. inspect 를 켠 적 있는 세션에만 보인다 (.inspectable). 다시 그리면(새로 고침) 꺼진다
+  let rawReqOn = false, lastEnd = 0; // lastEnd: 마지막 turn.end 의 seq
+  const rawReqBtn = h('button', { class: 'insp rawtg', title: '모델에 보낸 요청 그대로 보기', 'aria-pressed': 'false', onclick: () => setRawReq(!rawReqOn) }, 'raw');
+  function setRawReq(on) {
+    rawReqOn = on; rawReqBtn.classList.toggle('on', on); rawReqBtn.setAttribute('aria-pressed', String(on));
+    if (on) rawUi.show(current, lastEnd); else rawUi.hide();
+  }
   // 입력창 쪽(팀원 승인·승인 카드·입력창)은 피드 아래 칸이 아니라 피드 바닥 위에 겹쳐 놓는다 — 대화가 알약 줄 뒤를 지나 입력 상자 뒤로 들어가 사라진다 (ticket slcode-feed-fade-under-composer, 사용자 2026-11-26: 흐림 없이).
   // 겹친 높이(--below)만큼 피드 아래 여백을 두어 맨 아래의 글이 가리지 않게 하고, 스크롤바 폭(--sbw)만큼 비켜 스크롤바는 끝까지 보인다.
   // 배경색은 입력 상자(승인 카드가 떠 있으면 그 카드) 윗변에서 모서리 반지름만큼 내려온 높이(--solid)부터 — 글이 잘리는 선이 상자 뒤에 숨는다
@@ -517,7 +526,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   const center = h('div', { class: 'main' }, feed, below);
   center.addEventListener('pointerdown', () => el.classList.remove('peek'));
   el.append(
-    h('header', { class: 'hdr' }, nameRow, pill, inspWrap, bootEl, exportNote, h('span', { class: 'gap' }), updBtn, gearBtn, sideBtn),
+    h('header', { class: 'hdr' }, nameRow, pill, inspWrap, rawReqBtn, bootEl, exportNote, h('span', { class: 'gap' }), updBtn, gearBtn, sideBtn),
     center,
     side,
     settingsUi.el, prvDlg,
@@ -980,6 +989,8 @@ export function mountAgentFront(root, transport, opts = {}) {
   const inspectUi = inspectDialog(h, rpc, () => status?.context?.max ?? null, (text) => iconBtn('copy', '복사', copyOf(text)), store,
     () => ({ vendor: info?.vendor ?? ready?.vendor, mcp: mcpList(), agentPlugins: plugs?.plugins.map((p) => p.name) ?? [] }));
   el.append(inspectUi.el);
+  const rawUi = rawView(h, rpc, () => ({ vendor: info?.vendor ?? ready?.vendor, mcp: mcpList(), agentPlugins: plugs?.plugins.map((p) => p.name) ?? [] }));
+  center.insertBefore(rawUi.el, below);
   // 복제 (ticket slcode-session-fork, 사용자 결정 2026-11-07) — 응답 아래 버튼은 그 응답까지, /fork 는 끝난 턴까지 전체. 복제본은 같은 폴더의 별도 세션이고
   // 만들면 그리로 간다: 카드는 플러그인이 이 카드 옆에 그 카드를 연다(slcode.goto), 웹은 serve 가 띄운 복제본 화면으로
   let forking = false;
@@ -1399,6 +1410,7 @@ export function mountAgentFront(root, transport, opts = {}) {
       case 'approval.resolved': resolveCard(ev.requestId, ev.decision, ev.answers); break;
       case 'turn.end': {
         endText(); main.inTurn = false;
+        if (e.seq > lastEnd) { lastEnd = e.seq; if (rawReqOn && live) rawUi.show(current, lastEnd); }
         if (live) { tally(ev); loadStatus(); loadPlugins(); } // 기록의 턴은 replayHistory 가 센다 — 열 때 턴마다 status 를 부르지 않게
         // 실패한 턴은 빨간 오류 블록 — 벤더 문구, 인증 실패면 로그인 안내 한 줄. API 를 쓰지 못한 턴(통계 0)은 통계 줄을 뺀다 (ticket slcode-auth-error-shown-as-answer)
         const failed = !ev.ok && !ev.interrupted;
@@ -2097,6 +2109,7 @@ export function mountAgentFront(root, transport, opts = {}) {
     const evs = prepare(history);
     const cut = lastSeq ? 0 : pickCut(evs); // 재접속(since)이면 새 것만 오므로 전부 그린다
     backlog = backlog.concat(evs.slice(0, cut));
+    for (const e of history) if (e.ev.kind === 'turn.end' && e.seq > lastEnd) lastEnd = e.seq; // 아직 그리지 않은 앞쪽 기록의 턴도 — raw 보기가 본다
     if (!summary) for (const e of history) { // 되돌려져 안 그리는 턴도 사용량엔 든다
       if (e.ev.kind === 'turn.end') tally(e.ev);
       else if (e.ev.kind === 'session.ready') { ready = e.ev; }

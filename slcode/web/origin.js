@@ -21,6 +21,14 @@ export const vendorTag = (vendor) => (vendor === 'codex' ? 'Codex' : vendor === 
 export const plugTag = (g, name) => tagOf(g.agentPlugins.includes(name) ? 'agent' : 'plugin', name);
 export const mcpTag = (g, m) => { const pl = /^plugin:([^:]+):/.exec(m.name)?.[1]; return m.source === 'plugin' && pl ? plugTag(g, pl) : m.source ? tagOf(m.source) : null; };
 
+/** 도구 이름의 출처 — MCP 도구(mcp__<서버>__)는 그 서버의 출처, 나머지는 벤더가 넣은 도구. inspect 창과 raw 보기가 같이 쓴다 */
+export function toolTag(g, vendor, name) {
+  const srv = /^mcp__(.+?)__/.exec(name ?? '')?.[1];
+  if (!srv) return vendorTag(vendor);
+  const m = g.mcp?.find((y) => y.name === srv);
+  return (m && mcpTag(g, m)) || (srv === 'slcode' ? 'slcode' : `MCP ${srv}`);
+}
+
 /** 첫 메시지(context) 글 하나를 줄로 — Claude Code 가 안내를 빈 줄로 이어 붙이므로 문단에서 자른다: '# 머리글', 첫 줄이 ':' 로 끝나는 안내('The following skills …:'),
  *  MCP 안내 안의 '## 서버', 글 끝의 한 줄 문단('Today's date …'). 머리글 바로 뒤의 안내 문단은 머리글에 붙인다.
  *  CLAUDE.md 를 담은 글('Contents of <경로> …:')은 memory 가 없으면 뺀다(세션 구성 창은 AGENTS.md 탭이 보인다). 있으면 파일마다 한 줄로, file 에 경로 */

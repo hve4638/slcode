@@ -8,7 +8,7 @@
 // 출처는 세션 구성 창과 같은 판별(origin.js, session.promptPreview·session.sources)이다.
 
 import { closeOnBackdrop, glyph } from './settings.js';
-import { blockLabel, blockTag, codexName, ctxSplit, ctxTag, locate, mcpTag, splitHeads, vendorTag } from './origin.js';
+import { blockLabel, blockTag, codexName, ctxSplit, ctxTag, locate, splitHeads, toolTag as toolTagOf, vendorTag } from './origin.js';
 
 const CTX_DEFAULT = 200000; // 컨텍스트 창을 모르는 호출(부수 호출 등)의 막대 끝
 const FREE_KEY = 'slcode.inspect.free'; // request 막대에 남은 공간을 보일지 — 브라우저에 기억한다
@@ -223,12 +223,7 @@ export function inspectDialog(h, rpc, ctxMax, copyBtn, store, get) {
     const plain = (s) => { const t = s.trim(); if (t) add({ kind: 'user', who: WHO.user, nm: '', text: t, body: txt(t) }); };
     // 사용자 메시지의 글 — system-reminder 는 Claude Code 가 붙인 글이라 떼고, 나머지가 사용자가 쓴 글
     const userText = (t) => { let pos = 0; for (const m of t.matchAll(REMINDER)) { plain(t.slice(pos, m.index)); injected(m[0]); pos = m.index + m[0].length; } plain(t.slice(pos)); };
-    const toolTag = (name) => {
-      const srv = /^mcp__(.+?)__/.exec(name ?? '')?.[1];
-      if (!srv) return vendorTag(vendor);
-      const m = g.mcp?.find((y) => y.name === srv);
-      return (m && mcpTag(g, m)) || (srv === 'slcode' ? 'slcode' : `MCP ${srv}`);
-    };
+    const toolTag = (name) => toolTagOf(g, vendor, name);
     const toolsRow = (tools) => {
       const by = {};
       for (const t of tools) { const k = toolTag(t.name); by[k] = (by[k] ?? 0) + 1; }
