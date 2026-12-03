@@ -278,6 +278,9 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .tool .tstat .sum { color: var(--acf-fg); }
 .acf .tool .sub { display: flex; flex-direction: column; gap: 8px; border-left: 2px solid var(--acf-line); padding-left: 10px; font-size: 13px; }
 .acf .tool .sub:empty { display: none; }
+/* tool 숨기기 (ticket slcode-tool-run-collapse) — 도구·생각 구간을 접은 상자. 펼치면 안에 지금 줄 그대로. 실행 중 깜박임은 live(app.js paintRun) — 상자에 running 을 달면 안의 줄에도 걸린다 */
+.acf .tool.run.live > summary .ic { color: var(--acf-fg); animation: acf-tool-pulse 1.2s ease-in-out infinite; }
+.acf .tool.run > .inner { border-top: 1px solid var(--acf-line); padding: 10px; display: flex; flex-direction: column; gap: 10px; background: var(--acf-bg); }
 .acf .tool .detail .lbl { font-size: 12px; font-weight: 600; color: var(--acf-muted); }
 /* 펼친 모양 — 아는 도구는 정돈된 입력(명령·경로·diff·할 일), 오른쪽 위 단추로 JSON 원문과 오간다 */
 .acf .tool .detail { position: relative; }

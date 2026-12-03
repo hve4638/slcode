@@ -49,8 +49,8 @@ test('펼친 모양 — 아는 도구만, 입력이 예상과 다르거나 다�
   assert.ok(toolView(h, 'mcp__slcode__BackgroundRun', { command: 'sleep 9', description: 'x' }));
 });
 
-/** 대화 첫 글에 @@SEQ 가 있으면 SEQ 의 도구를 차례로 부르고(앞선 tool_use 수가 다음 차례), 다 부르면 "done". 그 밖은 "hi" */
-async function fakeApi(seq: { name: string; input: unknown }[]) {
+/** 대화 첫 글에 @@SEQ 가 있으면 SEQ 의 도구를 차례로 부르고(앞선 tool_use 수가 다음 차례, text 가 있으면 도구 앞에 그 글), 다 부르면 "done". 그 밖은 "hi" */
+async function fakeApi(seq: { name: string; input: unknown; text?: string }[]) {
   let n = 0;
   const head = () => ['message_start', { type: 'message_start', message: { id: `msg_${++n}`, type: 'message', role: 'assistant', model: 'claude-haiku-4-5', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 5, output_tokens: 1 } } }];
   const text = (t: string) => [head(),
@@ -59,12 +59,15 @@ async function fakeApi(seq: { name: string; input: unknown }[]) {
     ['content_block_stop', { type: 'content_block_stop', index: 0 }],
     ['message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 1 } }],
     ['message_stop', { type: 'message_stop' }]];
-  const call = (c: { name: string; input: unknown }) => [head(),
-    ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: `toolu_${n}`, name: c.name, input: {} } }],
-    ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify(c.input) } }],
-    ['content_block_stop', { type: 'content_block_stop', index: 0 }],
+  const call = (c: { name: string; input: unknown; text?: string }) => { const i = c.text ? 1 : 0; return [head(),
+    ...(c.text ? [['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }],
+      ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: c.text } }],
+      ['content_block_stop', { type: 'content_block_stop', index: 0 }]] : []),
+    ['content_block_start', { type: 'content_block_start', index: i, content_block: { type: 'tool_use', id: `toolu_${n}`, name: c.name, input: {} } }],
+    ['content_block_delta', { type: 'content_block_delta', index: i, delta: { type: 'input_json_delta', partial_json: JSON.stringify(c.input) } }],
+    ['content_block_stop', { type: 'content_block_stop', index: i }],
     ['message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 1 } }],
-    ['message_stop', { type: 'message_stop' }]];
+    ['message_stop', { type: 'message_stop' }]]; };
   const srv = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on('data', (c) => chunks.push(c));
@@ -191,6 +194,71 @@ test('웹: 도구 줄은 도구 아이콘·화면 이름을 보이고, 펼치면
     assert.equal(await b.ev(shown(`${card(3)}.querySelector('.tv')`)), true);
     // 다른 MCP 도구는 JSON 그대로, 단추 없음
     assert.equal(await b.ev(`!${card(5)}.querySelector('.rawtg') && ${shown(`${card(5)}.querySelector('.raw')`)}`), true);
+  } finally {
+    await b.close().catch(() => {});
+    c.close();
+    await h.close('test');
+    api.srv.close();
+    for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
+    Object.assign(process.env, saved);
+  }
+});
+
+// tool 숨기기 (ticket slcode-tool-run-collapse, 사용자 2026-12-04) — 켜면 글 사이에서 도구가 2개 이상 이어진 구간이 'Tools (N)' 상자 하나, 머리 줄은 마지막(실행 중이면 지금) 도구, 실패는 빨간 글자.
+// 도구 하나뿐인 구간은 그대로. 끄면 풀리고 다시 켜면 같은 묶음으로 돌아온다
+test('웹: tool 숨기기 — 도구 2개 이상 이어진 구간을 Tools (N) 한 줄로 접고, 끄면 풀린다', { skip: !chrome && 'chrome 없음', timeout: 180000 }, async (t) => {
+  const b = await openChrome(chrome!).catch((e: Error) => e);
+  if (b instanceof Error) { t.skip(b.message); return; }
+  const cwd = tmp('slcode-toolrun-work-');
+  const file = path.join(cwd, 'a.txt');
+  fs.writeFileSync(file, 'one\n');
+  const api = await fakeApi([
+    { name: 'Bash', input: { command: 'echo a' } },
+    { name: 'Bash', input: { command: 'echo boom >&2; exit 3' } },
+    { name: 'Read', input: { file_path: file } },
+    { name: 'Bash', input: { command: 'echo b' }, text: '하나만' },
+    { name: 'Bash', input: { command: 'echo c' }, text: '둘' },
+    { name: 'Bash', input: { command: 'sleep 2; echo d' } },
+  ]);
+  const saved = { ...process.env };
+  for (const k of Object.keys(process.env)) if (k.startsWith('CLAUDE') || k.startsWith('ANTHROPIC')) delete process.env[k];
+  Object.assign(process.env, { HOME: tmp('slcode-toolrun-home-'), ANTHROPIC_API_KEY: 'sk-ant-api03-FAKEKEYFAKEKEY', ANTHROPIC_BASE_URL: api.url, SLCODE_GRACE_SECS: '1' });
+  const { serveSession } = await import('../src/serve.ts');
+  const { connectSession } = await import('../src/client.ts');
+  const h = await serveSession({ dir: tmp('slcode-toolrun-'), cwd, web: true, permissionMode: 'bypassPermissions' });
+  const c = await connectSession(h.sock);
+  const id = h.session.id;
+  let ended = false;
+  await c.request('session.attach', { id });
+  c.onEvent((m: any) => { if (m.event === 'session.event' && m.params.ev.kind === 'turn.end') ended = true; });
+  const runs = `[...document.querySelectorAll('.feed .col > details.tool.run')].map((r) => [r.querySelector('summary > .name').textContent, r.querySelector('summary > .arg').textContent, r.querySelector('summary > .fail').hidden ? null : r.querySelector('summary > .fail').textContent, [...r._inner.children].map((x) => x.querySelector('.name').textContent)])`;
+  const loose = `[...document.querySelectorAll('.feed .col > details.tool:not(.run)')].map((d) => d.querySelector('.arg').textContent)`;
+  const toggle = `(() => { const s = [...document.querySelectorAll('dialog.settings label.switch')].find((l) => l.querySelector('h3')?.textContent === 'tool 숨기기').querySelector('input'); s.click(); return s.checked; })()`;
+  try {
+    await b.send('Page.navigate', { url: h.url });
+    await b.until(`document.querySelector('.pill')?.textContent === '대기'`, '화면');
+    assert.equal(await b.ev(toggle), true, '설정 창 스위치로 켠다 (기본 끔)');
+    await b.until(`document.querySelector('dialog.settings input:checked') !== null`, '설정 저장');
+    await c.request('session.send', { id, text: '@@SEQ 도구들' });
+    // 실행 중인 구간은 머리 줄 아이콘이 깜박이고(live) 미리 보기가 지금 도구다 — 마지막 도구가 2초 도는 동안
+    await b.until(`document.querySelector('.feed .tool.run.live > summary > .arg')?.textContent === 'Bash  sleep 2; echo d'`, '실행 중인 구간');
+    assert.equal(await b.ev(`document.querySelector('.feed .tool.run.live')._inner.querySelector(':scope > .tool.running > summary > .arg').textContent`), 'sleep 2; echo d');
+    const t0 = Date.now();
+    while (!ended) { if (Date.now() - t0 > 60000) assert.fail('turn did not end'); await sleep(30); }
+    await b.until(`!document.querySelector('.feed .tool.running') && document.querySelectorAll('.feed .assistant').length >= 3`, '턴 끝');
+    const grouped = [
+      ['Tools (3)', `Read  ${file}`, 'exit 3', ['Bash', 'Bash', 'Read']],
+      ['Tools (2)', 'Bash  sleep 2; echo d', null, ['Bash', 'Bash']],
+    ];
+    assert.deepEqual(await b.ev(runs), grouped);
+    assert.deepEqual(await b.ev(loose), ['echo b'], '도구 하나뿐인 구간은 그대로');
+    assert.equal(await b.ev(`document.querySelector('.feed .tool.run').open`), false, '처음엔 접혀 있다');
+    assert.equal(await b.ev(toggle), false);
+    await b.until(`!document.querySelector('.feed .tool.run')`, '끄면 풀린다');
+    assert.deepEqual(await b.ev(loose), ['echo a', 'echo boom >&2; exit 3', file, 'echo b', 'echo c', 'sleep 2; echo d'], '원래 차례 그대로');
+    assert.equal(await b.ev(toggle), true);
+    await b.until(`document.querySelectorAll('.feed .tool.run').length === 2`, '다시 켜면 다시 묶인다');
+    assert.deepEqual(await b.ev(runs), grouped);
   } finally {
     await b.close().catch(() => {});
     c.close();

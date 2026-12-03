@@ -111,7 +111,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   }
   paintUpd();
   let settings = DEFAULTS;
-  const setSettings = (s) => { settings = s; applySettings(s); settingsUi.update(s); renderStat(); paintInsp(); };
+  const setSettings = (s) => { const was = !!settings.hideTools; settings = s; applySettings(s); settingsUi.update(s); renderStat(); paintInsp(); if (!!s.hideTools !== was) regroup(); };
   const feed = h('div', { class: 'feed' });
   const liveCol = h('div', { class: 'col' });
   let col = liveCol; // 옛 턴을 그릴 땐 임시 div 로 바꿨다가 앞에 붙인다
@@ -631,7 +631,48 @@ export function mountAgentFront(root, transport, opts = {}) {
   };
   const toBottom = () => { follow = true; jump(feed.scrollHeight); paintJump(); };
   const atBottom = () => follow;
-  function push(node, sc = main) { const stick = atBottom(); node.dataset.seq = curSeq; (sc.col ?? col).append(node); if (!busy.hidden && !replaying) placeBusy(); if (stick && !replaying) feed.scrollTop = feed.scrollHeight; return node; }
+  function push(node, sc = main) { const stick = atBottom(); node.dataset.seq = curSeq; (sc.col ?? col).append(node); if (!sc.col) runStep(sc, node); if (!busy.hidden && !replaying) placeBusy(); if (stick && !replaying) feed.scrollTop = feed.scrollHeight; return node; }
+  // tool 숨기기 (ticket slcode-tool-run-collapse, 사용자 2026-12-04) — 켜 두면 본문 피드에서 도구·생각 줄만 이어진 구간을 'Tools (N)' 상자 하나로 접는다. 서브에이전트 피드(Agent 카드 안)는 묶지 않는다.
+  // 구간의 도구 줄이 둘째로 올 때 상자를 만들고 그때까지의 줄을 옮겨 담는다. 다른 항목(글·승인 카드·알림 등)이 오면 구간이 끝난다. 훅 알림(.hk-note·.hk-ctx)은 구간을 끊지 않고 제 도구 옆에 남는다.
+  // 아이콘은 렌치(사용자 2026-12-04, 모르는 도구 줄과 같다). 머리 줄은 마지막(실행 중이면 지금) 도구의 이름·인자, 실패가 섞이면 끝에 빨간 글자. 펼치면 상자 안에 지금 줄 그대로 (사용자 결정: 후보 B·E1·R1, 도구 2개부터).
+  // 상자 자신에는 running·ok·err 를 달지 않는다 — .tool.running summary .ic 같은 규칙이 안의 줄에도 걸린다
+  function runStep(st, node) {
+    if (!settings.hideTools) return;
+    if (node.matches('.hk-note, .hk-ctx')) { if (st.run?.box) st.run.box._inner.append(node); return; }
+    if (!node.matches('details.tool:not(.run), details.thinking')) { st.run = null; return; }
+    const r = st.run ??= { first: node, tools: 0, box: null };
+    if (r.box) { r.box._inner.append(node); paintRun(r.box); return; }
+    if (node.matches('.tool')) r.tools++;
+    if (r.tools < 2) return;
+    const box = runBox(); box.dataset.seq = r.first.dataset.seq;
+    const range = []; for (let n = r.first; n; n = n.nextElementSibling) { if (n !== busy) range.push(n); if (n === node) break; }
+    r.first.before(box); box._inner.append(...range); r.box = box; paintRun(box);
+  }
+  function runBox() {
+    const name = h('span', { class: 'name' }), arg = h('span', { class: 'arg' }), fail = h('span', { class: 'fail', hidden: '' }), inner = h('div', { class: 'inner' });
+    const d = h('details', { class: 'tool run' }, h('summary', {}, h('span', { class: 'ic' }, icon('wrench')), name, arg, fail), inner);
+    Object.assign(d, { _inner: inner, _name: name, _arg: arg, _fail: fail });
+    return d;
+  }
+  function paintRun(box) {
+    const all = box._inner.querySelectorAll(':scope > .tool'), on = box._inner.querySelectorAll(':scope > .tool.running'), errs = box._inner.querySelectorAll(':scope > .tool.err');
+    const cur = on[on.length - 1] ?? all[all.length - 1], sum = cur?.querySelector(':scope > summary');
+    box._name.textContent = `Tools (${all.length})`;
+    box._arg.textContent = sum ? `${sum.querySelector('.name')?.textContent ?? ''}  ${sum.querySelector('.arg')?.textContent ?? ''}` : '';
+    box._fail.textContent = errs.length === 1 ? errs[0].querySelector(':scope > summary > .fail')?.textContent ?? '실패' : `실패 ${errs.length}`;
+    box._fail.hidden = !errs.length;
+    box.classList.toggle('live', on.length > 0);
+  }
+  /** 설정이 바뀌었다 — 그려 둔 피드를 풀고(끄면) 처음부터 다시 묶는다(켜면). 본문의 이어지는 구간 상태도 새로 잡는다 */
+  function regroup() {
+    for (const c of [older, liveCol]) {
+      for (const b of c.querySelectorAll(':scope > .tool.run')) b.replaceWith(...b._inner.children);
+      const st = {};
+      for (const n of [...c.children]) if (n !== busy) runStep(st, n);
+      if (c === liveCol) main.run = st.run ?? null;
+    }
+    if (follow) jump(feed.scrollHeight);
+  }
   // 생각 블록이 끝났다(같은 자리에 글·도구가 오거나 턴이 끝났다) — superlite 카드면 번역 단추를 붙인다. 흐르는 중에는 붙이지 않는다 (ticket slcode-thinking-translate,
   // 사용자 2026-11-20). 끝난 블록은 놓아서 그 뒤에 오는 생각은 새 블록이 된다 — 단추가 든 원문이 바뀌지 않게
   function endThink(sc) {
@@ -1335,6 +1376,7 @@ export function mountAgentFront(root, transport, opts = {}) {
         const d = tools.get(ev.toolUseId);
         if (!ev.parent) setBusy('작업 중');
         if (d) { d.classList.remove('running'); d.classList.add(ev.ok ? 'ok' : 'err'); if (!ev.ok) d.querySelector(':scope > summary > .arg').after(h('span', { class: 'fail' }, failLabel(ev.summary)));
+          const run = d.parentElement?.closest('.tool.run'); if (run) paintRun(run);
           // Antigravity 는 MCP 도구의 결과를 보내지 않는다 — 결과가 빈 성공은 결과 칸을 그리지 않는다 (ticket slcode-antigravity-vendor, 사용자 2026-11-29 B안)
           if (ev.summary || !ev.ok || (info?.vendor ?? ready?.vendor) !== 'antigravity') d._detail.append(h('div', { class: 'res' }, h('div', { class: `lbl${ev.ok ? '' : ' err'}` }, ev.ok ? '결과' : '오류'), h('pre', {}, ev.summary || '—')));
           flowOnTool(d, ev, e.at, live); }
@@ -1400,6 +1442,7 @@ export function mountAgentFront(root, transport, opts = {}) {
       case 'turn.rewound': {
         endText();
         for (const n of [...col.children, ...(replaying ? [] : older.children)]) if (Number(n.dataset.seq) >= ev.seq) n.remove();
+        main.run = null; // 되돌린 턴의 앞은 사용자 글이라 구간이 이어지지 않는다
         if (!replaying) backlog = backlog.filter((b) => b.seq < ev.seq);
         outlineCut(ev.seq, e.seq);
         hist.cut(ev.seq, e.seq);
@@ -1732,7 +1775,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   // "세션 N ▾" 은 늘 보이고 누르면 이 화면이 갈 수 있는 세션 목록(전엔 헤더의 가족 메뉴), 작업 중인 팀원이 있으면 점이 파랗게 맥동한다. "N 실행 중" 은 벤더 서브에이전트(tasks)·background 가 있을 때만이고
   // 누르면 에이전트와 background 를 나눈 목록. 팀원 세션은 세지 않는다 — '세션 N' 목록에서 본다 (ticket slcode-small-fixes-1204-2, 사용자 2026-12-04). 목록은 알약 위로 열리고, 행 아이콘은 벤더 로고 + 오른쪽 아래 상태 점. 사이드바가 열려 있어도 보인다
   const workingKids = () => kids.filter((k) => k.state && k.state !== 'idle' && k.state !== 'exited');
-  const goTask = (card) => { closePop(); card.open = true; card.scrollIntoView({ block: 'center' }); };
+  const goTask = (card) => { closePop(); card.open = true; const run = card.parentElement?.closest('.tool.run'); if (run) run.open = true; card.scrollIntoView({ block: 'center' }); };
   let popOpen = null; // 'fam' | 'run' | null
   const closePop = () => { if (popOpen) { popOpen = null; paintWk(); } };
   // 목록과 알약 밖을 누르면 닫는다 — 알약 줄의 빈 곳·출력 창도 바깥 (사용자 2026-11-26). 알약은 제 click 으로 여닫는다

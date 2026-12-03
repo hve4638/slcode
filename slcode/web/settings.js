@@ -1,4 +1,4 @@
-// 화면 설정 — 테마·context 경고 (ticket slcode-web-settings, 사용자 확정 2026-10-16. 글꼴 고르기는 사용자가 뺐다)·새 세션 inspect (ticket slcode-inspect-default-on)·inspect 캐시 정리 (ticket slcode-inspect-storage).
+// 화면 설정 — 테마·context 경고 (ticket slcode-web-settings, 사용자 확정 2026-10-16. 글꼴 고르기는 사용자가 뺐다)·새 세션 inspect (ticket slcode-inspect-default-on)·inspect 캐시 정리 (ticket slcode-inspect-storage)·tool 숨기기 (ticket slcode-tool-run-collapse).
 // 값은 상태 폴더에 입구마다 한 벌: 브라우저로 연 slcode 와 superlite 안의 slcode 탭이 따로 쓴다. 어느 벌인지는 serve 가 연결의 입구로 정하므로
 // 이 파일은 모른다. serve 가 읽고 쓰고(settings.get·set), 파일이 바뀌면 같은 입구의 떠 있는 화면 모두에 settings.changed.
 // 브라우저 저장소(localStorage)엔 두지 않는다. 고르면 바로 저장되고 모든 화면이 settings.changed 로 바뀐다 — 저장 버튼이 없다.
@@ -15,7 +15,7 @@ export const THEMES = [
 ];
 const CATS = [['light', '라이트'], ['dark', '다크'], ['other', '기타']];
 /** serve 의 DEFAULT_SETTINGS 와 같다 — 옛 serve(settings.get 이 없다)에 붙었을 때 이것으로 그린다 */
-export const DEFAULTS = { theme: 'system', context: { warn: true, yellow: 30, red: 50 }, inspect: false, team: true };
+export const DEFAULTS = { theme: 'system', context: { warn: true, yellow: 30, red: 50 }, inspect: false, team: true, hideTools: false };
 
 // 버튼 아이콘 — 닫기·뒤로·더하기·빼기·줄 표시를 글자(✕ ‹ › × +)로 쓰지 않는다. 글자는 글꼴마다 앉는 높이가 달라 Windows 에서 버튼·한글과 어긋났다 (ticket slcode-glyph-icons-to-svg, 사용자 2026-11-26).
 // Lucide(ISC) x·check·plus·minus·chevron-left·chevron-right·square·rotate-ccw, 고지는 app.js 의 ICONS 위. 대화 화면의 모듈이 여기서 가져간다. 시작 화면 모듈(start·profiles·prompt)은 따로 실려 제 안에 둔다
@@ -119,6 +119,10 @@ export function settingsDialog(h, set, end, rpc, translator, restart) {
   const team = h('input', { type: 'checkbox', role: 'switch', onchange: () => save({ team: team.checked }) });
   const teamNote = h('p', { class: 'note' }, '새로 여는 세션의 에이전트가 팀원 세션을 띄워 일을 나눌 수 있습니다. 지금 세션은 바뀌지 않습니다.');
 
+  // tool 숨기기 (ticket slcode-tool-run-collapse, 사용자 2026-12-04) — 대화에서 도구·생각 줄만 이어진 구간(도구 2개 이상)을 'Tools (N)' 한 줄로 접는다. 기본 끔, 바꾸면 열린 대화가 바로 다시 묶인다
+  const hideTools = h('input', { type: 'checkbox', role: 'switch', onchange: () => save({ hideTools: hideTools.checked }) });
+  const hideNote = h('p', { class: 'note' }, '대화에서 도구와 생각만 이어진 구간을 Tools (N) 한 줄로 접습니다. 누르면 펼쳐집니다.');
+
   // inspect 캐시 정리 (사용자 확정 2026-10-20) — 전체 용량, 줄마다 이름 아래 지울 양을 늘 보이고 누르면 확인 창을 한 번 더. inspect 창을 열 때마다 serve 에 묻는다 (inspect.usage).
   // 대상은 상태 폴더의 모든 세션이고, 떠 있는 세션(이 창의 세션·다른 창·카드)은 뺀다
   const total = h('span', { class: 'total' });
@@ -204,6 +208,7 @@ export function settingsDialog(h, set, end, rpc, translator, restart) {
   const mainBody = h('div', { class: 'body' },
     sec('테마', cats, themes),
     h('section', {}, h('label', { class: 'switch' }, h('h3', {}, 'context 경고'), warn), ctxBody),
+    h('section', {}, h('label', { class: 'switch' }, h('h3', {}, 'tool 숨기기'), hideTools), hideNote),
     h('section', {}, h('label', { class: 'switch' }, h('h3', {}, '새 세션 팀원'), team), teamNote),
     h('section', { class: 'nav' }, h('button', { class: 'nav', onclick: () => show('inspect') }, h('h3', {}, 'inspect'), h('span', { class: 'go' }, inspState, glyph('next')))),
     translator ? h('section', { class: 'nav' }, h('button', { class: 'nav', onclick: () => show('superlite') }, h('h3', {}, 'superlite'), h('span', { class: 'go' }, glyph('next')))) : null,
@@ -234,6 +239,7 @@ export function settingsDialog(h, set, end, rpc, translator, restart) {
     warn.checked = s.context.warn; ctxBody.classList.toggle('off', !s.context.warn); lo.disabled = hi.disabled = !s.context.warn;
     insp.checked = !!s.inspect && !inspBlocked;
     team.checked = s.team !== false; // 옛 serve 의 설정엔 없다 — 기본 켜짐
+    hideTools.checked = !!s.hideTools;
     inspState.textContent = insp.checked ? '켜짐' : '꺼짐';
     // 손잡이를 잡고 끌고 있으면 그 값을 그대로 둔다
     if (!range.matches(':active')) { lo.value = s.context.yellow; hi.value = s.context.red; paintRange(); }
