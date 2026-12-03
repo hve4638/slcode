@@ -381,7 +381,8 @@ export function mountAgentFront(root, transport, opts = {}) {
   /** 말풍선 글 — 맨 앞 명령을 칠한다. 명령 목록이 늦게 오면(세션을 열 때 기록이 먼저 그려진다) paintSlashAll 이 다시 칠한다 */
   const said = (text) => paintSlash(h('span', { class: 'said' }), text);
   // textarea 끝의 빈 줄도 한 줄을 차지하게 '\n' 을 하나 더 붙인다
-  const paintInputHl = () => { paintSlash(inputHl, `${input.value}\n`); inputHl.scrollTop = input.scrollTop; };
+  // 명령이 있으면 글 전체를 층이 그리고 textarea 글자는 숨긴다 — 두 겹으로 그리면 파란 글자 밑에 원래 글자가 비쳐 굵어 보였다 (사용자 2026-12-04)
+  const paintInputHl = () => { paintSlash(inputHl, `${input.value}\n`); input.classList.toggle('hl', !!inputHl.firstChild?.classList); inputHl.scrollTop = input.scrollTop; };
   function paintSlashAll() { for (const s of el.querySelectorAll('.bubble > .said')) paintSlash(s, s.textContent); paintInputHl(); }
   // 작성창 = 입력칸 위, 아래 한 줄: 왼쪽 끝 첨부·권한 모드, 오른쪽 모델(effort 포함)·보내기 (Codex Desktop 꼴, 사용자 2026-10-13). 상자 밖 아래에 폴더·repo·리밋·context·비용 한 줄(stat)
   const stat = h('div', { class: 'stat' });
@@ -1658,21 +1659,22 @@ export function mountAgentFront(root, transport, opts = {}) {
     lockOver.hidden = !locked;
     canSend(); paintHero();
   }
-  // 리더: 팀원의 대기 승인 (사용자 결정 3) — 입력창 위에 "팀원 <이름>" 한 줄씩. 도구 승인은 여기서 [허용]·[거부], 질문은 부모 모델이 답하므로 [열기] 만
+  // 리더: 팀원의 대기 도구 승인 (사용자 결정 3) — 입력창 위에 "팀원 <이름>" 한 줄씩, 여기서 [허용]·[거부].
+  // 질문(AskUserQuestion)은 띄우지 않는다 — card list·notification box 에 이미 보인다 (사용자 2026-12-04)
   let kids = []; // session.children — 실행 중 줄·사이드바가 작업 중인 팀원을 센다 (옛 core 의 ChildView 엔 state 가 없다)
   function paintKids(list) {
     kids = list ?? []; renderSide();
     const rows = [];
     for (const k of list ?? []) for (const req of k.pending) {
-      const isQ = req.name === 'AskUserQuestion';
+      if (req.name === 'AskUserQuestion') continue;
       const row = h('div', { class: 'kid-ask' });
       const decide = (decision) => () => {
         for (const b of row.querySelectorAll('button')) b.disabled = true;
         rpc('session.childApprove', { id: current, child: k.id, requestId: req.requestId, decision }).catch((e) => { for (const b of row.querySelectorAll('button')) b.disabled = false; push(h('div', { class: 'meta err' }, e.message)); });
       };
-      row.append(h('span', { class: 'kind' }, isQ ? '질문' : '승인'), h('span', { class: 'who' }, `팀원 ${famName(k)}`),
-        h('span', { class: 'what' }, isQ ? '부모 모델이 답합니다' : `${toolLabel(req.name)} ${toolArg(req.name, req.input)}`), h('span', { class: 'gap' }),
-        ...(isQ ? [] : [h('button', { class: 'primary', onclick: decide('allow') }, '허용'), h('button', { onclick: decide('deny') }, '거부')]),
+      row.append(h('span', { class: 'kind' }, '승인'), h('span', { class: 'who' }, `팀원 ${famName(k)}`),
+        h('span', { class: 'what' }, `${toolLabel(req.name)} ${toolArg(req.name, req.input)}`), h('span', { class: 'gap' }),
+        h('button', { class: 'primary', onclick: decide('allow') }, '허용'), h('button', { onclick: decide('deny') }, '거부'),
         famGo(k, 'kid-open', '열기'));
       rows.push(row);
     }

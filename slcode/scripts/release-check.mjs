@@ -3,8 +3,8 @@
 //
 //   scripts/release-check.mjs <옛 판> <새 판>      예: scripts/release-check.mjs 0.5.11 0.5.12
 //
-// 옛 판은 지난 공개판이다(태그 v<옛 판> 이 있어야 한다). 판이 아직 옛 판이면 plugin.json·slcode/package.json 의 version 과
-// plugin.json binary.version(^<새 판>, 시험판은 판 그대로)을 고친다. 커밋·태그는 하지 않는다.
+// 옛 판은 지난 공개판이다(태그 v<옛 판> 이 있어야 한다). 판이 옛 판 이상 새 판 미만(예: 새 판의 시험판)이면 plugin.json·slcode/package.json 의
+// version 과 plugin.json binary.version(^<새 판>, 시험판은 판 그대로)을 고친다. 커밋·태그는 하지 않는다.
 // superlite 데모·실제 벤더가 드는 e2e 확인은 넣지 않는다(사용자 결정 2026-11-17). 새 기능의 동작은 pnpm test 가 본다.
 // 항목별 출력은 release/check-<새 판>/ 에 남는다. 모두 PASS 면 exit 0.
 import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -59,11 +59,11 @@ stopped = !item(1, '판 번호', () => {
   const plugin = readJson(ROOT + 'plugin.json'), pkg = readJson(SL + 'package.json');
   let note;
   if (plugin.version === NEW && pkg.version === NEW) note = `이미 ${NEW}, binary ${plugin.binary.version}`;
-  else if (plugin.version === OLD && pkg.version === OLD) {
+  else if (plugin.version === pkg.version && between(plugin.version)) {
     bump(ROOT + 'plugin.json', [[/("version": )"[^"]*"/, `$1"${NEW}"`], [/("binary": \{[^}]*"version": )"[^"]*"/, `$1"${cond}"`]]);
     bump(SL + 'package.json', [[/("version": )"[^"]*"/, `$1"${NEW}"`]]);
-    note = `${OLD} → ${NEW}, binary ${plugin.binary.version} → ${cond}`;
-  } else fail(`plugin.json ${plugin.version}·slcode/package.json ${pkg.version} 가 옛 판도 새 판도 아니다`);
+    note = `${plugin.version} → ${NEW}, binary ${plugin.binary.version} → ${cond}`;
+  } else fail(`plugin.json ${plugin.version}·slcode/package.json ${pkg.version} 가 같은 판으로 옛 판 ${OLD} 이상 새 판 ${NEW} 미만이 아니다`);
   const r = sh('bash', ['-e', '-c', stepRun('태그와 버전 대조')], { cwd: ROOT, env: { ...process.env, TAG: `v${NEW}` } });
   logTo('1-version.log', r);
   if (r.status !== 0) fail(`Actions 의 버전 대조 실패: ${r.stderr.trim().split('\n')[0]}`);
@@ -161,6 +161,10 @@ function bump(file, edits) {
     s = s.replace(re, to);
   }
   writeFileSync(file, s);
+}
+function between(v) {
+  const p = parseVersion(v);
+  return !!p && cmp(p, parseVersion(OLD)) >= 0 && cmp(p, parseVersion(NEW)) < 0;
 }
 function cmp(a, b) {
   return a.major - b.major || a.minor - b.minor || a.patch - b.patch

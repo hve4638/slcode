@@ -56,7 +56,7 @@
   --acf-shadow: rgba(88,110,117,.15);
 }
 :root {
-  --acf-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --acf-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "D2Coding", "Nanum Gothic Coding", "Noto Sans Mono CJK KR", GulimChe, monospace; /* 한글은 앞 글꼴에 없어 뒤의 한글 고정폭이 그린다. 굴림체는 한국어 Windows 기본 (사용자 2026-12-04) */
   --acf-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, "Noto Sans KR", Roboto, sans-serif;
 }
 html, body { margin: 0; height: 100%; background: var(--acf-bg); }
@@ -675,6 +675,9 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 /* 층은 textarea 크기를 따르기만 한다 — 층이 높이에 끼면 글을 지울 때 fitInput 이 옛 글 높이를 잰다 */
 .acf .composer .input-hl { position: absolute; inset: 0; pointer-events: none; color: transparent; line-height: 1.5; padding: 4px 6px; white-space: pre-wrap; overflow-wrap: break-word; overflow-y: auto; scrollbar-color: transparent transparent; }
 .acf .slash { color: light-dark(#1f6fc4, #a4d7ff); }
+/* 명령이 있을 때는 층이 글 전체를 그린다(app.js paintInputHl) — 두 겹이면 명령 글자가 굵어 보인다 (사용자 2026-12-04). 커서는 textarea 의 것 */
+.acf .composer textarea.hl { color: transparent; caret-color: var(--acf-fg); }
+.acf .composer textarea.hl + .input-hl { color: inherit; }
 /* 빈 곳 클릭으로 옮긴 포커스는 치기 전까지 커서를 숨긴다 (app.js parked, 사용자 2026-11-02) */
 .acf .composer textarea.parked { caret-color: transparent; }
 .acf .composer button.send { width: 34px; height: 34px; padding: 0; border-radius: 50%; display: grid; place-items: center; align-self: flex-end; }
@@ -1043,9 +1046,11 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .act-strip .fill > i.st-off { top: calc(50% - 1px); bottom: auto; height: 2px; opacity: .7; }
 .acf .act-strip .lane > u, .acf .act-strip .lane > b { position: absolute; top: 0; left: round(var(--x), 1px); margin-left: -1px; } /* 소수 위치면 선마다 굵기가 달라지고 띠가 흐를 때 흔들린다 */
 .acf .act-strip .lane > u { width: 1px; height: 100%; background: color-mix(in srgb, light-dark(var(--acf-fg), var(--acf-bg)) 35%, transparent); }
-.acf .act-strip .lane > u.big { top: -37.5%; width: 1.5px; height: 175%; background: color-mix(in srgb, light-dark(var(--acf-fg), var(--acf-bg)) 90%, transparent); }
-.acf .act-strip .lane > b { width: 1.5px; height: 100%; background: light-dark(var(--acf-bg), var(--acf-fg)); }
+.acf .act-strip .lane > u.big { top: -37.5%; width: 1.5px; height: 175%; background: color-mix(in srgb, light-dark(var(--acf-fg), var(--acf-bg)) 90%, transparent); background-clip: padding-box;
+  border-block: 3px solid light-dark(color-mix(in srgb, var(--acf-fg) 90%, transparent), var(--acf-muted)); } /* 바 밖 위아래 3px — 다크에서는 바탕색과 같아 안 보여 시각 글자색으로 (ticket slcode-small-fixes-1204) */
+.acf .act-strip .lane > b { width: 1.5px; height: 100%; background: light-dark(var(--acf-bg), #fff); } /* 다크는 #fff — 테마 글자색은 catppuccin·superlite 의 밝은 초록 위에서 옅다 (사용자 2026-12-04) */
 .acf .act-strip .lane > b.answered { background: #ffd43b; } /* 노란색 (사용자 2026-12-03) — --acf-warn 은 라이트에서 갈색이라 초록 위에서 묻힌다 */
+[data-theme="solarized-light"] .acf .act-strip .lane > b.answered { background: #f0b400; } /* 올리브 초록 위에서 #ffd43b 가 옅다 (사용자 2026-12-04) */
 .acf .act-strip .lane > b.peek { top: 35%; height: 30%; opacity: .6; }
 .acf .act-strip .lane > b::before { content: ""; position: absolute; inset: -6px -10px; } /* 근처에서는 구간의 title 대신 시각(.act-tip)만 뜨게 덮는다 */
 .acf .act-rec { position: relative; }
