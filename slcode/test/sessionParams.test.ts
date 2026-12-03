@@ -44,7 +44,7 @@ test('CLI: -P·--param 이름 오류는 열기 전에, resume 에 주면 오류.
   assert.deepEqual(EventLog.list(corePaths(dir).sessionsDir), [], '세션을 만들지 않았다');
   const calls = path.join(bin, 'calls.json');
   fs.writeFileSync(path.join(bin, 'superlite'), `#!${process.execPath}\nrequire('fs').writeFileSync(${JSON.stringify(calls)}, JSON.stringify(process.argv.slice(2)));\nconsole.log('s-card-1');\n`, { mode: 0o755 });
-  r = await run(dir, ['new', work, '-P', 'ORCH_ROLE=worker', '--param', 'ORCH_BRANCH=feat/x'], { SUPERLITE_SOCK: '/tmp/fake.sock', PATH: `${bin}:${process.env.PATH}` });
+  r = await run(dir, ['new', work, '-P', 'ORCH_ROLE=worker', '--param', 'ORCH_BRANCH=feat/x'], { SUPERLITE_SOCK: '/tmp/fake.sock', SLCODE_ISOLATE: undefined, PATH: `${bin}:${process.env.PATH}` });
   assert.equal(r.code, 0, r.stderr);
   assert.deepEqual(JSON.parse(fs.readFileSync(calls, 'utf8')), ['slcode.new', '--cwd', work, '--param', 'ORCH_ROLE=worker\nORCH_BRANCH=feat/x']);
 });

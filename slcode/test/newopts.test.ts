@@ -35,7 +35,7 @@ function fakeShim() {
   const bin = tmp('slcode-shim-');
   const calls = path.join(bin, 'calls');
   fs.writeFileSync(path.join(bin, 'superlite'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${calls}'\necho s-card-1\n`, { mode: 0o755 });
-  return { env: { SUPERLITE_SOCK: '/tmp/fake.sock', PATH: `${bin}:${process.env.PATH}` }, calls: () => (fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').trim().split('\n').filter((l) => l.startsWith('slcode.')) : []) };
+  return { env: { SUPERLITE_SOCK: '/tmp/fake.sock', SLCODE_ISOLATE: undefined, PATH: `${bin}:${process.env.PATH}` }, calls: () => (fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').trim().split('\n').filter((l) => l.startsWith('slcode.')) : []) };
 }
 const metaOf = (dir: string, title: string) => EventLog.list(corePaths(dir).sessionsDir).find((m) => m.title === title);
 async function events(dir: string, s: string) {

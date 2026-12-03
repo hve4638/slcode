@@ -41,7 +41,7 @@ test('CLI: superlite 안의 new 는 --env 를 줄바꿈으로 합쳐 slcode.new 
   const dir = tmp('slcode-senv-'), work = tmp('slcode-work-'), bin = tmp('slcode-shim-');
   const calls = path.join(bin, 'calls.json');
   fs.writeFileSync(path.join(bin, 'superlite'), `#!${process.execPath}\nrequire('fs').writeFileSync(${JSON.stringify(calls)}, JSON.stringify(process.argv.slice(2)));\nconsole.log('s-card-1');\n`, { mode: 0o755 });
-  const r = await run(dir, ['new', work, '--env', 'SE_A=1', '--env', 'SE_B=two words'], { SUPERLITE_SOCK: '/tmp/fake.sock', PATH: `${bin}:${process.env.PATH}` });
+  const r = await run(dir, ['new', work, '--env', 'SE_A=1', '--env', 'SE_B=two words'], { SUPERLITE_SOCK: '/tmp/fake.sock', SLCODE_ISOLATE: undefined, PATH: `${bin}:${process.env.PATH}` });
   assert.equal(r.code, 0, r.stderr);
   assert.deepEqual(JSON.parse(fs.readFileSync(calls, 'utf8')), ['slcode.new', '--cwd', work, '--env', 'SE_A=1\nSE_B=two words']);
 });

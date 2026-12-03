@@ -186,7 +186,8 @@ flow 절차 (세션 안의 에이전트가 친다 — Claude 세션은 같은 �
   start-page [folder] [--json]   superlite 카드의 시작 화면 html, --json 이면 그 목록 (플러그인이 쓴다)
   start-call <method> [<json>]   superlite 카드 시작 화면의 요청 (plugins.list|check|set|export|add|update, prompt.list|create|remove|get|fetch|save [--cwd F], profile.list|add|set|remove|rename, provider.list|save|remove|models|keySave|keyRemove, 플러그인이 쓴다)
   discard <s>                    시작 화면에서 연 빈 세션(첫 메시지 전)을 닫고 지운다 — 카드의 '시작 화면으로' (플러그인이 쓴다, new --from-start 로 연 세션)
-공통: --dir D (SLCODE_DIR 대체), --help, --version [--json] (--json 이면 {"version","build"} — build 는 dist/cli.js 의 mtime)`;
+공통: --dir D (SLCODE_DIR 대체), --help, --version [--json] (--json 이면 {"version","build"} — build 는 dist/cli.js 의 mtime)
+env SLCODE_ISOLATE=1: superlite 터미널 안이어도 밖처럼 — 카드를 열지 않는다 (new·resume·continue·import·slcode·team new). 시험·데모용, 하위 프로세스에도 넘어간다`;
 
 /** 카드 서비스(--stdio)의 stderr 는 tmux pane 으로만 가 카드에 닿지 않는다 — hello 전에 오류로 끝나면 마지막 오류를 stdout 프레임 {"fatal"} 로도 낸다 (ticket slcode-sidebar-new-stuck) */
 let lastError = '', helloSent = false;
@@ -466,7 +467,7 @@ async function teamNew(args: string[]): Promise<void> {
   }
   const where = `${cwd}${wt ? ` on branch ${wt.branch}` : ''}${teamFlow !== undefined ? ` with flow ${flags.flow ?? def!.flow}` : ''}`;
   // 카드는 리더 카드 아래에 묶인다 (--parent, ticket slcode-builtin-orchestrate 사용자 2026-12-01)
-  if (process.env.SUPERLITE_SOCK) spawnSync('superlite', ['slcode.resume', '--id', id, '--parent', me], { encoding: 'utf8' });
+  if (inSuperlite()) spawnSync('superlite', ['slcode.resume', '--id', id, '--parent', me], { encoding: 'utf8' });
   if (flags.wait) {
     // id 는 기다리기 전에 stderr 로 — MCP 도구가 멈출 때(Esc) 팀원의 턴도 멈추려고 읽는다
     err(`teammate ${id} started in ${where} — waiting for its answer`);
@@ -709,13 +710,16 @@ async function startWeb(cwd: string) {
     process.exit(0);
   } catch (e) { err((e as Error).message); process.exit(1); }
 }
-/** new·resume·continue 공통 — 카드로 갈 자리인가: superlite 터미널 안(SUPERLITE_SOCK)이고 --web·--stdio(카드 서비스 자신 — 다시 카드를
+/** superlite 터미널 안인가 — SLCODE_ISOLATE=1 이면 밖으로 친다: 시험·데모가 사용자 superlite 에 카드를 열지 않게. 하위 프로세스(시험이 띄운 팀원)에도
+ *  넘어가도록 플래그가 아닌 env (ticket slcode-isolated-no-card, 사용자 2026-12-04 — 세션 폴더로 자동 판단하는 안은 기각) */
+const inSuperlite = () => !!process.env.SUPERLITE_SOCK && process.env.SLCODE_ISOLATE !== '1';
+/** new·resume·continue 공통 — 카드로 갈 자리인가: superlite 터미널 안(inSuperlite)이고 --web·--stdio(카드 서비스 자신 — 다시 카드를
  *  열면 돈다)가 없을 때 (ticket slcode-resume-like-new). --host·--port 는 웹일 때만이라 --no-web 과 함께면 오류, 카드로 갈 자리에서
  *  --web 없이 주면 카드인지 웹인지 모호해 아무것도 열지 않고 끝낸다 */
 function toCard(): boolean {
   const listen = flags.host !== undefined || flags.port !== undefined;
   if (flags['no-web'] && (flags.web || listen)) usage('--no-web cannot be combined with --web, --host or --port');
-  if (!process.env.SUPERLITE_SOCK || flags.web || flags.stdio) return false;
+  if (!inSuperlite() || flags.web || flags.stdio) return false;
   if (listen) {
     const given = (['host', 'port'] as const).filter((k) => flags[k] !== undefined).map((k) => `--${k}`);
     err(`warning: ${given.join(' and ')} ${given.length > 1 ? 'are' : 'is'} ambiguous inside superlite; add --web to serve over the web, or drop ${given.length > 1 ? 'them' : 'it'} to open a card`);

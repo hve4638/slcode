@@ -48,7 +48,7 @@ function fakeShim(mode: 'ok' | 'unknown' | 'unreachable' | 'fail' | 'nofocus') {
     nofocus: 'case "$*" in *--focus*) echo "superlite: unknown option --focus" >&2; exit 2;; esac; echo s-card-1',
   }[mode];
   fs.writeFileSync(path.join(bin, 'superlite'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${calls}'\n${body}\n`, { mode: 0o755 });
-  const env = { SUPERLITE_SOCK: '/tmp/fake.sock', PATH: `${bin}:${process.env.PATH}` };
+  const env = { SUPERLITE_SOCK: '/tmp/fake.sock', SLCODE_ISOLATE: undefined, PATH: `${bin}:${process.env.PATH}` };
   // slcode.* 호출만 — 띄운 세션의 claude 가 사용자 훅으로 `superlite agent-event` 를 부르기도 한다
   return { env, calls: () => (fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').trim().split('\n').filter((l) => l.startsWith('slcode.')) : []) };
 }
@@ -132,6 +132,24 @@ test('superlite 안 폴백: --web·--stdio·동사 없음·연결 불가는 웹 
   const f = fakeShim('fail');
   const r = await run(dir, ['new', '.', '--no-web'], { cwd: work, env: f.env });
   assert.equal(r.code, 1); assert.match(r.stderr, /card failed/);
+});
+
+test('SLCODE_ISOLATE=1 이면 superlite 안이어도 심을 부르지 않는다 — new·resume 은 --no-web 이면 화면 없이, 동사 없는 slcode 는 웹 (ticket slcode-isolated-no-card)', async () => {
+  const dir = tmp('slcode-bare-');
+  const work = fs.realpathSync(tmp('slcode-work-'));
+  stored(dir, 'iso11111', work, { closedAt: 100 });
+  const shim = fakeShim('ok');
+  const env = { ...shim.env, SLCODE_ISOLATE: '1' };
+  const n = await serveOnce(dir, ['new', '.', '--no-web'], { cwd: work, env });
+  assert.ok(n.first.endsWith('/sock'), n.first + n.err);
+  const r = await serveOnce(dir, ['resume', 'iso11111', '--no-web'], { env });
+  assert.ok(r.first.endsWith('/sock'), r.first + r.err);
+  const w = await serveOnce(dir, ['--port', '0'], { cwd: work, env });
+  assert.match(w.first, /^http:\/\/127\.0\.0\.1:\d+\/$/, w.first + w.err);
+  assert.deepEqual(shim.calls(), []);
+  // 켜지 않으면 지금처럼 카드
+  const c = await run(dir, ['new', '.'], { cwd: work, env: shim.env });
+  assert.equal(c.code, 0, c.stderr); assert.deepEqual(shim.calls(), [`slcode.new --cwd ${work}`]);
 });
 
 /** 꺼진 세션 하나를 지어낸다 — 꺼진 시각은 closedAt, 없으면 updatedAt */

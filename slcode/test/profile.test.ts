@@ -166,7 +166,7 @@ test('CLI: profile add·set·list, new --profile 은 없는 이름을 열기 전
   // 카드로 — 가짜 superlite 심이 받은 인자
   const bin = tmp('shim'), calls = path.join(bin, 'calls');
   fs.writeFileSync(path.join(bin, 'superlite'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${calls}'\necho s-card-1\n`, { mode: 0o755 });
-  const card = await run(dir, ['new', os.tmpdir(), '--profile', 'basic'], { SUPERLITE_SOCK: '/tmp/fake.sock', PATH: `${bin}:${process.env.PATH}` });
+  const card = await run(dir, ['new', os.tmpdir(), '--profile', 'basic'], { SUPERLITE_SOCK: '/tmp/fake.sock', SLCODE_ISOLATE: undefined, PATH: `${bin}:${process.env.PATH}` });
   assert.equal(card.code, 0, card.stderr);
   assert.match(fs.readFileSync(calls, 'utf8'), /^slcode\.new --cwd \S+ --profile basic$/m);
   const resume = await run(dir, ['resume', 'abc', '--profile', 'bare']);

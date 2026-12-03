@@ -134,6 +134,18 @@ test('team new --subagent (답하면 닫힘 끔): 리더가 입력을 쥐고, �
   assert.ok(await until(async () => !(await sockAlive(sockOf(dir, kid)))), '팀원도 닫혔다');
 });
 
+test('team new 는 superlite 안이면 팀원 카드를 리더 아래에 연다 — SLCODE_ISOLATE=1 이면 부르지 않는다 (ticket slcode-isolated-no-card)', async (t) => {
+  const { dir, work, lid } = await start(t);
+  const bin = tmp('slcode-shim-'), calls = path.join(bin, 'calls');
+  fs.writeFileSync(path.join(bin, 'superlite'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${calls}'\n`, { mode: 0o755 });
+  const shim = { SUPERLITE_SOCK: '/tmp/fake.sock', PATH: `${bin}:${process.env.PATH}` };
+  const read = () => (fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').trim().split('\n').filter((l) => l.startsWith('slcode.')) : []);
+  const iso = await cli(dir, lid, ['team', 'new', '--cwd', work, '-d', '--', 'no-call'], { ...shim, SLCODE_ISOLATE: '1' });
+  assert.equal(iso.code, 0, iso.err); assert.deepEqual(read(), []);
+  const on = await cli(dir, lid, ['team', 'new', '--cwd', work, '-d', '--', 'no-call'], { ...shim, SLCODE_ISOLATE: undefined });
+  assert.equal(on.code, 0, on.err); assert.deepEqual(read(), [`slcode.resume --id ${on.out.trim()} --parent ${lid}`]);
+});
+
 test('subagent 는 Claude 서브에이전트처럼: --wait 면 답이 메시지 대신 명령 출력으로 오고, 답하면 닫히고, 다시 시키면 다시 뜬다. 기다리던 명령이 끊기면 답은 메시지로 간다', async (t) => {
   const { dir, work, psock, lid } = await start(t);
   const closedMails = () => mailTurns(dir, lid, 'closed').length;

@@ -1,6 +1,8 @@
 // 테스트 프로세스와 그 자식(core)의 env — 테스트가 띄운 세션이 사용자 ~/.claude/sessions 에 오르지 않게 Claude Code 등록을 끈다 (claudePeer.ts).
 // 등록을 보는 테스트는 SLCODE_CLAUDE_PEER 를 직접 정한다.
 process.env.SLCODE_CLAUDE_PEER ??= '0';
+// 테스트가 superlite 터미널 안(SUPERLITE_SOCK)에서 돌아도 사용자 superlite 에 카드를 열지 않는다 — new·resume·import·team new 가 밖처럼 간다 (cli.ts inSuperlite, ticket slcode-isolated-no-card)
+process.env.SLCODE_ISOLATE = '1';
 // 새 세션이 뒤에서 다른 벤더의 모델 목록을 받아 두는 일(modelCache.prefetchModels)도 끈다 — 세션마다 Claude Code·codex 가 한 번 더 뜬다. 그것을 보는 테스트는 직접 켠다
 process.env.SLCODE_MODEL_PREFETCH ??= '0';
 // 내장 에이전트 플러그인(builtin/)도 끈다 — 시험이 띄운 세션의 플러그인·flow·명령 목록에 끼지 않게. 내장을 보는 시험은 PKG/builtin 을 직접 본다 (client.ts BUILTIN_DIR)
