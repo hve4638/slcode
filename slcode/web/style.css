@@ -1036,14 +1036,23 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .act-dim { color: var(--acf-muted); font-size: 11px; }
 .acf .act-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--c); flex: none; }
 .acf .act-dot.st-waiting { animation: acf-blink 1s steps(2) infinite; }
-.acf .act-strip { display: grid; gap: 2px; }
-.acf .act-strip .lane { position: relative; height: 9px; border-radius: 3px; background: var(--acf-soft); }
-.acf .act-strip .lane > i { position: absolute; top: 0; bottom: 0; background: var(--c); }
-.acf .act-strip .lane > i:first-of-type { border-radius: 3px 0 0 3px; }
-.acf .act-strip .lane > i.st-off { top: calc(50% - 1px); bottom: auto; height: 2px; }
-.acf .act-strip .lane > b { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--acf-fg); border-radius: 1px; }
-.acf .act-strip .lane > b.peek { background: var(--acf-muted); top: 1px; bottom: 1px; }
-.acf .act-strip .ax { display: flex; justify-content: space-between; font: 11px var(--acf-mono); color: var(--acf-muted); }
+/* 띠 (ticket slcode-activity-strip-time-ticks) — 두께·굵기·진하기는 사용자가 조절판으로 고른 값이다 (2026-12-03). 눈금(u)은 어두운 색, 요청(b)은 밝은 색으로 가른다 */
+.acf .act-strip .lane { position: relative; height: 8px; }
+.acf .act-strip .fill { position: absolute; inset: 0; overflow: hidden; border-radius: 2px; background: var(--acf-soft); }
+.acf .act-strip .fill > i { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--c) 92%, var(--acf-panel)); }
+.acf .act-strip .fill > i.st-off { top: calc(50% - 1px); bottom: auto; height: 2px; opacity: .7; }
+.acf .act-strip .lane > u, .acf .act-strip .lane > b { position: absolute; top: 0; left: round(var(--x), 1px); margin-left: -1px; } /* 소수 위치면 선마다 굵기가 달라지고 띠가 흐를 때 흔들린다 */
+.acf .act-strip .lane > u { width: 1px; height: 100%; background: color-mix(in srgb, light-dark(var(--acf-fg), var(--acf-bg)) 35%, transparent); }
+.acf .act-strip .lane > u.big { top: -37.5%; width: 1.5px; height: 175%; background: color-mix(in srgb, light-dark(var(--acf-fg), var(--acf-bg)) 90%, transparent); }
+.acf .act-strip .lane > b { width: 1.5px; height: 100%; background: light-dark(var(--acf-bg), var(--acf-fg)); }
+.acf .act-strip .lane > b.answered { background: #ffd43b; } /* 노란색 (사용자 2026-12-03) — --acf-warn 은 라이트에서 갈색이라 초록 위에서 묻힌다 */
+.acf .act-strip .lane > b.peek { top: 35%; height: 30%; opacity: .6; }
+.acf .act-strip .lane > b::before { content: ""; position: absolute; inset: -6px -10px; } /* 근처에서는 구간의 title 대신 시각(.act-tip)만 뜨게 덮는다 */
+.acf .act-rec { position: relative; }
+.acf .act-tip { position: absolute; z-index: 1; bottom: 30px; transform: translateX(-50%); padding: 1px 7px; border: 1px solid var(--acf-line); border-radius: 6px; background: var(--acf-panel); color: var(--acf-fg); box-shadow: 0 2px 8px var(--acf-shadow); font: 11px/1.5 var(--acf-sans); white-space: nowrap; pointer-events: none; }
+.acf .act-tip[hidden] { display: none; }
+.acf .act-strip .ax { position: relative; height: 13px; margin-top: 4px; font: 9px/13px var(--acf-mono); color: var(--acf-muted); }
+.acf .act-strip .ax span { position: absolute; left: clamp(2.5ch, var(--x), 100% - 2.5ch); transform: translateX(-50%); } /* 시각은 다섯 글자 — 양 끝에서 잘리지 않게 안쪽으로 */
 
 /* 모달 — 세 화면이 같은 크기 안에서 바뀐다 */
 .acf dialog.act-dlg { width: min(940px, calc(100vw - 24px)); }

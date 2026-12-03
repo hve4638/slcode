@@ -159,8 +159,26 @@ export function activityPanel(h, rpc, { getId, root, feed, input }) {
     const line = c
       ? h('div', { class: 'act-now' }, h('span', { class: `act-dot st-${c.cls}` }), h('b', {}, c.main), h('span', { class: 'act-dim' }, fmtDur(now - c.since)), c.sub ? h('span', { class: 'act-dim' }, c.sub) : null)
       : h('div', { class: 'act-now' }, h('span', { class: 'act-dim' }, '—'));
-    body.replaceChildren(line, strip(now));
+    body.replaceChildren(line, strip(now), tip);
+    showTip(now);
   }
+  // 요청·답변 선 근처에 마우스를 두면 그 시각 (사용자 2026-12-03). 띠는 1초마다 다시 그려져 title 로는 뜨기 전에 사라진다 — 마우스 자리를 기억해 그릴 때마다 다시 맞춘다
+  const NEAR_X = 10, NEAR_Y = 12; // 바가 얇아 위아래로 바보다 넓게 잡는다 (사용자 그림 2026-12-03)
+  const tip = h('div', { class: 'act-tip', hidden: '' });
+  let mouse = null;
+  function showTip(now) {
+    const lane = body.querySelector('.lane').getBoundingClientRect();
+    const x = (p) => lane.left + (1 - (now - p.t) / WIN) * lane.width;
+    const p = mouse && Math.abs(mouse.y - (lane.top + lane.height / 2)) <= lane.height / 2 + NEAR_Y
+      ? [...(res?.points ?? []), ...(res?.peeks ?? [])].filter((q) => q.t > now - WIN && Math.abs(x(q) - mouse.x) <= NEAR_X).sort((q, w) => Math.abs(x(q) - mouse.x) - Math.abs(x(w) - mouse.x))[0] : null;
+    tip.hidden = !p;
+    if (!p) return;
+    tip.textContent = `${p.kind === 'sent' ? '요청 보냄' : p.kind === 'answered' ? '질문 답변함' : '잠깐 확인'} ${hhmm(p.t)}`;
+    const half = tip.offsetWidth / 2;
+    tip.style.left = `${Math.min(lane.width - half, Math.max(half, x(p) - lane.left))}px`;
+  }
+  body.addEventListener('mousemove', (e) => { mouse = { x: e.clientX, y: e.clientY }; showTip(coreNow()); });
+  body.addEventListener('mouseleave', () => { mouse = null; tip.hidden = true; });
   function strip(now) {
     const a = now - WIN;
     const pos = (t) => `${Math.max(0, (t - a) / WIN) * 100}%`;
@@ -174,9 +192,18 @@ export function activityPanel(h, rpc, { getId, root, feed, input }) {
       if (l && l.cls === c && x.from - l.to < 1000) l.to = Math.max(l.to, to); else coarse.push({ from: x.from, to, cls: c });
     }
     const segs = coarse.filter((x) => x.to > a).map((x) => h('i', { class: `st-${x.cls}`, style: `left:${pos(x.from)};width:${wid(x.from, x.to)}`, title: `${CL[x.cls]} ${hhmm(x.from)}~${hhmm(Math.min(x.to, now))}` }));
-    const ticks = [...(res?.points ?? []).filter((p) => p.t > a).map((p) => h('b', { style: `left:${pos(p.t)}`, title: `${p.kind === 'sent' ? '요청 보냄' : '질문 답변함'} ${hhmm(p.t)}` })),
-      ...(res?.peeks ?? []).filter((p) => p.t > a).map((p) => h('b', { class: 'peek', style: `left:${pos(p.t)}`, title: `잠깐 확인 ${hhmm(p.t)}` }))];
-    return h('div', { class: 'act-strip' }, h('div', { class: 'lane' }, ...segs, ...ticks), h('div', { class: 'ax' }, h('span', {}, '1시간 전'), h('span', {}, '지금')));
+    const ticks = [...(res?.points ?? []).filter((p) => p.t > a).map((p) => h('b', { class: p.kind, style: `--x:${pos(p.t)}` })),
+      ...(res?.peeks ?? []).filter((p) => p.t > a).map((p) => h('b', { class: 'peek', style: `--x:${pos(p.t)}` }))];
+    // 시각 눈금 (ticket slcode-activity-strip-time-ticks, 사용자 2026-12-03) — 5분마다 얇은 선, 정각·30분은 굵은 선과 시각
+    const marks = [], labels = [];
+    const d = new Date(a);
+    d.setMinutes((Math.floor(d.getMinutes() / 5) + 1) * 5, 0, 0);
+    for (let t = d.getTime(); t <= now; t += 5 * M) {
+      const big = new Date(t).getMinutes() % 30 === 0;
+      marks.push(h('u', { class: big ? 'big' : '', style: `--x:${pos(t)}` }));
+      if (big) labels.push(h('span', { style: `--x:${pos(t)}` }, hhmm(t)));
+    }
+    return h('div', { class: 'act-strip' }, h('div', { class: 'lane' }, h('div', { class: 'fill' }, ...segs), ...marks, ...ticks), h('div', { class: 'ax' }, ...labels));
   }
 
   let loading = null;
