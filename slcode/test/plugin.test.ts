@@ -513,7 +513,7 @@ test('카드 알림 (ticket slcode-notify-presets): 살아 있으면 idle, 도�
     ev({ kind: 'approval.requested', requestId: 'r1', name: 'AskUserQuestion', input: { questions: [{ question: '어느 쪽?' }] } });
     ev({ kind: 'approval.requested', requestId: 'r2', name: 'Bash', input: {} });
     ev({ kind: 'approval.resolved', requestId: 'r1' });
-    assert.deepEqual(drain(), [['notify', '어느 쪽?', { color: 'yellow', id: 'ask:r1' }], ['notify', 'Permission: Bash', { color: 'yellow', id: 'ask:r2' }], ['clear', 'ask:r1']]);
+    assert.deepEqual(drain(), [['notify', '어느 쪽?', { color: 'yellow', id: 'ask:r1', keep: true }], ['notify', 'Permission: Bash', { color: 'yellow', id: 'ask:r2', keep: true }], ['clear', 'ask:r1']]);
     // 오류로 멈춘 턴은 같은 id 의 빨간 줄(첫 줄 첫 문장), 중지한 턴은 올리지 않는다 (ticket slcode-turn-error-red-notify)
     for (const end of [
       { ok: false, error: 'API Error: 529 Overloaded. This is a server-side issue, usually temporary.\nmore', interrupted: false },
@@ -543,7 +543,7 @@ test('카드 알림 (ticket slcode-attach-pending-approval-dot): 붙을 때 이�
     ] } });
     await tick();
     const asks = c.sent.filter((s) => s[0] === 'notify' && (s[2] as any)?.color === 'yellow');
-    assert.deepEqual(asks, [['notify', '어느 쪽?', { color: 'yellow', id: 'ask:r1' }], ['notify', 'Permission: Bash', { color: 'yellow', id: 'ask:r2' }]]);
+    assert.deepEqual(asks, [['notify', '어느 쪽?', { color: 'yellow', id: 'ask:r1', keep: true }], ['notify', 'Permission: Bash', { color: 'yellow', id: 'ask:r2', keep: true }]]);
   } finally { await c.restore(); }
 });
 

@@ -127,8 +127,17 @@ export abstract class AgentSession {
     if (this.rawOn && raw !== undefined) ev = { ...ev, raw };
     const e: LoggedEvent = { seq: ++this.seq, at: Date.now(), ev };
     this.log.append(e);
-    for (const l of this.listeners) l(e);
+    // 구독자가 받는 중에 낸 이벤트는 지금 이벤트를 모두에게 낸 뒤에 — 구독자가 기록과 같은 순서로 받는다. core 는 idle 을 받자마자 밀린 메일을 넣어
+    // turn.start·running 을 낸다. 바로 내면 뒤쪽 구독자(카드 attach)가 running 다음에 idle 을 받아 도는 세션을 idle 로 그렸다 (ticket slcode-notify-ask-running)
+    this.backlog.push(e);
+    if (this.delivering) return;
+    this.delivering = true;
+    try {
+      for (let x = this.backlog.shift(); x; x = this.backlog.shift()) for (const l of this.listeners) l(x);
+    } finally { this.delivering = false; }
   }
+  private backlog: LoggedEvent[] = [];
+  private delivering = false;
 
   abstract pendingApprovals(): ApprovalRequest[];
   abstract send(text: string, origin?: string | null, attachments?: Attachment[]): void;

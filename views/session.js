@@ -148,9 +148,10 @@ export function mount(el, ctx) {
   }
   /** 오류 문구의 첫 줄 첫 문장 — 'API Error: 529 Overloaded. This is a server-side issue, …' 는 'API Error: 529 Overloaded' 로 */
   function brief(error) { return String(error || 'failed').split('\n')[0].split(/\.\s/)[0].slice(0, 120); }
-  /** 질문·권한 확인 한 건의 노란 알림 — 요청마다 id 가 고정이라 다시 보내면 그 줄을 덮어쓴다 */
+  /** 질문·권한 확인 한 건의 노란 알림 — 요청마다 id 가 고정이라 다시 보내면 그 줄을 덮어쓴다. keep 이라 카드를 봐도 답할 때까지 동그라미가 노랗다
+   *  (상자 줄도 남는다, 사용자 2026-12-04 ticket slcode-notify-ask-running) */
   function ask(q) {
-    void ctx.notify(q.name === 'AskUserQuestion' ? q.input?.questions?.[0]?.question || 'Question' : `Permission: ${q.name}`, { color: 'yellow', id: `ask:${q.requestId}` });
+    void ctx.notify(q.name === 'AskUserQuestion' ? q.input?.questions?.[0]?.question || 'Question' : `Permission: ${q.name}`, { color: 'yellow', id: `ask:${q.requestId}`, keep: true });
   }
   // 상자의 줄 (사용자 2026-11-21) — 터미널 claude·codex 와 같게 턴 끝남은 green, 질문·권한 확인은 yellow. 오류(API 오류·인증 실패)로 멈춘 턴은 red(사용자 2026-11-23),
   // 중단한 턴은 올리지 않는다. 끝남·오류는 카드마다 한 줄(id done, 마지막 턴 결과)이고 다시 돌기 시작하면 비활성이 된다, 질문은 요청마다 한 줄이고 다른 곳에서 답해도 비활성이 된다. attach 는 since FAR 라 카드를
