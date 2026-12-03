@@ -171,7 +171,7 @@ flow 절차 (세션 안의 에이전트가 친다 — Claude 세션은 같은 �
   hook <claude|codex> <plugin folder> <event>
                                  export 한 플러그인의 js/ts 훅을 한 번 돌린다 (훅 입력 JSON 은 stdin, 출력은 하네스 훅 JSON) — hooks.json 이 부르는 것
 세션 시작 프로필 (new --profile 로 고른다. 바꾼 프로필은 그 프로필로 띄우는 다음 기동부터. Codex 세션은 따르지 않는다)
-  기본 제공: default (설치한 플러그인·사용자·프로젝트 설정 전부), minimal (플러그인·사용자·프로젝트 설정·Claude 내장 skill 없음). 고칠 수 없다
+  기본 제공: default (slcode 추천 — 전부 싣고 slcode 와 겹치는 Claude 도구 Agent·Workflow·ListAgents·SendMessage·EnterWorktree·ExitWorktree 를 뺀다), bare (slcode 요소 없음 — 플러그인·slcode 지시문·도구·프롬프트 고정을 빼고 Claude 는 설정 그대로). 고칠 수 없다
   profile add <name> [--from P] [<key>=<value> ...]
                                  새 프로필 — P(생략 시 default)의 값으로 시작하고 profile set 과 같은 값을 얹는다
   profile remove <name>          지운다 (그 프로필의 세션은 다음 기동부터 default)

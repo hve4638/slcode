@@ -309,7 +309,9 @@ export function previewDialog(h, rpc, get) {
       ['claude.web', '웹', 'disallowedTools: ["WebFetch", "WebSearch"]'], ['claude.background', '백그라운드 실행', 'CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1'], ['claude.workflow', '워크플로 도구', 'CLAUDE_CODE_DISABLE_WORKFLOWS=1'],
       ['claude.hooks', '훅', 'disableAllHooks: true'], ['claude.skillShell', '스킬 안 셸 실행', 'disableSkillShellExecution: true'],
       ['claude.schedule', '예약', 'disallowedTools: ["CronCreate", "CronDelete", "CronList", "ScheduleWakeup"]'], ['claude.todo', '할 일 도구', 'CLAUDE_CODE_ENABLE_TODO_TOOLS=1 (켜는 값)'],
-      ['claude.advisor', 'advisor 도구', 'CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1'], ['claude.mcpTasks', 'MCP 긴 작업', 'CLAUDE_CODE_DISABLE_MCP_TASKS=1']]],
+      ['claude.advisor', 'advisor 도구', 'CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1'], ['claude.mcpTasks', 'MCP 긴 작업', 'CLAUDE_CODE_DISABLE_MCP_TASKS=1'],
+      // slcode 도구 (ticket slcode-profile-builtin-revamp, 사용자 2026-12-04) — 끄면 MCP 서버 slcode 를 싣지 않는다. 프롬프트 고정(slcode.pin)은 프로필 전용이라 여기 없다
+      ['slcode.tools', 'slcode 도구', 'mcpServers: { slcode } 빼기']]],
     ['talk', '모델·대화', [['claude.thinking', '생각(thinking)', 'CLAUDE_CODE_DISABLE_THINKING=1'], ['claude.ultrathink', 'ultrathink', 'CLAUDE_CODE_DISABLE_ULTRATHINK=1', 'claude.thinking'],
       ['claude.attachments', '첨부', 'CLAUDE_CODE_DISABLE_ATTACHMENTS=1'], ['claude.fileMentions', '@파일 언급', 'CLAUDE_CODE_DISABLE_FILE_MENTIONS=1', 'claude.attachments'],
       ['claude.autoCompact', '자동 compact', 'autoCompactEnabled: false']]],
@@ -336,7 +338,7 @@ export function previewDialog(h, rpc, get) {
     'claude.agent': 'Agent 도구로 하위 에이전트 띄우기', 'claude.builtinAgents': '내장 Explore·Plan 하위 에이전트', 'claude.web': 'WebFetch·WebSearch 도구', 'claude.schedule': 'Cron·ScheduleWakeup 예약 도구',
     'claude.hooks': '설정 파일과 플러그인의 훅 실행', 'claude.skillShell': '스킬·사용자 명령 안의 셸 실행', 'claude.todo': 'TodoWrite 할 일 도구', 'claude.advisor': 'advisor 도구', 'claude.mcpTasks': 'MCP 서버의 긴 작업',
     'claude.thinking': '모델의 생각(thinking)', 'claude.ultrathink': 'ultrathink 키워드', 'claude.attachments': '첫 메시지·턴에 붙는 첨부', 'claude.fileMentions': '@파일 언급 첨부', 'claude.autoCompact': '컨텍스트가 차면 자동 compact',
-    'claude.apiSkill': '내장 claude-api 스킬', 'claude.ccSkill': '내장 Claude Code 안내 스킬', 'claude.policySkills': '내장 정책 스킬' };
+    'slcode.tools': 'Subagent·BackgroundRun·FlowSelect 등 slcode 도구', 'claude.apiSkill': '내장 claude-api 스킬', 'claude.ccSkill': '내장 Claude Code 안내 스킬', 'claude.policySkills': '내장 정책 스킬' };
   const unitDraft = new Map();
   // 항목의 영향 (session.unitEffect) — 이름을 누르면 오른쪽 칸에 그 항목이 넣고 빼는 글. 받은 것은 core 가 다시 뜨거나 세션·모델이 바뀌면 버린다
   const effects = new Map(); // 키 → { loading } | { error } | { now, on, off }

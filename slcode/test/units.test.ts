@@ -91,12 +91,12 @@ test('claude: session.units 는 지금 값을, session.unitEffect 는 항목 하
   };
   let s = await open();
   try {
-    // 지금 값은 글을 받지 않고 — slcode 는 auto memory 를 늘 끈다, 프로필 default 는 다 싣는다
+    // 지금 값은 글을 받지 않고 — slcode 는 auto memory 를 늘 끈다, 프로필 default 는 slcode 와 겹치는 Claude 도구를 막는다 (ticket slcode-profile-builtin-revamp)
     const { units } = await s.c.request('session.units', { id: s.id }) as { units: Record<string, boolean> };
-    assert.equal(Object.keys(units).length, 33);
+    assert.equal(Object.keys(units).length, 39, '표의 35 + default 가 막는 도구 줄 4');
     assert.equal(units['claude.memory'], false);
-    // 기능 무리 — 도구는 막지 않았고, 켜는 env(할 일 도구)는 꺼져 있고, 설정 키는 기본값
-    assert.equal(units['claude.agent'], true);
+    assert.deepEqual([units['claude.agent'], units['claude.workflow'], units['claude.tool:SendMessage'], units['claude.tool:EnterWorktree'], units['slcode.tools'], units['slcode.pin']], [false, false, false, false, true, true]);
+    // 기능 무리 — 켜는 env(할 일 도구)는 꺼져 있고, 설정 키는 기본값
     assert.equal(units['claude.todo'], false);
     assert.equal(units['claude.hooks'], true);
     assert.equal(units['claude.autoCompact'], true);
@@ -121,12 +121,17 @@ test('claude: session.units 는 지금 값을, session.unitEffect 는 항목 하
     assert.equal(md.now, true);
     assert.ok(md.on.some((p) => p.where === 'context' && p.text.includes('USER-MD-BODY')));
     assert.ok(!md.off.some((p) => p.text.includes('USER-MD-BODY')));
-    // 하위 에이전트를 막으면 Agent 도구가 빠진다 (disallowedTools)
+    // 하위 에이전트를 막으면 Agent 도구가 빠진다 (disallowedTools) — default 는 막는다
     const agent = await s.eff('claude.agent');
-    assert.equal(agent.now, true);
+    assert.equal(agent.now, false);
     assert.ok(agent.on.some((p) => p.where === 'tool:Agent'), JSON.stringify(agent.on.map((p) => p.where)));
     const rec = fs.readFileSync(path.join(dir, 'unit-effects.json'), 'utf8');
     assert.ok(!rec.includes('USER-MD-BODY') && !rec.includes('# mine'), '해시만 남는다');
+    // slcode 도구는 도구 설명 그대로 — 프롬프트 고정은 글이 없다
+    const tools = await s.eff('slcode.tools');
+    assert.equal(tools.now, true);
+    assert.ok(tools.on.some((p) => p.where === 'tool:mcp__slcode__BackgroundRun') && tools.on.some((p) => p.where === 'tool:mcp__slcode__Subagent'), JSON.stringify(tools.on.map((p) => p.where)));
+    await assert.rejects(s.eff('slcode.pin'), /no preview/);
     await assert.rejects(s.eff('nope'), /unknown item/);
     await assert.rejects(s.eff('__proto__'), /unknown item/);
     // 다시 뜬 core — 켜진 항목은 기록으로 지금 글에서 찾는다(뒤집은 실행 없음). 기록을 한 문단으로 줄여 두면 그 문단만 나온다
@@ -209,6 +214,37 @@ test('claude: 저장한 항목은 다시 띄울 때 실린다 — slcode 절을 
   } finally {
     s.c.close();
     await s.h.close('test');
+    for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
+    Object.assign(process.env, saved);
+  }
+});
+
+test('claude: 프로필 bare 는 slcode 요소를 뺀다 — slcode 절·slcode 도구 없이, Claude Code 도구는 그대로, auto memory 는 끄지 않고 설정에 맡긴다 (ticket slcode-profile-builtin-revamp)', { timeout: 240000 }, async () => {
+  const api = await sharedApi();
+  const saved = { ...process.env };
+  const home = tmp('home'), dir = tmp('state'), work = tmp('work');
+  for (const k of Object.keys(process.env)) if (k.startsWith('CLAUDE') || k.startsWith('ANTHROPIC')) delete process.env[k];
+  Object.assign(process.env, { HOME: home, ANTHROPIC_API_KEY: 'sk-ant-api03-FAKEKEYFAKEKEY', ANTHROPIC_BASE_URL: api.url, SLCODE_GRACE_SECS: '1' });
+  const { runCore } = await import('../src/core.ts');
+  const { connectSession } = await import('../src/client.ts');
+  const h = await runCore({ dir, cwd: work, permissionMode: 'bypassPermissions', profile: 'bare' });
+  const c = await connectSession(h.sock);
+  try {
+    await c.request('core.own', { pid: process.pid });
+    await c.request('session.attach', { id: h.session.id });
+    const { units } = await c.request('session.units', { id: h.session.id }) as { units: Record<string, boolean> };
+    assert.deepEqual([units['slcode.display'], units['slcode.team'], units['slcode.tools'], units['slcode.pin'], units['claude.memory'], units['claude.agent']], [false, false, false, false, true, true]);
+    const end = new Promise<void>((r) => c.onEvent((m: any) => { if (m.event === 'session.event' && m.params.ev.kind === 'turn.end') r(); }));
+    await c.request('session.send', { id: h.session.id, text: 'one' });
+    await end;
+    const req = api.reqs.at(-1)!, all = req.system.join('\n');
+    assert.ok(!/# slcode /.test(all), 'slcode 절이 없다');
+    assert.ok(!req.tools.some((t) => t.startsWith('mcp__slcode__')), JSON.stringify(req.tools));
+    assert.ok(req.tools.includes('Agent') && req.tools.includes('Workflow'), 'Claude Code 도구는 그대로');
+    assert.match(all, /# (auto )?memory/i, 'auto memory 를 끄지 않았다 — 설정이 없으면 Claude 기본(켬)');
+  } finally {
+    c.close();
+    await h.close('test');
     for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
     Object.assign(process.env, saved);
   }

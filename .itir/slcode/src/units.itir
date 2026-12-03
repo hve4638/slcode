@@ -8,7 +8,7 @@ role: 세션 탭 프롬프트 칸의 항목 (ticket slcode-session-config-sessio
 type UnitDef
 export val UNITS
 export fn unitDef(key) -> UnitDef? {
-  role: 키의 항목 — UNITS 에 없으면 줄 하나가 항목인 것: 'claude.tool:<도구>'(그 도구 하나를 막는다), 'claude.skill:<스킬>'·'claude.skillDesc:<스킬>'(스킬 목록에서 빼기·설명만 빼기), 'claude.agent:<이름>', 'claude.sys:<절 제목>'. 그 밖은 null
+  role: 키의 항목 — UNITS 에는 env·로드·절·도구 묶음·설정 키 항목과 slcode 의 실행 요소 둘이 있다: slcode.tools(끄면 slcode MCP 서버를 싣지 않는다 — Claude 는 in-process 서버와 그 승인 면제, Antigravity 는 stdio 서버 mcpMain. Codex 는 원래 CLI 라 바뀌는 것이 없다. 꺼지면 팀 지시는 도구 대신 CLI 꼴로 알린다), slcode.pin(끄면 Claude Code 프롬프트를 고정하지 않는다 — pinnedPrompt, Claude 만. 세션 탭에는 보이지 않고 프로필로만 정한다) (ticket slcode-profile-builtin-revamp, 사용자 2026-12-04). UNITS 에 없으면 줄 하나가 항목인 것: 'claude.tool:<도구>'(그 도구 하나를 막는다), 'claude.skill:<스킬>'·'claude.skillDesc:<스킬>'(스킬 목록에서 빼기·설명만 빼기), 'claude.agent:<이름>', 'claude.sys:<절 제목>'. 그 밖은 null
 }
 export fn isUnitKey(key) -> Bool {
   role: 아는 항목 키인가 — 표(UNITS)의 것, 줄 하나가 항목인 'claude.tool|skill|skillDesc|agent|sys:<이름>'. 키는 하네스 이름으로 시작한다(claude.* 는 Claude 세션만, slcode.* 는 모든 하네스, 사용자 2026-12-02)

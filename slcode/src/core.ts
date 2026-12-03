@@ -26,7 +26,7 @@ import { CLAUDE_PREFIX, peerDir, peerName, startPeer } from './claudePeer.js';
 import { ANSWERED, Children, teamOf, teamOptionsError } from './children.js';
 import { familyPrompt, SLCODE_PROMPT } from './prompt.js';
 import { listAgents, modelVendor } from './teamAgents.js';
-import { FLOW_SELECT_TOOL, TEAM_TOOL_NAMES, slcodeMcp } from './teamTools.js';
+import { FLOW_SELECT_TOOL, TEAM_TOOL_NAMES, slcodeMcp, slcodeToolDocs } from './teamTools.js';
 import { enterText, Flow, FLOW_DIR, flowText, startVars, type Prepared } from './flow.js';
 import { listFlows, type FlowPlugin } from './flowDef.js';
 import { Background, BG_DIR, BG_STOP_TOOL, endText } from './background.js';
@@ -341,6 +341,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   const unitNow = (k: string, u: UnitDef, l: ReturnType<ClaudeSession['loaded']> | null, bare = false): boolean => {
     if ('section' in u) return bare || !uo.sections.includes(u.section);
     if ('spec' in u) return bare ? true : spec[u.spec];
+    if ('slcode' in u) return bare || uo[u.slcode === 'mcp' ? 'tools' : 'pin'];
     if (!l) return true;
     if ('env' in u) return (l.env[u.env] === '1') === !!u.enable;
     if ('tools' in u) return !u.tools.every((t) => l.disallowed.includes(t));
@@ -370,7 +371,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   if (claude && logFile.meta.prompt) {
     const r = sessionPrompt(P.dir, logFile.meta.prompt, pinAt);
     if ('why' in r) promptFailed = r.why; else prompt = promptOption(r.blocks);
-  } else if (claude) {
+  } else if (claude && uo.pin) { // slcode.pin 을 끈 세션(bare)은 고정하지 않고 받아 둔 글도 쓰지 않는다 — Claude Code 기본 글 (ticket slcode-profile-builtin-revamp)
     const basis = pinBasis({ env: uo.env, settings: uo.settings, spec, model: logFile.meta.model ?? null });
     const got = readPinned(logFile.dir);
     if (got?.basis === basis) { pinGit = gitStatusText(cwd); prompt = promptOption(pinnedBlocks(got, uo.sys, pinAt, pinGit)); }
@@ -406,14 +407,15 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   // worktree 의 가른 브랜치 (git config slcodeparent) — 지시문의 사실 (ticket slcode-team-worktree-self)
   const wtNow = logFile.meta.worktree, wtParent = wtNow && !wtNow.removedAt ? parentBranch(wtNow) : null;
   // 팀 지시 — Codex 는 팀원 도구가 없다 (tools false). ACP 세션은 stdio MCP 서버(mcpMain)로 같은 도구를 받는다
-  const familyFull = familyPrompt({ team: canTeam, leader: parentId, options: team(), tools: !codex && canTeam, agent: logFile.meta.agent, agents: canTeam ? listAgents(cwd, P.dir) : [], flows: listFlows(cwd, P.dir, flowPlugins()).filter((f) => !f.hidden && !f.error), worktree: logFile.meta.worktree, parentBranch: wtParent, ...(acp ? { subagentTool: 'mcp_slcode_Subagent' } : {}) });
+  const familyFull = familyPrompt({ team: canTeam, leader: parentId, options: team(), tools: !codex && canTeam && uo.tools, agent: logFile.meta.agent, agents: canTeam ? listAgents(cwd, P.dir) : [], flows: listFlows(cwd, P.dir, flowPlugins()).filter((f) => !f.hidden && !f.error), worktree: logFile.meta.worktree, parentBranch: wtParent, ...(acp ? { subagentTool: 'mcp_slcode_Subagent' } : {}) });
   const family = dropSections(familyFull, uo.sections);
   // ACP 세션의 slcode 도구 — 에이전트가 이 판의 dist/mcpMain.js 를 stdio MCP 서버로 띄운다. 도구 이름은 mcp_slcode_<도구> (agy 1.5.16 실측).
   // Claude 가 묻지 않는 것(팀원 도구·BackgroundStop·FlowSelect)은 모드와 상관없이 허락한다 — BackgroundRun 은 Bash 처럼 모드대로
+  // slcode.tools 를 끈 세션(bare)은 slcode MCP 서버를 싣지 않는다 — 팀 지시는 CLI 꼴 (ticket slcode-profile-builtin-revamp, 사용자 2026-12-04)
   const acpAllow = [...(canTeam ? TEAM_TOOL_NAMES : []), BG_STOP_TOOL, FLOW_SELECT_TOOL].map((n) => n.replace(/^mcp__slcode__/, 'mcp_slcode_'));
   const session: AgentSession = acp
     ? new AcpSession({ log: logFile, vendor: acp, env, permissionMode: opts.permissionMode ?? logFile.meta.permissionMode, raw: opts.raw, family, slcode: slcodeText, autoAllow: acpAllow,
-      mcpServers: [{ name: 'slcode', command: process.execPath, args: [path.join(PKG, 'dist', 'mcpMain.js'), JSON.stringify({ cli: path.join(PKG, 'dist', 'cli.js'), cwd, team: canTeam })],
+      mcpServers: !uo.tools ? [] : [{ name: 'slcode', command: process.execPath, args: [path.join(PKG, 'dist', 'mcpMain.js'), JSON.stringify({ cli: path.join(PKG, 'dist', 'cli.js'), cwd, team: canTeam })],
         env: Object.entries(env).filter((e): e is [string, string] => typeof e[1] === 'string').map(([name, value]) => ({ name, value })) }] })
     : codex
     ? new CodexSession({ log: logFile, env: codexEnv(), permissionMode: opts.permissionMode ?? logFile.meta.permissionMode, raw: opts.raw, args: firstArgs, onConfig: (base) => gotBase(base), skillRoots: agent?.codex.roots ?? [], instructions: agent?.append ?? '', family, slcode: slcodeText })
@@ -424,8 +426,8 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       // MCP 서버 slcode — 도구는 이 판의 CLI 를 부른다. 팀원 도구(Subagent·ContinueSubagent)는 팀원을 만들 수 있는 세션에만, Agent 도구처럼 승인을 묻지 않는다 (사용자 2026-11-08).
       // background 도구는 모든 Claude 세션에 — BackgroundRun 은 Bash 처럼 권한 모드대로 승인을 묻고 (ticket slcode-background-run-tool, 사용자 2026-11-23),
       // BackgroundStop 은 이 세션이 띄운 작업만 멈추므로 묻지 않는다
-      mcpServers: () => ({ slcode: slcodeMcp({ cli: path.join(PKG, 'dist', 'cli.js'), env, cwd }, canTeam) }),
-      allowedTools: [...(canTeam ? TEAM_TOOL_NAMES : []), BG_STOP_TOOL, FLOW_SELECT_TOOL],
+      ...(uo.tools ? { mcpServers: () => ({ slcode: slcodeMcp({ cli: path.join(PKG, 'dist', 'cli.js'), env, cwd }, canTeam) }),
+      allowedTools: [...(canTeam ? TEAM_TOOL_NAMES : []), BG_STOP_TOOL, FLOW_SELECT_TOOL] } : {}),
       ...(parentId && team()?.endWithAnswer ? { noAsk: true } : {}),
     });
   // 연 표지를 열 때의 훅 기록보다 먼저 — 화면은 이것을 만나면 마지막 턴 뒤의 앞선 열 때 알림(바꾸기 전 프로필·벤더의 것 등)을 지운다
@@ -841,7 +843,8 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     'session.units': (_c, p) => {
       const s = mine(p?.id);
       const c = s instanceof ClaudeSession && load ? s : null, l = c?.loaded() ?? null;
-      const ours = (k: string) => isUnitKey(k) && (k.startsWith('slcode.') || !!c);
+      // slcode 실행 요소는 쓰는 하네스만 — MCP 서버는 Claude·ACP, 프롬프트 고정은 Claude
+      const ours = (k: string) => { const u = unitDef(k); return !!u && ('slcode' in u ? (u.slcode === 'mcp' ? !codex : claude) : k.startsWith('slcode.') || !!c); };
       const keys = [...Object.keys(UNITS), ...Object.keys(units)].filter((k, i, a) => ours(k) && a.indexOf(k) === i);
       const now: Units = Object.fromEntries(keys.map((k) => [k, unitNow(k, unitDef(k)!, l)]));
       const next = unitsOf(profileNow()), bare = c?.loaded(true) ?? null, saved: Units = {};
@@ -859,6 +862,12 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       if ('section' in u) {
         const text = slcodeSection(u.section) || slcodeSection(u.section, familyFull); // slcode 절이거나 팀 지시의 절
         return { now: !uo.sections.includes(u.section), on: text ? [{ where: 'system', text }] : [], off: [] };
+      }
+      // slcode 도구 — 서버를 싣지 않았어도 도구 설명을 그대로 보인다 (ACP 의 이름은 mcp_slcode_<도구>). 프롬프트 고정은 글을 바꾸지 않는다
+      if ('slcode' in u) {
+        if (u.slcode === 'pin' || codex) throw new CoreError(ERR.badRequest, `no preview for ${p.unit}`);
+        const pre = acp ? 'mcp_slcode_' : 'mcp__slcode__';
+        return { now: uo.tools, on: slcodeToolDocs({ cli: path.join(PKG, 'dist', 'cli.js'), env, cwd }, canTeam).map((t) => ({ where: `tool:${pre}${t.name}`, text: t.description })), off: [] };
       }
       if (!(s instanceof ClaudeSession) || !load) throw new CoreError(ERR.badRequest, 'this item is for Claude sessions');
       if (!('env' in u || 'tools' in u || 'setting' in u || 'spec' in u)) throw new CoreError(ERR.badRequest, `no preview for ${p.unit}`);

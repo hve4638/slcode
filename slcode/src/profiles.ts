@@ -1,7 +1,8 @@
 // 세션 시작 프로필 (ticket slcode-session-profile, 사용자 결정 2026-10-28 — ws docs/ticket/slcode-session-profile/TICKET.md).
 // 새 세션을 띄울 때 고른다(`slcode new --profile <이름>`, 생략하면 default). 세션 meta 에는 이름만 남기고, 띄울 때마다(resume 포함) 그 프로필의 지금 값을 읽는다.
 // 프로필은 두 가지를 정한다: 실을 slcode 에이전트 플러그인과 그 설정 값(기본 설정 < 프로필 < 세션), Claude 가 사용자·프로젝트 설정을 읽을지.
-// 기본 제공 default·minimal 은 config.json 에 없고 고칠 수 없다(minimal 은 2026-11-18 에 bare 에서 이름을 바꿨다, 옛 이름은 잇지 않는다 — 0.x 구판 호환 없음, 사용자 2026-11-22). 사용자 프로필은 config.json 의 profiles 에 둔다.
+// 기본 제공 default·bare 는 config.json 에 없고 고칠 수 없다 (ticket slcode-profile-builtin-revamp, 사용자 2026-12-04). 2026-11-18 의 minimal 은 없앴다 — 그 이름의 세션은
+// 없는 프로필처럼 default 로 뜨고 알린다(0.x 구판 호환 없음). 사용자 프로필은 config.json 의 profiles 에 둔다.
 // Codex 는 실을 플러그인과 그 값만 따르고 Claude 쪽 로드 설정(claude.*)에 해당하는 것은 없다 — 사용자 설정을 막을 옵션이 없고, pi 계열로 가기 전의
 // 중간 단계라 우회책을 두지 않는다 (사용자 2026-10-28).
 // 이름 바꾸기 (ticket slcode-profile-manager, 사용자 2026-11-18) — 옛 이름은 config.json 최상위 profileRenames 로 새 이름에 이어 준다. 세션 meta 는 고치지 않는다:
@@ -26,10 +27,14 @@ export type Units = Record<string, boolean>;
  *  0.6.x 의 claude.{user,…,prompt} 는 읽지 않는다 — units 의 claude.user 등과 prompt 로 옮겼다(0.x 구판 호환 없음, 사용자 2026-12-02) */
 export type Profile = PluginLayer & { prompt?: string; units?: Units };
 export const DEFAULT_PROFILE = 'default';
-// CLAUDE.md 끄기는 출처가 켜져 있을 때만 뜻이 있다 — minimal 에서 만든 프로필이 출처를 켜면 그 CLAUDE.md 도 실린다
+// 기본 제공 (ticket slcode-profile-builtin-revamp, 사용자 2026-12-04, 조사 ws docs/report/slcode-profile-builtin-revamp/profile-units.html).
+// default 는 slcode 가 추천하는 세팅 — 전부 싣고, Claude Code 도구 중 slcode 와 겹치는 것(Agent·Workflow ↔ Subagent·teammate·flow, ListAgents·SendMessage ↔ slcode mail)과
+// slcode 안에서 부작용이 있는 것(EnterWorktree·ExitWorktree — Claude 작업 폴더만 바뀌고 slcode 세션 폴더는 그대로)을 뺀다.
+// bare 는 slcode 요소를 최대한 뺀다 — 에이전트 플러그인(내장 포함)·slcode 절·slcode 도구·프롬프트 고정 없음. Claude 쪽은 값을 넘기지 않아 ~/.claude·프로젝트 설정을 따른다:
+// 늘 끄는 auto memory 도 claude.memory 켬으로 끄기 env 를 지워 설정에 맡긴다(설정이 없으면 Claude 기본, 켬)
 export const BUILTIN_PROFILES: Record<string, Profile> = {
-  default: { plugins: {}, rest: true },
-  minimal: { plugins: {}, rest: false, units: { 'claude.user': false, 'claude.project': false, 'claude.builtinSkills': false } },
+  default: { plugins: {}, rest: true, units: { 'claude.agent': false, 'claude.workflow': false, 'claude.tool:ListAgents': false, 'claude.tool:SendMessage': false, 'claude.tool:EnterWorktree': false, 'claude.tool:ExitWorktree': false } },
+  bare: { plugins: {}, rest: false, units: { 'claude.memory': true, 'slcode.display': false, 'slcode.messaging': false, 'slcode.background': false, 'slcode.flow': false, 'slcode.flows': false, 'slcode.team': false, 'slcode.tools': false, 'slcode.pin': false } },
 };
 /** Claude 로드 설정의 항목 키 */
 const LOAD_KEYS = new Set(['claude.user', 'claude.project', 'claude.userMd', 'claude.projectMd', 'claude.builtinSkills']);

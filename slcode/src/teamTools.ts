@@ -155,7 +155,12 @@ export function flowTools(o: TeamToolsOptions) {
   return [select] as const;
 }
 
+const slcodeTools = (o: TeamToolsOptions, team: boolean) => [...(team ? teamTools(o) : []), ...bgTools(o), ...flowTools(o)];
 export function slcodeMcp(o: TeamToolsOptions, team: boolean): McpSdkServerConfigWithInstance {
   // alwaysLoad — Agent 도구처럼 늘 보이게 (도구 검색 뒤로 미루지 않는다)
-  return createSdkMcpServer({ name: 'slcode', tools: [...(team ? teamTools(o) : []), ...bgTools(o), ...flowTools(o)], alwaysLoad: true, timeout: NO_LIMIT_MS });
+  return createSdkMcpServer({ name: 'slcode', tools: slcodeTools(o, team), alwaysLoad: true, timeout: NO_LIMIT_MS });
+}
+/** 서버의 도구 이름·설명 — 세션 탭 slcode.tools 항목의 영향 (ticket slcode-profile-builtin-revamp). 서버를 싣지 않은 세션에서도 보인다 */
+export function slcodeToolDocs(o: TeamToolsOptions, team: boolean): { name: string; description: string }[] {
+  return slcodeTools(o, team).map((t) => ({ name: t.name, description: t.description }));
 }

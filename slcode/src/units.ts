@@ -10,6 +10,8 @@ import { SLCODE_PROMPT } from './prompt.js';
 /** env: 값이 '1' 이면 꺼진 Claude Code env (enable 이면 '1' 이 켬). spec: 프로필 Claude 로드 키. section: 절 제목 — SLCODE_PROMPT 의 절이거나 팀 지시(familyPrompt)의 절, 그 절 하나만 뺀다 (사용자 2026-12-01).
  *  tools: disallowedTools 로 막는 도구. setting: Claude Code 설정 키, off 값이면 꺼진다 (기능 무리, 사용자 2026-12-01) */
 export type UnitDef = { env: string; enable?: true } | { spec: keyof ClaudeLoadSpec } | { section: string } | { tools: string[] } | { setting: string; off: boolean }
+  /** slcode 의 실행 요소 (ticket slcode-profile-builtin-revamp, 사용자 2026-12-04) — mcp 는 slcode MCP 서버(끄면 싣지 않는다, Claude·ACP), pin 은 프롬프트 고정(끄면 하지 않는다, Claude 만, 프로필 전용) */
+  | { slcode: 'mcp' | 'pin' }
   /** 줄 하나가 항목인 것 (키 'claude.<종류>:<이름>') — skill 은 스킬 목록에서 빼기(desc 면 설명만), agent 는 서브에이전트 하나 막기, sys 는 고정한 프롬프트의 '# <이름>' 절 빼기 */
   | { skill: string; desc?: true } | { agent: string } | { sys: string };
 // env 는 조사서 prompt-units-survey.html 에서 글이 바뀐 것 (Claude Code 2.1.322 실측)
@@ -48,6 +50,8 @@ export const UNITS: Record<string, UnitDef> = {
   'slcode.flow': { section: 'slcode flow' },
   'slcode.flows': { section: 'slcode flows' }, // 팀 지시(familyPrompt) 안의 flow 목록 절 (ticket slcode-builtin-orchestrate 가 넣음)
   'slcode.team': { section: 'slcode subagents and teammates' },
+  'slcode.tools': { slcode: 'mcp' },
+  'slcode.pin': { slcode: 'pin' },
 };
 
 /** 키의 항목 — 표에 없으면 줄 하나가 항목인 것: 'claude.tool:<도구>'(그 도구 하나를 막는다, 도구 탭 줄의 스위치, 사용자 2026-12-01), 'claude.skill:<스킬>'·'claude.skillDesc:<스킬>'·
@@ -63,14 +67,15 @@ export const isUnitKey = (key: string): boolean => unitDef(key) !== null;
 
 /** 항목 값을 실행 옵션으로 (사용자 2026-12-02) — 키가 이 하네스의 것(claude.* 는 Claude 만, slcode.* 는 모두)인 것만. 값이 없는 키는 건드리지 않는다(벤더·slcode 기본).
  *  env 는 덮을 값(null 은 지운다), disallow 는 막을 도구, settings 는 Claude Code 설정 키(skillOverrides·permissions.deny 포함), sections 는 뺄 slcode 절 제목, sys 는 고정한 글에서 뺄 절 제목 */
-export type UnitOptions = { env: Record<string, string | null>; disallow: string[]; settings: Record<string, unknown>; sections: string[]; sys: string[] };
+export type UnitOptions = { env: Record<string, string | null>; disallow: string[]; settings: Record<string, unknown>; sections: string[]; sys: string[]; /** slcode MCP 서버를 싣는가 */ tools: boolean; /** 프롬프트를 고정하는가 */ pin: boolean };
 export function unitOptions(units: Record<string, boolean>, claude: boolean): UnitOptions {
-  const o: UnitOptions = { env: {}, disallow: [], settings: {}, sections: [], sys: [] };
+  const o: UnitOptions = { env: {}, disallow: [], settings: {}, sections: [], sys: [], tools: true, pin: true };
   const skills: Record<string, string> = {}, deny: string[] = [];
   for (const [k, on] of Object.entries(units)) {
     const u = unitDef(k);
-    if (!u || (!claude && !('section' in u))) continue;
+    if (!u || (!claude && !('section' in u) && !('slcode' in u))) continue;
     if ('section' in u) { if (!on) o.sections.push(u.section); }
+    else if ('slcode' in u) o[u.slcode === 'mcp' ? 'tools' : 'pin'] = on;
     else if ('env' in u) o.env[u.env] = on === !!u.enable ? '1' : null;
     else if ('tools' in u) { if (!on) o.disallow.push(...u.tools); }
     else if ('setting' in u) o.settings[u.setting] = on ? !u.off : u.off;

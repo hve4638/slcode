@@ -1,4 +1,4 @@
-// 세션 시작 프로필 (profiles.ts, ticket slcode-session-profile, 사용자 결정 2026-10-28) — 기본 제공 default·minimal, 사용자 프로필 add·set·remove,
+// 세션 시작 프로필 (profiles.ts, ticket slcode-session-profile, 사용자 결정 2026-10-28) — 기본 제공 default·bare, 사용자 프로필 add·set·remove,
 // 플러그인 싣기와 설정 층(기본 설정 < 프로필 < 세션), Claude 로드 설정(settingSources·claudeMdExcludes·skills), CLI --profile.
 // 살아 있는 세션은 가짜 codex(test/fixtures/fake-codex.mjs)로 본다 — Codex 는 플러그인 선택만 따르고 Claude 쪽 로드 설정은 없다고 알린다
 import { test } from 'node:test';
@@ -10,6 +10,7 @@ import { execFile, spawn } from 'node:child_process';
 import { addPlugin, agentPaths, removePlugin, currentBuilds, loadSessionPlugins, readConfig, reloadSessionPlugins, setPlugin } from 'slcode-plugin/agentPlugins';
 import { addProfile, claudeLoad, getProfile, listProfiles, loadSpec, removeProfile, renameProfile, sessionProfile, setProfile } from '../src/profiles.ts';
 import { profileMethod, type ProfileMethod } from '../src/profileMethods.ts';
+import { unitOptions } from '../src/units.ts';
 import { EventLog } from '../src/eventLog.ts';
 import { corePaths } from '../src/paths.ts';
 
@@ -36,23 +37,32 @@ async function installed() {
   return dir;
 }
 
-test('기본 제공: default 는 전부, minimal 은 아무것도 — 고치거나 지울 수 없고, 없는 이름은 default 로 띄우며 원래 이름을 알린다', async () => {
+test('기본 제공: default 는 slcode 추천(겹치는 Claude 도구 끔), bare 는 slcode 요소 없음 — 고치거나 지울 수 없고, 없는 이름(옛 minimal 포함)은 default 로 띄우며 원래 이름을 알린다', async () => {
   const dir = tmp('state');
-  assert.deepEqual(listProfiles(dir).map((r) => [r.name, r.builtin]), [['default', true], ['minimal', true]]);
-  assert.equal(getProfile('default', dir)!.rest, true);
-  assert.deepEqual(loadSpec(getProfile('minimal', dir)!.units), { user: false, project: false, userMd: true, projectMd: true, builtinSkills: false });
-  await assert.rejects(addProfile('minimal', 'default', dir), /built-in/);
+  assert.deepEqual(listProfiles(dir).map((r) => [r.name, r.builtin]), [['default', true], ['bare', true]]);
+  const def = getProfile('default', dir)!, bare = getProfile('bare', dir)!;
+  assert.equal(def.rest, true);
+  const d = unitOptions(def.units!, true);
+  assert.deepEqual([d.disallow, d.env, d.sections, d.tools, d.pin], [['Agent', 'ListAgents', 'SendMessage', 'EnterWorktree', 'ExitWorktree'], { CLAUDE_CODE_DISABLE_WORKFLOWS: '1' }, [], true, true]);
+  // bare — 플러그인 없음, Claude 설정은 그대로 읽고, auto memory 끄기 env 는 지워 설정에 맡긴다. slcode 절·도구·고정 없음
+  assert.equal(bare.rest, false);
+  assert.deepEqual(loadSpec(bare.units), { user: true, project: true, userMd: true, projectMd: true, builtinSkills: true });
+  const b = unitOptions(bare.units!, true);
+  assert.deepEqual([b.disallow, b.env, b.settings, b.sections.length, b.tools, b.pin], [[], { CLAUDE_CODE_DISABLE_AUTO_MEMORY: null }, {}, 6, false, false]);
+  assert.deepEqual(unitOptions(bare.units!, false).env, {}, 'Codex 는 claude.* 를 받지 않는다');
+  await assert.rejects(addProfile('bare', 'default', dir), /built-in/);
   await assert.rejects(setProfile('default', ['claude.user=off'], dir), /built-in/);
   await assert.rejects(removeProfile('default', dir), /built-in/);
   assert.deepEqual(sessionProfile(undefined, dir).name, 'default');
   const gone = sessionProfile('basic', dir);
   assert.equal(gone.name, 'default');
   assert.equal(gone.missing, 'basic');
+  assert.deepEqual([sessionProfile('minimal', dir).name, sessionProfile('minimal', dir).missing], ['default', 'minimal'], '없앤 minimal 은 잇지 않는다 (0.x 구판 호환 없음)');
 });
 
 test('사용자 프로필: from 의 값으로 시작하고, set 은 플러그인 on·part·옵션·other-plugins·claude 키를 바꾼다. 하나라도 틀리면 아무것도 바꾸지 않는다', async () => {
   const dir = await installed();
-  await addProfile('basic', 'minimal', dir);
+  await addProfile('basic', 'bare', dir);
   await assert.rejects(addProfile('basic', 'default', dir), /already exists/);
   await assert.rejects(addProfile('x', 'nope', dir), /no profile nope/);
   await assert.rejects(addProfile('../x', 'default', dir), /must match/);
@@ -60,9 +70,11 @@ test('사용자 프로필: from 의 값으로 시작하고, set 은 플러그인
   assert.deepEqual(r.profile.plugins, { core: { on: true, parts: { ponytail: true }, options: { proactive: true } } });
   assert.equal(r.profile.rest, false);
   // 항목 키 (사용자 2026-12-02) — claude.<키> 는 kebab 으로도, 줄 하나가 항목인 것과 slcode 절도
-  assert.deepEqual(r.profile.units, { 'claude.user': false, 'claude.project': true, 'claude.builtinSkills': false, 'claude.projectMd': false, 'claude.git': false, 'claude.tool:WebFetch': false, 'slcode.display': false });
-  assert.deepEqual(loadSpec(r.profile.units), { user: false, project: true, userMd: true, projectMd: false, builtinSkills: false });
-  assert.deepEqual((await setProfile('basic', [], dir, ['claude.git', 'claude.tool:WebFetch', 'slcode.display'])).profile.units, { 'claude.user': false, 'claude.project': true, 'claude.builtinSkills': false, 'claude.projectMd': false }, 'unset 은 프로필 기본으로');
+  const BARE = getProfile('bare', dir)!.units!;
+  assert.deepEqual(r.profile.units, { ...BARE, 'claude.project': true, 'claude.projectMd': false, 'claude.git': false, 'claude.tool:WebFetch': false, 'slcode.display': false });
+  assert.deepEqual(loadSpec(r.profile.units), { user: true, project: true, userMd: true, projectMd: false, builtinSkills: true });
+  const { 'slcode.display': _, ...rest } = BARE;
+  assert.deepEqual((await setProfile('basic', [], dir, ['claude.git', 'claude.tool:WebFetch', 'slcode.display'])).profile.units, { ...rest, 'claude.project': true, 'claude.projectMd': false }, 'unset 은 키를 지운다 — 그 항목의 기본(켬)으로');
   for (const bad of [['core.base=off'], ['nope=on'], ['core=maybe'], ['claude.user=yes'], ['core.proactive=1'], ['claude.nope=off']]) {
     await assert.rejects(setProfile('basic', ['other-plugins=on', ...bad], dir), undefined, bad[0]);
   }
@@ -77,9 +89,9 @@ test('세션에 싣기: 프로필이 싣는 플러그인만, 설정 값은 기�
   const env = { HOME: '/h', CLAUDE_CONFIG_DIR: '/cfg' };
   const names = (s: { loaded: { name: string }[] }) => s.loaded.map((l) => l.name);
   assert.deepEqual(names(loadSessionPlugins(tmp('s'), env, {}, dir, 'claude', getProfile('default', dir)!)), ['core', 'sfa']);
-  const bare = loadSessionPlugins(tmp('s'), env, {}, dir, 'claude', getProfile('minimal', dir)!);
+  const bare = loadSessionPlugins(tmp('s'), env, {}, dir, 'claude', getProfile('bare', dir)!);
   assert.deepEqual([bare.plugins, bare.append], [[], '']);
-  await addProfile('basic', 'minimal', dir);
+  await addProfile('basic', 'bare', dir);
   await setProfile('basic', ['core=on', 'core.ponytail=on'], dir);
   await setPlugin('core', ['proactive=true'], dir); // 기본 설정 — 프로필이 정하지 않은 값은 그대로
   const basic = loadSessionPlugins(tmp('s'), env, {}, dir, 'claude', getProfile('basic', dir)!);
@@ -95,7 +107,7 @@ test('세션에 싣기: 프로필이 싣는 플러그인만, 설정 값은 기�
 test('다시 싣기·지금 빌드: 지금 프로필을 따른다 — 빠진 플러그인은 링크를 떼고, 새로 설치해도 프로필이 싣지 않으면 새 세션부터로 알리지 않는다', async () => {
   const dir = tmp('state');
   await addPlugin(source('core'), dir);
-  await addProfile('basic', 'minimal', dir);
+  await addProfile('basic', 'bare', dir);
   await setProfile('basic', ['core=on'], dir);
   const sdir = tmp('s'), env = { HOME: '/h' };
   const s = loadSessionPlugins(sdir, env, {}, dir, 'claude', getProfile('basic', dir)!);
@@ -119,7 +131,7 @@ test('Claude 로드: 출처는 settingSources 로, CLAUDE.md 만 끄면 claudeMd
   const all = { user: true, project: true, userMd: true, projectMd: true, builtinSkills: true };
   assert.deepEqual(claudeLoad(all, cwd, env, []), { settingSources: ['user', 'project', 'local'], claudeMdExcludes: [], skills: null, env: {} });
   assert.deepEqual(claudeLoad({ ...all, user: false, project: false, builtinSkills: false }, cwd, env, [{ name: 'core', path: plug }]),
-    { settingSources: [], claudeMdExcludes: [], skills: ['core:hello'], env: { ENABLE_CLAUDEAI_MCP_SERVERS: 'false' } }, 'minimal 꼴 — slcode 플러그인 skill 만, claude.ai 커넥터도 끈다');
+    { settingSources: [], claudeMdExcludes: [], skills: ['core:hello'], env: { ENABLE_CLAUDEAI_MCP_SERVERS: 'false' } }, '설정을 모두 끈 꼴 — slcode 플러그인 skill 만, claude.ai 커넥터도 끈다');
   assert.deepEqual(claudeLoad({ ...all, builtinSkills: false }, cwd, env, []).skills, ['mine', 'projs'], '켠 출처의 skill 은 허용 목록에 남긴다');
   assert.deepEqual(claudeLoad({ ...all, userMd: false }, cwd, env, []).claudeMdExcludes, [path.join(cfg, 'CLAUDE.md'), path.join(cfg, 'rules/**')]);
   const proj = claudeLoad({ ...all, projectMd: false }, cwd, env, []).claudeMdExcludes;
@@ -141,23 +153,23 @@ function run(dir: string, args: string[], env: NodeJS.ProcessEnv = {}): Promise<
 
 test('CLI: profile add·set·list, new --profile 은 없는 이름을 열기 전에 거절하고 카드로 넘기며, 이어받는 세션에는 거절한다', async () => {
   const dir = await installed();
-  assert.equal((await run(dir, ['profile', 'add', 'basic', '--from', 'minimal'])).code, 0);
-  const set = await run(dir, ['profile', 'set', 'basic', 'core=on', 'claude.project=on']);
+  assert.equal((await run(dir, ['profile', 'add', 'basic', '--from', 'bare'])).code, 0);
+  const set = await run(dir, ['profile', 'set', 'basic', 'core=on', 'claude.user=off', 'claude.builtin-skills=off']);
   assert.equal(set.code, 0, set.stderr);
-  assert.match(set.stdout, /^basic\n  plugins  core\n  claude   user off · project on · builtin skills hidden$/m);
+  assert.match(set.stdout, /^basic\n  plugins  core\n  claude   user off · project on · builtin skills hidden\n  items    claude\.memory=on slcode\.display=off /m);
   const list = await run(dir, ['profile', 'list']);
-  assert.match(list.stdout, /^default \(built-in\)\n  plugins  all\n  claude   user on · project on · builtin skills shown$/m);
-  assert.match(list.stdout, /^minimal \(built-in\)\n  plugins  none\n/m);
+  assert.match(list.stdout, /^default \(built-in\)\n  plugins  all\n  claude   user on · project on · builtin skills shown\n  items    claude\.agent=off claude\.workflow=off /m);
+  assert.match(list.stdout, /^bare \(built-in\)\n  plugins  none\n  claude   user on · project on · builtin skills shown\n/m);
   const nope = await run(dir, ['new', '.', '--profile', 'nope']);
   assert.equal(nope.code, 2);
-  assert.match(nope.stderr, /no profile 'nope' \(default\|minimal\|basic\)/);
+  assert.match(nope.stderr, /no profile 'nope' \(default\|bare\|basic\)/);
   // 카드로 — 가짜 superlite 심이 받은 인자
   const bin = tmp('shim'), calls = path.join(bin, 'calls');
   fs.writeFileSync(path.join(bin, 'superlite'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${calls}'\necho s-card-1\n`, { mode: 0o755 });
   const card = await run(dir, ['new', os.tmpdir(), '--profile', 'basic'], { SUPERLITE_SOCK: '/tmp/fake.sock', PATH: `${bin}:${process.env.PATH}` });
   assert.equal(card.code, 0, card.stderr);
   assert.match(fs.readFileSync(calls, 'utf8'), /^slcode\.new --cwd \S+ --profile basic$/m);
-  const resume = await run(dir, ['resume', 'abc', '--profile', 'minimal']);
+  const resume = await run(dir, ['resume', 'abc', '--profile', 'bare']);
   assert.equal(resume.code, 2);
   assert.match(resume.stderr, /--profile is only for a new session/);
 });
@@ -179,9 +191,9 @@ test('CLI: Codex 세션은 프로필 이름을 남기고 플러그인 선택만 
     await new Promise((r) => child.on('exit', r));
     return { meta, evs, notices: evs.filter((e) => e.kind === 'error').map((e) => e.message ?? '') };
   }
-  const bare = await session('pf-bare', 'minimal');
-  assert.equal(bare.meta.profile, 'minimal');
-  assert.ok(bare.notices.some((m) => /Codex 세션은 프로필\(minimal\)의 플러그인 선택만 따릅니다/.test(m)), JSON.stringify(bare.notices));
+  const bare = await session('pf-bare', 'bare');
+  assert.equal(bare.meta.profile, 'bare');
+  assert.ok(bare.notices.some((m) => /Codex 세션은 프로필\(bare\)의 플러그인 선택만 따릅니다/.test(m)), JSON.stringify(bare.notices));
   // 연 표지(ticket slcode-session-open-notice) — 새 세션은 startup, 기동 때의 알림보다 먼저
   const opened = bare.evs.findIndex((e) => e.kind === 'session.opened');
   assert.equal(bare.evs[opened]?.source, 'startup', JSON.stringify(bare.evs));
@@ -248,9 +260,9 @@ const config = (dir: string) => JSON.parse(fs.readFileSync(agentPaths(dir).confi
 
 test('이름 바꾸기: 옛 이름은 새 이름으로 이어 주고(두 번 바꿔도), 옛 이름으로 새 프로필을 만들면 끊기고, 이어 받은 프로필을 지우면 default 로 뜬다', async () => {
   const dir = await installed();
-  await addProfile('a', 'minimal', dir, ['core=on']);
+  await addProfile('a', 'bare', dir, ['core=on']);
   assert.deepEqual(await renameProfile('a', 'b', dir), { from: 'a', to: 'b' });
-  assert.deepEqual(listProfiles(dir).map((r) => r.name), ['default', 'minimal', 'b']);
+  assert.deepEqual(listProfiles(dir).map((r) => r.name), ['default', 'bare', 'b']);
   assert.deepEqual(sessionProfile('a', dir).name, 'b');
   assert.equal(getProfile('a', dir)!.plugins.core.on, true);
   await renameProfile('b', 'c', dir);
@@ -300,29 +312,29 @@ test('화면 요청(profile.*): 웹 api·카드 start-call 이 CLI 와 같은 �
   const dir = await installed();
   await setPlugin('sfa', ['proactive=true'], dir);
   const call = (m: string, p: unknown = {}) => profileMethod(dir, m as ProfileMethod, p) as Promise<any>;
-  await call('profile.add', { name: 'w', from: 'minimal' });
+  await call('profile.add', { name: 'w', from: 'bare' });
   await call('profile.set', { name: 'w', set: ['core=on', 'core.ponytail=on'] });
   await call('profile.set', { name: 'w', unset: ['core.ponytail'] });
   await call('profile.rename', { from: 'w', to: 'web' });
   const list = await call('profile.list');
   const cliList = JSON.parse((await run(dir, ['profile', 'list', '--json'])).stdout);
   assert.deepEqual(list.profiles.map(({ name, builtin, profile }: any) => ({ name, builtin, profile })), cliList, '화면과 CLI 가 같다');
-  assert.equal(list.profiles.find((r: any) => r.name === 'web').summary, '플러그인 core · Claude 설정 끔 · 내장 skill 숨김');
+  assert.equal(list.profiles.find((r: any) => r.name === 'web').summary, '플러그인 core · Claude 사용자 설정 · 프로젝트 설정 · 항목 8개 끔');
   const sfa = list.plugins.find((x: any) => x.name === 'sfa');
   assert.deepEqual([sfa.parts.map((x: any) => [x.name, x.required, x.default]), sfa.options], [[['base', true, true], ['ponytail', false, false]], [{ name: 'proactive', type: 'boolean', value: true, default: false, label: null }]]);
   await assert.rejects(call('profile.set', { name: 'web' }), /needs set or unset/);
   await assert.rejects(call('profile.set', { name: 'web', set: 'core=on' }), /array of strings/);
-  await assert.rejects(call('profile.rename', { from: 'web', to: 'minimal' }), /built-in/);
+  await assert.rejects(call('profile.rename', { from: 'web', to: 'bare' }), /built-in/);
   assert.deepEqual(await call('profile.remove', { name: 'web' }), { name: 'web', removed: true });
   // 카드 start-call 과 CLI rename·--unset
-  assert.equal((await run(dir, ['profile', 'add', 'x', '--from', 'minimal', 'core=on'])).code, 0);
+  assert.equal((await run(dir, ['profile', 'add', 'x', '--from', 'bare', 'core=on'])).code, 0);
   const un = await run(dir, ['profile', 'set', 'x', '--unset', 'core', '--json']);
   assert.equal(un.code, 0, un.stderr);
   assert.deepEqual(JSON.parse(un.stdout).profile.plugins, {});
   assert.deepEqual(JSON.parse((await run(dir, ['profile', 'rename', 'x', 'y'])).stdout), { from: 'x', to: 'y' });
   assert.equal((await run(dir, ['profile', 'rename', 'y'])).code, 2);
   const viaCard = JSON.parse((await run(dir, ['start-call', 'profile.list'])).stdout);
-  assert.deepEqual(viaCard.profiles.map((r: any) => r.name), ['default', 'minimal', 'y']);
+  assert.deepEqual(viaCard.profiles.map((r: any) => r.name), ['default', 'bare', 'y']);
   assert.match((await run(dir, ['start-call', 'profile.set', '{"name":"default","set":["core=on"]}'])).stderr, /built-in/);
   // 카드 html 에 화면 모듈
   const card = (await run(dir, ['start-page', os.tmpdir()])).stdout;
