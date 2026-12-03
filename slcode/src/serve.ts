@@ -575,9 +575,12 @@ export async function serveSession(opts: ServeOptions): Promise<ServeHandle> {
       try { next = await connectSock(to); } catch { stop(); return; }
       if (gone || down) { next.destroy(); return; }
       open(next);
-      if (authLine) { const m = JSON.parse(authLine); if (!ok(await call('core.auth', m.params))) { s.end(); stop(); return; } }
+      // 붙은 core 가 곧바로 또 교체 중이다(벤더를 못 띄워 되돌리는 교체 등) — 화면을 끊지 않는다. 그 core 가 연결을 닫으면 위의 close 가 다음 core 에 다시 붙는다 (ticket slcode-ci-swap-test-hang)
+      const moving = (l: string | null) => !relays.has(next) || !!l?.includes(`"code":"${ERR.retiring}"`);
+      if (authLine) { const m = JSON.parse(authLine), r = await call('core.auth', m.params); if (moving(r)) return; if (!ok(r)) { s.end(); stop(); return; } }
       if (attached) {
         const r = await call('session.attach', { id: attached, since: lastSeq });
+        if (moving(r)) return;
         let res: { info?: unknown; history?: { seq: number }[] } | undefined;
         try { res = r ? JSON.parse(r).result : undefined; } catch {}
         if (!res) { s.end(); stop(); return; }

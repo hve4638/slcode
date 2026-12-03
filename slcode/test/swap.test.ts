@@ -18,6 +18,22 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const tmp = (p: string) => fs.mkdtempSync(path.join(os.tmpdir(), p));
 const ENV = (dir: string) => ({ ...process.env, SLCODE_DIR: dir, SLCODE_GRACE_SECS: '1', SLCODE_OWNER_GRACE_SECS: '1', SLCODE_CODEX_BIN: `${process.execPath} ${FAKE}`, SLCODE_SESSION_ID: undefined, SUPERLITE_SOCK: undefined });
 
+/** 상한 없는 대기에 이름과 상한 — Actions 에서 이 파일이 가끔 멈추는데 어디서인지 남지 않았다 (ticket slcode-ci-swap-test-hang). 넘으면 기다린 자리와,
+ *  띄운 cli 마다 종료 여부·stderr·core 로그 끝을 오류에 담는다 */
+const runs: { dir: string; args: string[]; child: ChildProcess; stderr: () => string }[] = [];
+async function within<T>(p: Promise<T>, what: string): Promise<T> {
+  const err = new Error(`timed out waiting: ${what}`); // 부른 줄이 stack 에 남게 여기서 만든다
+  let timer: NodeJS.Timeout;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      const tail = (f: string) => { try { return fs.readFileSync(f, 'utf8').split('\n').slice(-25).join('\n'); } catch (e) { return String(e); } };
+      for (const r of runs.slice(-4)) err.message += `\n--- cli ${r.args.join(' ')} pid ${r.child.pid} exit ${r.child.exitCode ?? r.child.signalCode}\nstderr: ${r.stderr().slice(-1500)}\ncore log: ${tail(corePaths(r.dir).coreLog)}`;
+      reject(err);
+    }, 90_000);
+  });
+  try { return await Promise.race([p, late]); } finally { clearTimeout(timer!); }
+}
+
 /** 이 패키지의 사본 (dist 복사, web·node_modules 는 링크) — dist/cli.js 의 mtime 을 올려 '새 빌드' 를 만들어도 병렬로 도는 다른 테스트 파일의 serve·core 에 닿지 않게.
  *  새 빌드를 본 serve 는 core 교체를 청한다 (3단계) */
 function pkgCopy(): string {
@@ -43,6 +59,7 @@ function cli(dir: string, args: string[], stdin: 'ignore' | 'pipe' = 'ignore', p
   let err = ''; child.stderr!.setEncoding('utf8'); child.stderr!.on('data', (d: string) => (err += d));
   const first = new Promise<string>((resolve) => { let buf = ''; child.stdout!.on('data', (d: string) => { buf += d; const i = buf.indexOf('\n'); if (i >= 0) resolve(buf.slice(0, i)); }); });
   const exit = new Promise<number | null>((resolve) => child.on('exit', (c) => resolve(c)));
+  runs.push({ dir, args, child, stderr: () => err });
   return { child, first, exit, stderr: () => err };
 }
 const alive = (c: ChildProcess) => c.exitCode === null && c.signalCode === null;
@@ -55,8 +72,8 @@ async function screen(url: string, id?: string) {
   const pend = new Map<number, (m: any) => void>(), events: any[] = [];
   const closed = new Promise<number>((r) => (ws.onclose = (e) => r(e.code)));
   ws.onmessage = (e) => { const m = JSON.parse(String(e.data)); if (m.id !== undefined && pend.has(m.id)) { pend.get(m.id)!(m); pend.delete(m.id); } else events.push(m); };
-  await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
-  const call = (method: string, params?: unknown) => new Promise<any>((r) => { const id = ++n; pend.set(id, r); ws.send(JSON.stringify({ id, method, params })); });
+  await within(new Promise((r, j) => { ws.onopen = r; ws.onerror = j; }), `화면 열기 ${url}`);
+  const call = (method: string, params?: unknown) => within(new Promise<any>((r) => { const id = ++n; pend.set(id, r); ws.send(JSON.stringify({ id, method, params })); }), `요청 ${method}`);
   await call('core.auth', {});
   const until = async (pred: (m: any) => boolean, ms = 5000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { const m = events.find(pred); if (m) return m; await sleep(30); } throw new Error('event timeout'); };
   return { call, events, closed, until, close: () => ws.close() };
@@ -66,7 +83,7 @@ test('웹: 턴이 승인 대기 중일 때 serve 를 바꿔도 같은 포트로 
   const dir = tmp('slcode-swap-'), pkg = pkgCopy();
   const e = cli(dir, ['new', tmp('slcode-work-'), '--vendor', 'codex'], 'ignore', pkg);
   t.after(() => { if (alive(e.child)) e.child.kill('SIGKILL'); });
-  const url = await e.first;
+  const url = await within(e.first, 'e.first');
   const a = await screen(url);
   const si = (await a.call('serve.info')).result;
   assert.notEqual(si.pid, e.child.pid, 'serve 는 진입 프로세스의 자식');
@@ -84,7 +101,7 @@ test('웹: 턴이 승인 대기 중일 때 serve 를 바꿔도 같은 포트로 
   } finally { restore(); }
 
   assert.deepEqual((await a.call('serve.restart')).result, { ok: true });
-  assert.equal(await a.closed, 1012, '옛 serve 가 화면 연결을 끊는다');
+  assert.equal(await within(a.closed, 'a.closed'), 1012, '옛 serve 가 화면 연결을 끊는다');
   const b = await screen(url);
   const si2 = (await b.call('serve.info')).result;
   assert.notEqual(si2.pid, si.pid, '새 serve');
@@ -98,7 +115,7 @@ test('웹: 턴이 승인 대기 중일 때 serve 를 바꿔도 같은 포트로 
   const gone = async (pid: number) => { for (let i = 0; i < 30; i++) { if (!fs.existsSync(`/proc/${pid}`)) return true; await sleep(100); } return fs.readFileSync(`/proc/${pid}/stat`, 'utf8'); };
   assert.equal(await gone(si.pid), true, '옛 serve 는 끝났다');
   e.child.kill('SIGINT');
-  assert.equal(await e.exit, 0);
+  assert.equal(await within(e.exit, 'e.exit'), 0);
   assert.ok(EventLog.open(corePaths(dir).sessionsDir, id)!.meta.closedAt, 'Ctrl-C 는 세션을 닫는다');
 });
 
@@ -106,7 +123,7 @@ test('웹: 교체 중이 아닐 때 serve 가 죽으면 한 번 다시 띄우고
   const dir = tmp('slcode-swap-');
   const e = cli(dir, ['new', tmp('slcode-work-'), '--vendor', 'codex']);
   t.after(() => { if (alive(e.child)) e.child.kill('SIGKILL'); });
-  const url = await e.first;
+  const url = await within(e.first, 'e.first');
   const pidOf = async () => { for (let i = 0; i < 50; i++) { try { const s = await screen(url); const r = await s.call('serve.info'); s.close(); return r.result.pid as number; } catch { await sleep(100); } } throw new Error('no serve'); };
   const p1 = await pidOf();
   const [m] = EventLog.list(corePaths(dir).sessionsDir);
@@ -117,27 +134,27 @@ test('웹: 교체 중이 아닐 때 serve 가 죽으면 한 번 다시 띄우고
   assert.notEqual(p2, p1, '새 serve');
   assert.ok(alive(e.child), '세션은 산다');
   process.kill(p2, 'SIGKILL');
-  assert.equal(await e.exit, 0, '두 번째면 진입 프로세스가 세션을 닫고 끝난다');
-  await c.done;
+  assert.equal(await within(e.exit, 'e.exit'), 0, '두 번째면 진입 프로세스가 세션을 닫고 끝난다');
+  await within(c.done, 'c.done');
 });
 
 test('카드: resume --stdio --takeover 는 떠 있는 세션의 소유권을 빼앗는다 — 옛 serve 가 SIGTERM 으로 끝나도 세션은 산다; 새 serve 가 SIGTERM 이면 owner gone 유예 없이 바로 닫는다', async (t) => {
   const dir = tmp('slcode-swap-');
   const a = cli(dir, ['new', tmp('slcode-work-'), '--vendor', 'codex', '--stdio', '--no-web'], 'pipe');
   t.after(() => { for (const x of [a, b]) if (x && alive(x.child)) x.child.kill('SIGKILL'); });
-  const hello = JSON.parse(await a.first);
+  const hello = JSON.parse(await within(a.first, 'a.first'));
   let b: ReturnType<typeof cli> | null = null;
   b = cli(dir, ['resume', hello.id, '--stdio', '--no-web', '--takeover'], 'pipe');
-  assert.equal(JSON.parse(await b.first).id, hello.id);
+  assert.equal(JSON.parse(await within(b.first, 'b.first')).id, hello.id);
   const c = await connectSession(hello.sock);
   assert.equal((await c.request('server.info')).owner, b.child.pid, '새 serve 가 소유자');
   a.child.kill('SIGTERM');
-  await a.exit;
+  await within(a.exit, 'a.exit');
   await sleep(300);
   assert.ok(await sockAlive(hello.sock), '빼앗긴 serve 가 끝나도 세션은 산다');
   b.child.kill('SIGTERM');
-  await b.exit;
-  await c.done;
+  await within(b.exit, 'b.exit');
+  await within(c.done, 'c.done');
   assert.ok(!(await sockAlive(hello.sock)), '소유자가 끝나면 세션도 닫힌다');
   const closing = fs.readFileSync(corePaths(dir).coreLog, 'utf8').split('\n').filter((l) => l.includes(`${hello.id}] closing: `)).map((l) => l.replace(/.*closing: /, ''));
   assert.equal(closing[0], 'closed by client', 'core 는 owner gone 유예를 기다리지 않고 session.close 로 닫힌다');
@@ -156,7 +173,7 @@ test('웹: 새 serve 가 core 교체를 청하면 진행 중인 턴이 끝난 �
   const e = cli(dir, ['new', tmp('slcode-work-'), '--vendor', 'codex'], 'ignore', pkg);
   let restore = () => {};
   t.after(() => { restore(); if (alive(e.child)) e.child.kill('SIGKILL'); });
-  const url = await e.first;
+  const url = await within(e.first, 'e.first');
   const a = await screen(url);
   const id = (await a.call('server.info')).result.session;
   await a.call('session.attach', { id, since: 0 });
@@ -167,7 +184,7 @@ test('웹: 새 serve 가 core 교체를 청하면 진행 중인 턴이 끝난 �
 
   restore = bumpBuild(pkg);
   assert.deepEqual((await a.call('serve.restart')).result, { ok: true });
-  await a.closed;
+  await within(a.closed, 'a.closed');
   const b = await screen(url);
   const att = (await b.call('session.attach', { id, since: 0 })).result;
   assert.deepEqual(att.pending.map((p: any) => p.requestId), [req]);
@@ -208,7 +225,7 @@ test('웹: 새 serve 가 core 교체를 청하면 진행 중인 턴이 끝난 �
   assert.equal((await c.call('session.attach', { id, limit: 50 })).result.draft, '쓰던 글', '초안이 새 core 로 넘어갔다');
   c.close(); b.close();
   e.child.kill('SIGINT');
-  assert.equal(await e.exit, 0);
+  assert.equal(await within(e.exit, 'e.exit'), 0);
   assert.ok(EventLog.open(corePaths(dir).sessionsDir, id)!.meta.closedAt, 'Ctrl-C 는 새 core 의 세션을 닫는다');
   assert.ok(newCore);
 });
@@ -219,7 +236,7 @@ test('카드: --takeover 로 붙은 새 serve 가 core 교체를 청하고, stdi
   let b: ReturnType<typeof cli> | null = null;
   let restore = () => {};
   t.after(() => { restore(); for (const x of [a, b]) if (x && alive(x.child)) x.child.kill('SIGKILL'); });
-  const hello = JSON.parse(await a.first);
+  const hello = JSON.parse(await within(a.first, 'a.first'));
   const c = await connectSession(hello.sock);
   const oldCore = (await c.request('core.auth', {})).pid;
   await assert.rejects(c.request('core.retire', { pkg: '/nonexistent' }), /new build does not run/, '깨진 빌드는 교체하지 않는다');
@@ -231,7 +248,7 @@ test('카드: --takeover 로 붙은 새 serve 가 core 교체를 청하고, stdi
 
   restore = bumpBuild(pkg);
   b = cli(dir, ['resume', hello.id, '--stdio', '--no-web', '--takeover'], 'pipe', pkg);
-  await b.first;
+  await within(b.first, 'b.first');
   const lines: any[] = [];
   let buf = '';
   b.child.stdout!.on('data', (d: string) => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { lines.push(JSON.parse(buf.slice(0, i))); buf = buf.slice(i + 1); } });
@@ -248,7 +265,7 @@ test('카드: --takeover 로 붙은 새 serve 가 core 교체를 청하고, stdi
   await waitFor(async () => lines.find((m) => m.params?.ev?.kind === 'approval.requested'));
   c.close();
   b.child.kill('SIGTERM');
-  await b.exit;
+  await within(b.exit, 'b.exit');
   await waitFor(async () => !(await sockAlive(hello.sock)));
 });
 
@@ -259,14 +276,14 @@ test('팀: 새 빌드로 serve 를 바꾸면 리더 core 에 이어 팀원 core 
   const e = cli(dir, ['new', work, '--vendor', 'codex'], 'ignore', pkg, MAIL);
   let restore = () => {};
   const kids: string[] = [];
-  t.after(async () => { restore(); for (const id of kids) await cli(dir, ['close', id], 'ignore', pkg).exit; if (alive(e.child)) e.child.kill('SIGKILL'); });
-  const url = await e.first;
+  t.after(async () => { restore(); for (const id of kids) await within(cli(dir, ['close', id], 'ignore', pkg).exit, 'close'); if (alive(e.child)) e.child.kill('SIGKILL'); });
+  const url = await within(e.first, 'e.first');
   const a = await screen(url);
   const lid = (await a.call('server.info')).result.session;
   const team = async (args: string[]) => {
     const x = cli(dir, ['team', 'new', '--cwd', work, ...args], 'ignore', pkg, { ...MAIL, SLCODE_SESSION_ID: lid });
-    assert.equal(await x.exit, 0, x.stderr());
-    const id = (await x.first).trim(); kids.push(id); return id;
+    assert.equal(await within(x.exit, 'x.exit'), 0, x.stderr());
+    const id = (await within(x.first, 'x.first')).trim(); kids.push(id); return id;
   };
   const sockOf = (id: string) => EventLog.open(corePaths(dir).sessionsDir, id)!.sockPath;
   /** 그 세션 core 의 pid·소유자·빌드 — 교체 중이라 연결이 끊기면 null */
@@ -278,7 +295,7 @@ test('팀: 새 빌드로 serve 를 바꾸면 리더 core 에 이어 팀원 core 
 
   restore = bumpBuild(pkg);
   await a.call('serve.restart');
-  await a.closed;
+  await within(a.closed, 'a.closed');
   const b = await screen(url);
   const k = await screen(url, sub);
   await k.call('session.attach', { id: sub, since: 0 });
@@ -301,8 +318,8 @@ test('팀: 새 빌드로 serve 를 바꾸면 리더 core 에 이어 팀원 core 
     assert.equal((await info(id))?.build, build, '팀원도 리더와 같은 빌드');
   }
   const again = cli(dir, ['prompt', sub, '--wait', '--', 'no-call'], 'ignore', pkg, { ...MAIL, SLCODE_SESSION_ID: lid });
-  assert.equal(await again.exit, 0, again.stderr());
-  assert.equal((await again.first).trim(), 'done', '바뀐 뒤에도 리더가 팀원에게 시키고 답을 받는다');
+  assert.equal(await within(again.exit, 'again.exit'), 0, again.stderr());
+  assert.equal((await within(again.first, 'again.first')).trim(), 'done', '바뀐 뒤에도 리더가 팀원에게 시키고 답을 받는다');
   restore(); restore = () => {};
   k.close(); b.close();
 });
@@ -312,7 +329,7 @@ test('벤더 전환: 첫 메시지 전 claude → codex 는 같은 세션 id 로
   const dir = tmp('slcode-vendor-');
   const e = cli(dir, ['new', tmp('slcode-work-'), '--effort', 'high']);
   t.after(() => { if (alive(e.child)) e.child.kill('SIGKILL'); });
-  const url = await e.first;
+  const url = await within(e.first, 'e.first');
   const a = await screen(url);
   const id = (await a.call('server.info')).result.session;
   assert.equal((await a.call('session.attach', { id, since: 0 })).result.info.vendor, 'claude');
@@ -354,14 +371,14 @@ test('벤더 전환: 첫 메시지 전 claude → codex 는 같은 세션 id 로
   assert.equal(await corePid(a), newCore);
   a.close();
   e.child.kill('SIGINT');
-  assert.equal(await e.exit, 0);
+  assert.equal(await within(e.exit, 'e.exit'), 0);
 });
 
 test('시작 프로필 전환: 첫 메시지 전엔 대화 화면에서 바꾼다 — 같은 세션 id 로 core 를 바꾸고 meta.profile 을 남기며, 첫 메시지 뒤엔 거절 (ticket slcode-session-profile)', async (t) => {
   const dir = tmp('slcode-profile-');
   const e = cli(dir, ['new', tmp('slcode-work-'), '--vendor', 'codex']);
   t.after(() => { if (alive(e.child)) e.child.kill('SIGKILL'); });
-  const a = await screen(await e.first);
+  const a = await screen(await within(e.first, 'e.first'));
   const id = (await a.call('server.info')).result.session;
   await a.call('session.attach', { id, since: 0 });
   const before = (await a.call('session.profiles', { id })).result;
@@ -381,7 +398,7 @@ test('시작 프로필 전환: 첫 메시지 전엔 대화 화면에서 바꾼�
   assert.match((await a.call('session.setProfile', { id, profile: 'default' })).error?.message ?? '', /profile is fixed after the first message/);
   a.close();
   e.child.kill('SIGINT');
-  assert.equal(await e.exit, 0);
+  assert.equal(await within(e.exit, 'e.exit'), 0);
 });
 
 test('벤더 전환: 새 벤더가 뜨지 못하면(로그인 없는 agy) 세션을 닫지 않고 옛 벤더로 되돌린다 (ticket slcode-model-switch-wait)', async (t) => {
@@ -389,7 +406,7 @@ test('벤더 전환: 새 벤더가 뜨지 못하면(로그인 없는 agy) 세션
   const agy = path.resolve(import.meta.dirname, 'fixtures', 'fake-agy.mjs');
   const e = cli(dir, ['new', tmp('slcode-work-'), '--model', 'haiku'], 'ignore', undefined, { SLCODE_AGY_BIN: `${process.execPath} ${agy}`, FAKE_AGY_NOAUTH: '1' });
   t.after(() => { if (alive(e.child)) e.child.kill('SIGKILL'); });
-  const a = await screen(await e.first);
+  const a = await screen(await within(e.first, 'e.first'));
   const id = (await a.call('server.info')).result.session;
   await a.call('session.attach', { id, since: 0 });
   let closed = false;
@@ -408,7 +425,7 @@ test('벤더 전환: 새 벤더가 뜨지 못하면(로그인 없는 agy) 세션
   assert.ok(alive(e.child), '세션이 닫히지 않았다');
   a.close();
   e.child.kill('SIGINT');
-  assert.equal(await e.exit, 0);
+  assert.equal(await within(e.exit, 'e.exit'), 0);
 });
 
 test('벤더 전환: 되돌리는 교체가 곧바로 이어져도(codex → 못 뜨는 agy → codex) 세션 소유자가 다음 core 에 다시 붙는다 — 세션이 닫히지 않는다', async (t) => {
@@ -422,7 +439,7 @@ test('벤더 전환: 되돌리는 교체가 곧바로 이어져도(codex → 못
   fs.writeFileSync(flag, '0');
   const e = cli(dir, ['new', tmp('slcode-work-'), '--vendor', 'codex'], 'ignore', undefined, { SLCODE_AGY_BIN: wrap });
   t.after(() => { if (alive(e.child)) e.child.kill('SIGKILL'); });
-  const a = await screen(await e.first);
+  const a = await screen(await within(e.first, 'e.first'));
   const id = (await a.call('server.info')).result.session;
   await a.call('session.attach', { id, since: 0 });
   const backs = () => EventLog.open(corePaths(dir).sessionsDir, id)!.all.filter((x) => x.ev.kind === 'error' && /되돌렸습니다/.test((x.ev as any).message)).length;
@@ -437,27 +454,27 @@ test('벤더 전환: 되돌리는 교체가 곧바로 이어져도(codex → 못
   assert.equal((await a.call('server.info')).result.owner, e.child.pid, '진입 프로세스가 마지막 core 도 소유한다');
   a.close();
   e.child.kill('SIGINT');
-  assert.equal(await e.exit, 0);
+  assert.equal(await within(e.exit, 'e.exit'), 0);
 });
 
 test('모델 목록 미리 받기: 첫 메시지 전의 새 세션은 기억해 둔 것이 없는 다른 벤더(codex)의 목록을 뒤에서 받아 둔다 (ticket slcode-model-switch-wait)', async (t) => {
   const dir = tmp('slcode-vendor-');
   const e = cli(dir, ['new', tmp('slcode-work-')], 'ignore', undefined, { SLCODE_MODEL_PREFETCH: '1' });
   t.after(() => { if (alive(e.child)) e.child.kill('SIGKILL'); });
-  const a = await screen(await e.first);
+  const a = await screen(await within(e.first, 'e.first'));
   const id = (await a.call('server.info')).result.session;
   const cached = await waitFor(async () => (await a.call('session.models', { id })).result?.cached?.codex, 20000);
   assert.deepEqual(cached.map((m: any) => [m.value, m.efforts]), [['fake-model', ['low', 'high']]], '가짜 codex 의 목록');
   a.close();
   e.child.kill('SIGINT');
-  assert.equal(await e.exit, 0);
+  assert.equal(await within(e.exit, 'e.exit'), 0);
 });
 
 test('벤더 전환: codex 실행 파일이 뜨지 않으면 바꾸지 않고 거절한다', async (t) => {
   const dir = tmp('slcode-vendor-');
   const e = cli(dir, ['new', tmp('slcode-work-')], 'ignore', undefined, { SLCODE_CODEX_BIN: path.join(dir, 'no-such-codex') });
   t.after(() => { if (alive(e.child)) e.child.kill('SIGKILL'); });
-  const a = await screen(await e.first);
+  const a = await screen(await within(e.first, 'e.first'));
   const id = (await a.call('server.info')).result.session;
   const oldCore = await corePid(a);
   const r = await a.call('session.setVendor', { id, vendor: 'codex' });
@@ -466,7 +483,52 @@ test('벤더 전환: codex 실행 파일이 뜨지 않으면 바꾸지 않고 �
   assert.equal(EventLog.open(corePaths(dir).sessionsDir, id)!.meta.vendor, 'claude');
   a.close();
   e.child.kill('SIGINT');
-  assert.equal(await e.exit, 0);
+  assert.equal(await within(e.exit, 'e.exit'), 0);
+});
+
+test('중계: 다시 붙은 core 가 곧바로 또 교체 중이라 session.attach 를 retiring 으로 거절해도 화면 연결을 끊지 않고 그다음 core 에 붙는다 (ticket slcode-ci-swap-test-hang)', async (t) => {
+  // 가짜 core — 소켓 하나로 세 core 를 흉내 낸다. retiring 이면 모두 거절하고, next() 는 core.replaced 를 알린 뒤 연결을 끊는다
+  const net = await import('node:net');
+  const dir = tmp('slcode-swap-'), sock = path.join(dir, 'fake.sock'), id = 'fake0001';
+  const conns = new Set<import('node:net').Socket>();
+  let core = 1, retiring = false, refused = 0;
+  const srv = net.createServer((s) => {
+    conns.add(s); s.on('close', () => conns.delete(s)); s.on('error', () => {});
+    let buf = '';
+    s.setEncoding('utf8').on('data', (d: string) => {
+      buf += d;
+      for (let i; (i = buf.indexOf('\n')) >= 0; buf = buf.slice(i + 1)) {
+        const m = JSON.parse(buf.slice(0, i));
+        if (retiring) { if (m.method === 'session.attach') refused++; s.write(JSON.stringify({ id: m.id, error: { code: 'retiring', message: 'x' } }) + '\n'); continue; }
+        const result = m.method === 'session.attach' ? { info: { id }, history: [], pending: [] }
+          : m.method === 'serve.register' ? { url: `http://${m.params.host}:${m.params.port}/` } : { core, pid: core, build: Number.MAX_SAFE_INTEGER };
+        s.write(JSON.stringify({ id: m.id, result }) + '\n');
+      }
+    });
+  });
+  await new Promise<void>((r) => srv.listen(sock, r));
+  const next = () => { core++; for (const s of conns) s.end(JSON.stringify({ event: 'core.replaced', params: { pid: core, version: '' } }) + '\n'); };
+  const { serveSession } = await import('../src/serve.ts');
+  // 웹은 진입 프로세스처럼 연결을 넘겨 연다 (attach 는 스스로 listen 하지 않는다)
+  let give: (c: import('node:net').Socket) => void = () => {};
+  const web = net.createServer((c) => give(c));
+  await new Promise<void>((r) => web.listen(0, '127.0.0.1', r));
+  const port = (web.address() as import('node:net').AddressInfo).port;
+  const h = await serveSession({ dir, cwd: dir, attach: { id, sock, url: null }, feed: { host: '127.0.0.1', port, onConn: (cb) => { give = cb; } } } as Parameters<typeof serveSession>[0]);
+  t.after(async () => { web.close(); srv.close(); for (const s of conns) s.destroy(); await h.close('test'); });
+  const a = await screen(`http://127.0.0.1:${port}/`);
+  let closed = false;
+  void a.closed.then(() => (closed = true));
+  await a.call('session.attach', { id, since: 0 });
+  retiring = true;
+  next();
+  await waitFor(async () => refused > 0); // 중계가 두 번째 core 에 다시 붙으려다 거절됐다
+  retiring = false;
+  next();
+  const r = await Promise.race([a.call('session.models', { id }), a.closed]);
+  assert.equal(closed, false, '화면 연결은 끊기지 않는다');
+  assert.equal(r.result.core, 3, '세 번째 core 가 답한다');
+  a.close();
 });
 
 test('교체 중 표시가 있으면 connectSession 이 새 소켓을 기다리고, 없으면 바로 no_session', async () => {
@@ -487,7 +549,7 @@ test('웹(진입 프로세스가 넘긴 연결): 다른 출처 페이지의 WS·
   fs.writeFileSync(secret, 'TOP-SECRET');
   const e = cli(dir, ['new', work, '--vendor', 'codex']);
   t.after(() => { if (alive(e.child)) e.child.kill('SIGKILL'); });
-  const url = await e.first, port = Number(new URL(url).port);
+  const url = await within(e.first, 'e.first'), port = Number(new URL(url).port);
   const { WebSocket: WS } = await import('ws');
   const upgrade = (headers: { origin?: string; host?: string }) => new Promise<number>((resolve, reject) => {
     const ws = new WS(`ws://127.0.0.1:${port}/ws`, { ...(headers.origin ? { origin: headers.origin } : {}), headers: headers.host ? { host: headers.host } : {} });
@@ -509,5 +571,5 @@ test('웹(진입 프로세스가 넘긴 연결): 다른 출처 페이지의 WS·
   assert.ok((await a.call('server.info')).result.session, '자기 화면은 그대로');
   a.close();
   e.child.kill('SIGTERM');
-  await e.exit;
+  await within(e.exit, 'e.exit');
 });

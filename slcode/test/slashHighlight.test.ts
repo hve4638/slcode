@@ -533,7 +533,8 @@ test('웹: 사이드바는 고정 글 줄·활동 기록·"세션 구성" 한 �
     assert.deepEqual(await b.ev(`[...document.querySelectorAll('.pvb .uhead b')].map((x) => x.textContent)`), ['스킬 목록에 싣기', '설명도 싣기']);
     // 내장 스킬도 하나씩 — 원문은 없다
     await b.ev(`[...document.querySelectorAll('.pvl .it')].find((x) => x.querySelector('.tag')?.textContent === 'Claude Code').click()`);
-    assert.match(await b.ev(`document.querySelector('.pvb').textContent`) as string, /원문은 Claude Code 안에 있어 볼 수 없습니다/);
+    // 앞의 '바로 적용' 뒤 늦게 온 session.ready·다시 싣기가 창을 다시 받게 하면 그동안 칸이 비어 있다 — 다시 채워지기를 기다린다 (ticket slcode-ci-swap-test-hang)
+    await b.until(`document.querySelector('.pvb').textContent.includes('원문은 Claude Code 안에 있어 볼 수 없습니다') && !!${row('my-skill')}`, '내장 스킬 안내');
     // 출처를 누르면 그 출처만 — 탭을 바꿔도 남는다
     await b.ev(`${row('my-skill')}.querySelector('.tag').click()`);
     assert.equal(await b.ev(`document.querySelector('.pvl .filter span').textContent`), '출처: 사용자');
