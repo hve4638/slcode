@@ -146,12 +146,14 @@ test('팀원 띄우기 노드의 방문 한도는 그 선을 고르는 노드의
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, ...args], { env: GIT_ENV, encoding: 'utf8' }).trim();
 
-/** 가짜 slcode(부른 인자를 | 로 이어 한 줄씩 적는다)를 PATH 앞에 두고 cwd 에서 flow 를 띄운다. fail 에 맞는 첫 인자면 그 slcode 호출이 실패한다 */
-async function scriptRun(name: string, vars: Record<string, string>, cwd?: string, fail?: string) {
+/** 가짜 slcode(부른 인자를 | 로 이어 한 줄씩 적는다)를 PATH 앞에 두고 cwd 에서 flow 를 띄운다. fail 에 맞는 첫 인자면 그 slcode 호출이 실패한다.
+ *  team merge-worktree 는 진짜처럼 결과 줄(merged)을 낸다 — merge 선이 그 줄을 보고 부모에게 알린다 */
+const MERGED = 'merged feat-x into main as 1a2b3c4d (test)';
+async function scriptRun(name: string, vars: Record<string, string>, cwd?: string, fail?: string, merged = MERGED) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'slcode-orch-'));
   const bin = path.join(root, 'bin'), calls = path.join(root, 'calls');
   fs.mkdirSync(bin);
-  fs.writeFileSync(path.join(bin, 'slcode'), `#!/bin/sh\nfor a in "$@"; do printf '%s|' "$a" >> ${calls}; done\necho >> ${calls}\n${fail ? `case "$*" in ${fail}*) echo "refused: $*" >&2; exit 1;; esac\n` : ''}`, { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'slcode'), `#!/bin/sh\nfor a in "$@"; do printf '%s|' "$a" >> ${calls}; done\necho >> ${calls}\n${fail ? `case "$*" in ${fail}*) echo "refused: $*" >&2; exit 1;; esac\n` : ''}case "$*" in "team merge-worktree"*) printf '%s\\n' '${merged}';; esac\n`, { mode: 0o755 });
   const env: NodeJS.ProcessEnv = { ...GIT_ENV, PATH: `${bin}:${process.env.PATH}`, SLCODE_SESSION_ID: 'self1234', SLCODE_SELF_END: '1' };
   const told: string[] = [];
   const noTeam: FlowTeam = { start: async () => { throw new Error('no teammates'); }, close: async () => {} };
@@ -254,16 +256,19 @@ test('worktree 팀원의 land: 합치고(worker squash, leader no-ff) → 보고
   }
 });
 
-test('worktree 팀원의 sync·merge 는 자기 worktree 명령을 부르고, abandon 은 key 를 넘겨 정리한다 — 정리가 거절되면(잃을 작업) 보고하지 않고 일하던 노드로', async () => {
+test('worktree 팀원의 sync·merge 는 자기 worktree 명령을 부르고, merge 는 합친 결과와 커밋 제목을 부모에게 알린다. abandon 은 key 를 넘겨 정리한다 — 정리가 거절되면(잃을 작업) 보고하지 않고 일하던 노드로', async () => {
   for (const [name, mode, node] of [['worker', '--squash', 'work'], ['leader', '--no-ff', 'lead']]) {
     const { wt } = repoWithWorktree();
     let r = await scriptRun(name, { parent: 'p1', wt: 'true' }, wt);
     await r.f.select(name, 'sync', {});
-    await r.f.select(name, 'merge', { message: 'part one' });
-    assert.deepEqual(r.calls(), ['team|sync-worktree|--self|', `team|merge-worktree|--self|${mode}|--|part one|`], name);
+    await r.f.select(name, 'merge', { message: 'part one\n\n<reason>\nwhy\n</reason>' });
+    assert.deepEqual(r.calls().slice(0, 2), ['team|sync-worktree|--self|', `team|merge-worktree|--self|${mode}|--|part one`], name);
+    // 여러 줄 메시지는 첫 줄(제목)만 알린다
+    assert.equal(r.calls().at(-1), `mail|p1|${MERGED}: part one|`, name);
+    const before = r.calls().length;
     await r.f.select(name, 'abandon', { reason: 'wrong', key: 'a1b2c' });
     await r.settle();
-    assert.deepEqual(r.calls().slice(2), ['team|clean-worktree|--self|--key|a1b2c|', 'mail|p1|abandoned: wrong|', 'close|self1234|'], name);
+    assert.deepEqual(r.calls().slice(before), ['team|clean-worktree|--self|--key|a1b2c|', 'mail|p1|abandoned: wrong|', 'close|self1234|'], name);
     await r.f.close();
     r = await scriptRun(name, { parent: 'p1', wt: 'true' }, wt, 'team clean-worktree');
     await r.f.select(name, 'abandon', { reason: 'wrong' });
@@ -273,4 +278,35 @@ test('worktree 팀원의 sync·merge 는 자기 worktree 명령을 부르고, ab
     assert.match(back.text, /take abandon again with the key, after the user agrees/);
     await r.f.close();
   }
+});
+
+test('merge 의 보고: 합칠 것이 없었으면 알리지 않고, parent 가 비었으면 보내지 않고, 보고가 실패해도 합친 것은 그대로라 일하던 노드로 돌아가 글만 남긴다. 합치기가 거절되면 알리지 않는다', async () => {
+  for (const [name, mode, node] of [['worker', '--squash', 'work'], ['leader', '--no-ff', 'lead']]) {
+    const { wt } = repoWithWorktree();
+    const merge = `team|merge-worktree|--self|${mode}|--|m|`;
+    // 합칠 것이 없다
+    let r = await scriptRun(name, { parent: 'p1', wt: 'true' }, wt, undefined, 'nothing to merge: feat-x adds no changes to main');
+    assert.equal((await r.f.select(name, 'merge', { message: 'm' })).view.node, node);
+    assert.deepEqual(r.calls(), [merge], name);
+    assert.match(r.output(), /nothing to merge: feat-x/);
+    await r.f.close();
+    // 보고가 실패한다 (그 이름의 세션이 없다)
+    r = await scriptRun(name, { parent: 'p1', wt: 'true' }, wt, 'mail');
+    assert.equal((await r.f.select(name, 'merge', { message: 'm' })).view.node, node);
+    assert.deepEqual(r.calls(), [merge, `mail|p1|${MERGED}: m|`], name);
+    assert.match(r.output(), /merged, but could not tell p1/);
+    await r.f.close();
+    // 합치기가 거절된다
+    r = await scriptRun(name, { parent: 'p1', wt: 'true' }, wt, 'team merge-worktree');
+    assert.equal((await r.f.select(name, 'merge', { message: 'm' })).view.node, node);
+    assert.deepEqual(r.calls(), [merge], name);
+    await r.f.close();
+  }
+  // parent 가 빈 worker (사용자가 /roleas worker 로 연 세션) — leader 는 parent 없이 lead 에 닿지 않는다
+  const { wt } = repoWithWorktree();
+  const r = await scriptRun('worker', { wt: 'true' }, wt);
+  await r.f.select('worker', 'merge', { message: 'm' });
+  assert.deepEqual(r.calls(), ['team|merge-worktree|--self|--squash|--|m|']);
+  assert.match(r.output(), /no parent set, so nobody was told/);
+  await r.f.close();
 });

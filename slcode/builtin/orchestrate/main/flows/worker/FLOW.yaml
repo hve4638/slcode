@@ -7,7 +7,7 @@
 description: Do one task, then land (report to your parent and close this session)
 # 팀원으로 띄울 때 쓰는 flow 라 세션 지시의 flow 목록에서 뺀다 — 맨 위 세션이 스스로 들어가지 않게 (사용자 2026-12-01)
 hidden: true
-# parent 는 land 의 보고를 받는 곳 — 띄운 세션이 --var 로 넣는다. wt 는 worktree 팀원이면 true (ticket slcode-orchestrate-role-switch)
+# parent 는 merge·land·abandon 의 보고를 받는 곳 — 띄운 세션이 --var 로 넣는다. wt 는 worktree 팀원이면 true (ticket slcode-orchestrate-role-switch)
 vars:
   parent: string
   wt: string
@@ -21,7 +21,7 @@ nodes:
       Do the work in this folder. Ask the user, not your leader, about anything only the user can decide.
       If worker:wt is true, this folder is your own git worktree: commit your work there. Take sync to bring your
       leader's branch into yours, and merge to hand your commits to it as one squashed commit (give a commit
-      message). When the user must judge the result (a new feature, a design or UX change), tell the user how to
+      message); merge tells worker:parent what was merged, so do not report it yourself. When the user must judge the result (a new feature, a design or UX change), tell the user how to
       check it and wait. Take land only after the user tells you to land: it merges your commits (worktree only),
       sends a short summary to worker:parent, removes the worktree, and closes this session if it can. If
       worker:parent is empty, nobody gets the summary; tell the user the work is done. Take abandon only after the
@@ -39,9 +39,15 @@ nodes:
     sync: true
     on: { ok: work, fail: work }
   merge:
+    # 합쳐지면 부모(parent)에게 결과 줄과 커밋 제목을 알린다 — 에이전트가 보고를 잊지 않게 스크립트가 보낸다 (사용자 2026-12-03, wtree 오케스트레이션에서는
+    # worker 지침이 merge 보고를 시켰다). 합칠 것이 없었으면 알리지 않는다. 이미 합쳤으므로 보고가 실패해도 실패로 치지 않고 글만 남긴다
     run: |
       if [ -z "$VAR_wt" ]; then echo "this teammate does not work in a worktree: nothing to merge"; exit 0; fi
-      slcode team merge-worktree --self --squash -- "$ARG_message"
+      out=$(slcode team merge-worktree --self --squash -- "$ARG_message") || exit 1
+      printf '%s\n' "$out"
+      line=$(printf '%s\n' "$out" | head -n 1)
+      case "$line" in merged\ *) ;; *) exit 0 ;; esac
+      if [ -n "${VAR_parent:-}" ]; then slcode mail "$VAR_parent" "$line: $(printf '%s\n' "$ARG_message" | head -n 1)" || echo "merged, but could not tell $VAR_parent" >&2; else echo "no parent set, so nobody was told"; fi
     sync: true
     on: { ok: work, fail: work }
   land:

@@ -14,7 +14,7 @@ nodes:
       `slcode team new` or the Subagent tool. Put everything a teammate needs in the instructions; it knows nothing
       of this conversation. By default a teammate works in this folder; give dir for another folder, or wt "true"
       for a new git worktree of this checkout (on a branch named after the teammate), not both. Teammates tell you
-      by message when they land; tell the user what arrived. Answer a
+      by message when they merge or land; tell the user what arrived. Answer a
       teammate with `slcode mail <name> <text>`. Take finish only when the user says the work is over.
     exits:
       leader: { to: start-leader, args: [name, instructions, dir?, { wt?: ["true"] }], guide: start a leader for a large piece of work }
