@@ -707,15 +707,30 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       // 이름은 부를 때 푼다 — 세션이 뜬 뒤 프로필 이름을 바꿔도 지금 이름이 골라져 보인다 (ticket slcode-profile-manager)
       return { current: sessionProfile(logFile.meta.profile, P.dir).name, profiles: listProfiles(P.dir).map((r) => ({ name: r.name, builtin: r.builtin, summary: profileSummary(r.profile) })) };
     },
-    'session.setProfile': async (_c, p) => {
+    // 첫 메시지 뒤에도 바꾼다 (ticket slcode-profile-builtin-revamp, 사용자 결정 2026-12-04) — setConfig 처럼 턴이 끝난 뒤 같은 대화로 다시 띄운다.
+    // 이 세션만 바꾼 값(meta.units·agentPlugins)은 그대로 프로필 위에 남는다
+    'session.setProfile': async (conn, p) => {
       const s = mine(p?.id);
-      if (typeof p.profile !== 'string' || !getProfile(p.profile, P.dir)) throw new CoreError(ERR.badRequest, `no profile ${p?.profile}`);
-      if (p.profile === prof.name && !prof.missing) return { ok: true };
-      beforeFirst(s, 'profile');
-      // 벤더 세션은 옛 프로필의 로드 설정으로 열린 것이다 — 첫 메시지 전이라 버려도 잃는 것이 없다
-      logFile.updateMeta({ profile: p.profile === DEFAULT_PROFILE ? undefined : p.profile, vendorSessionId: null, prompt: promptRefOf(getProfile(p.profile, P.dir)!.prompt, P.dir) });
-      log(`profile switched to ${p.profile} — replacing this core`);
-      void replace(PKG);
+      const next = typeof p?.profile === 'string' ? getProfile(p.profile, P.dir) : null;
+      if (!next) throw new CoreError(ERR.badRequest, `no profile ${p?.profile}`);
+      // 다시 뜨기를 기다리는 사이 또 바꿀 수 있다 — 기동 때 값(prof)이 아니라 meta 와 견준다
+      const now = sessionProfile(logFile.meta.profile, P.dir);
+      if (p.profile === now.name && !now.missing) return { ok: true };
+      const meta = { profile: p.profile === DEFAULT_PROFILE ? undefined : p.profile, prompt: promptRefOf(next.prompt, P.dir) };
+      if (!s.log.all.some((e) => e.ev.kind === 'turn.start')) {
+        beforeFirst(s, 'profile');
+        // 벤더 세션은 옛 프로필의 로드 설정으로 열린 것이다 — 첫 메시지 전이라 버려도 잃는 것이 없고, 옛 벤더가 내려가기를 기다리지 않는다(fresh)
+        logFile.updateMeta({ ...meta, vendorSessionId: null });
+        log(`profile switched to ${p.profile} — replacing this core`);
+        void replace(PKG, true);
+        return { ok: true };
+      }
+      if (owner && !owner.follows) throw new CoreError(ERR.badRequest, 'the session owner cannot follow a core replacement (an older slcode started it)');
+      logFile.updateMeta(meta);
+      if (retire) return { ok: true };
+      log(`profile switched to ${p.profile} — replacing this core after the turn`);
+      retire = { conn, pkg: PKG };
+      maybeRetire();
       return { ok: true };
     },
     // 대기 항목은 거둬 입력창으로 (사용자 결정 2026-11-08). 중단으로 idle 이 되면 drainWaiting 이 바로 보내므로 먼저 거둔다

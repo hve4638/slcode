@@ -375,9 +375,9 @@ export type Methods = {
   'session.sources': { params: { id: string }; result: { supported: boolean; hooks: PreviewHook[]; skills: PreviewSkill[]; agents: PreviewSkill[]; memory: PreviewMemory[]; styles: PreviewSkill[] } };
   /** 이 세션의 system prompt 를 바꾼다 — name 의 최신 판(null 은 벤더 기본). 같은 판이면 아무것도 하지 않는다. 턴이 끝나면 core 가 같은 대화로 다시 뜬다(core.replaced) */
   'session.setSystemPrompt': { params: { id: string; name: string | null }; result: { ok: true } };
-  /** 시작 프로필 — 고를 수 있는 것과 지금 것 (ticket slcode-session-profile). 첫 메시지 전에만 바꾼다 */
+  /** 시작 프로필 — 고를 수 있는 것과 지금 것 (ticket slcode-session-profile). 첫 메시지 뒤에 바꾸면 턴이 끝난 뒤 같은 대화로 다시 뜬다 (ticket slcode-profile-builtin-revamp) */
   'session.profiles': { params: { id: string }; result: { current: string; profiles: ProfileChoice[] } };
-  /** 첫 메시지 전에 시작 프로필을 바꾼다 — session.setVendor 처럼 같은 세션 id 로 core 를 다시 띄운다 */
+  /** 시작 프로필을 바꾼다 — 같은 세션 id 로 core 를 다시 띄운다. 첫 메시지 전이면 곧바로(옛 벤더를 기다리지 않는다), 뒤면 지금 턴이 끝난 뒤 같은 대화로 */
   'session.setProfile': { params: { id: string; profile: string }; result: { ok: true } };
   /** 에이전트 플러그인 다시 싣기 — idle 이면 바로, 턴 중이면 그 턴이 끝난 뒤 (deferred). 결과는 plugins.reloaded 이벤트로. Codex 는 skill 만 */
   'session.reloadPlugins': { params: { id: string }; result: { deferred: boolean } };

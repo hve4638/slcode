@@ -230,12 +230,13 @@ export function mountAgentFront(root, transport, opts = {}) {
       .finally(async () => { switching = null; await loadModels(); paintVendor(); });
   }
   // 시작 프로필 — 첫 메시지 전에 채팅창 가운데에서 고른다 (ticket slcode-session-profile, 사용자 2026-10-30). session.setProfile 은 setVendor 처럼 같은 세션 id 로
-  // core 를 그 프로필로 다시 띄운다. 첫 메시지 뒤엔 감춘다 — 지금 프로필은 사이드바 "에이전트 플러그인" 칸에 남는다. 옛 core(session.profiles 없음)면 보이지 않는다
-  let profilesNow = null, profSwitching = null, backing = false;
+  // core 를 그 프로필로 다시 띄운다. 첫 메시지 뒤엔 가운데 고르기를 감추고 세션 구성 창의 세션 탭에서 고른다 — 턴이 끝난 뒤 같은 대화로 다시 뜬다
+  // (ticket slcode-profile-builtin-revamp, 사용자 결정 2026-12-04). 옛 core(session.profiles 없음)면 보이지 않는다
+  let profilesNow = null, profWant = null, profSending = false, backing = false; // profWant: 누른 뒤 아직 core 가 받지 않은 프로필
   async function loadProfiles() {
-    if (!current || turned) { paintHero(); return; }
+    if (!current) { paintHero(); return; }
     try { profilesNow = await rpc('session.profiles', { id: current }); } catch { profilesNow = null; }
-    paintHero();
+    paintHero(); pv.paint();
   }
   function paintHero() {
     const back = !!info?.fromStart; // 시작 화면(동사 없는 slcode)에서 연 새 세션 — 첫 메시지 전엔 돌아갈 수 있다
@@ -243,13 +244,13 @@ export function mountAgentFront(root, transport, opts = {}) {
     const profiles = (info?.vendor ?? ready?.vendor) === 'antigravity' ? null : profilesNow;
     hero.hidden = turned || !!info?.locked || (!profiles && !back); // 입력 제어 중인 팀원은 리더가 정한다 — core 도 setProfile 을 거절한다
     if (hero.hidden) return;
-    const cur = profSwitching ?? profiles?.current;
+    const cur = profWant ?? profiles?.current;
     hero.replaceChildren(
-      ...(back ? [h('button', { class: 'ghost hero-back', disabled: backing || profSwitching ? '' : null, onclick: () => void backToStart() }, backing ? '시작 화면으로 돌아가는 중…' : '← 시작 화면')] : []),
+      ...(back ? [h('button', { class: 'ghost hero-back', disabled: backing || profSending ? '' : null, onclick: () => void backToStart() }, backing ? '시작 화면으로 돌아가는 중…' : '← 시작 화면')] : []),
       ...(profiles ? [h('div', { class: 'hero-h' }, '프로필'),
-      h('div', { class: 'hero-seg' }, ...profiles.profiles.map((p) => h('button', { class: 'seg', 'aria-pressed': String(p.name === cur), disabled: profSwitching ? '' : null, title: p.summary, onclick: () => switchProfile(p.name) }, p.name))),
-      h('div', { class: 'hero-sum' }, profSwitching ? `${profSwitching} 로 바꾸는 중…` : profiles.profiles.find((p) => p.name === cur)?.summary ?? ''),
-      h('div', { class: 'hero-note' }, '첫 메시지를 보내기 전에만 바꿀 수 있습니다')] : []));
+      h('div', { class: 'hero-seg' }, ...profiles.profiles.map((p) => h('button', { class: 'seg', 'aria-pressed': String(p.name === cur), title: p.summary, onclick: () => switchProfile(p.name) }, p.name))),
+      h('div', { class: 'hero-sum' }, profiles.profiles.find((p) => p.name === cur)?.summary ?? ''),
+      h('div', { class: 'hero-note' }, '첫 메시지 뒤에는 세션 구성 창에서 바꿉니다')] : []));
   }
   // 시작 화면으로 — 이 빈 세션은 닫고 지운다. 카드는 플러그인이 같은 카드에 시작 화면을 다시 그리고, 웹은 진입 프로세스가 같은 주소에 시작 화면을 다시 연다
   async function backToStart() {
@@ -265,14 +266,26 @@ export function mountAgentFront(root, transport, opts = {}) {
       throw new Error('시작 화면이 열리지 않았습니다');
     } catch (e) { backing = false; paintHero(); push(h('div', { class: 'meta err' }, e.message)); }
   }
+  // 누르면 바로 그 프로필로 그리고 단추를 잠그지 않는다 — 요청은 뒤에서 하나씩, 보내는 사이 또 바꾸면 마지막 것만 보낸다. core 가 다시 뜨는 동안의
+  // 요청은 serve 가 새 core 에 넘길 때까지 기다린다(실측: 첫 메시지 뒤 1.4초 안에 되돌리면 1.1초). 명령·모델 목록은 core.replaced 뒤에 새 core 에서 받는다
   function switchProfile(name) {
-    if (turned || profSwitching || backing || !current || !profilesNow || name === profilesNow.current) return;
-    profSwitching = name; paintHero();
-    // 응답 뒤 core 가 바뀐다 — 그 사이 보낸 요청은 serve 의 중계가 새 core 에 다시 보낸다
-    rpc('session.setProfile', { id: current, profile: name })
-      .then(() => { loadStatus(); loadCommands(); loadMcp(); loadPlugins(); return loadModels(); })
-      .catch((e) => { push(h('div', { class: 'meta err' }, e.message)); })
-      .finally(() => { profSwitching = null; void loadProfiles(); });
+    if (backing || !current || !profilesNow || name === (profWant ?? profilesNow.current)) return;
+    profWant = name; paintHero(); pv.paint();
+    if (!profSending) void sendProfile();
+  }
+  async function sendProfile() {
+    profSending = true;
+    const from = profilesNow.current;
+    try {
+      while (profWant && profWant !== profilesNow.current) {
+        const name = profWant;
+        await rpc('session.setProfile', { id: current, profile: name });
+        profilesNow.current = name;
+        if (!turned) { loadStatus(); loadMcp(); }
+      }
+      if (turned && profilesNow.current !== from) push(h('div', { class: 'meta' }, `프로필을 ${profilesNow.current} 로 바꿨습니다. 다음 턴부터 적용합니다`));
+    } catch (e) { push(h('div', { class: 'meta err' }, e.message)); void loadProfiles(); }
+    profWant = null; profSending = false; paintHero(); pv.paint();
   }
   // 권한 모드 — effort 옆 알약 + 메뉴 (session.setMode, 즉시). 현재 값은 info.permissionMode (session.changed 로 갱신)
   const REVIEW = { approved: '허용', denied: '거부', timedOut: '시간 초과', aborted: '중단' };
@@ -517,7 +530,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   el.append(act.dialog);
   // 세션 구성 (ticket slcode-sidebar-revamp) — 사이드바의 한 줄로 여는 창. 모델을 바꾸면 system prompt 를 다시 받는다
   const pv = previewDialog(h, rpc, () => ({ id: current, ready, vendor: info?.vendor ?? ready?.vendor, key: `${current}|${modelKey}`,
-    mcp: mcpList(), agentPlugins: plugs?.plugins.map((p) => p.name) ?? [], translator: opts.translator, copyBtn: (text) => iconBtn('copy', '복사', copyOf(text)), parts: { prompt: promptPart, plugins: plugPart, mcp: mcpPart }, session: sessionView, act: { saveConfig } }));
+    mcp: mcpList(), agentPlugins: plugs?.plugins.map((p) => p.name) ?? [], translator: opts.translator, copyBtn: (text) => iconBtn('copy', '복사', copyOf(text)), parts: { prompt: promptPart, plugins: plugPart, mcp: mcpPart }, session: sessionView, profiles: info?.locked || (info?.vendor ?? ready?.vendor) === 'antigravity' ? null : profilesNow && { ...profilesNow, want: profWant, turned }, act: { saveConfig, setProfile: switchProfile } }));
   el.append(pv.dialog);
   let family = null, refused = null; // 같은 가족의 세션(serve.sessions), 주소가 가리켰지만 열지 못한 세션
   let current = null, lastSeq = 0, curSeq = 0, replaying = false, info = null, ready = null, connected = false, exitNote = null;
@@ -2300,7 +2313,7 @@ export function mountAgentFront(root, transport, opts = {}) {
     else if (m.event === 'session.flow' && m.params.id === current) paintFlow(m.params.view);
     else if (m.event === 'session.queue' && m.params.id === current) paintQueue(m.params.items);
     else if (m.event === 'session.restored' && m.params.id === current) restoreInput(m.params.text, m.params.attachments);
-    else if (m.event === 'core.replaced') { loadCommands(); promptBusy = false; loadPlugins().then(() => { if (plugSaving) { plugSaving = false; renderSide(); } }); if (!switching) loadModels(); } // 새 벤더가 뜨지 못해 core 가 옛 벤더로 되돌렸을 때도 목록이 따라온다 // 옛 core 에서 받은 명령 목록을 새 core 의 것으로 — serve 가 다시 붙은 뒤에 알린다
+    else if (m.event === 'core.replaced') { loadCommands(); void loadProfiles(); promptBusy = false; loadPlugins().then(() => { if (plugSaving) { plugSaving = false; renderSide(); } }); if (!switching) loadModels(); } // 새 벤더가 뜨지 못해 core 가 옛 벤더로 되돌렸을 때도 목록이 따라온다 // 옛 core 에서 받은 명령 목록을 새 core 의 것으로 — serve 가 다시 붙은 뒤에 알린다
     else if (m.event === 'session.closed' && m.params.id === current) paintQueue([]); // 큐는 메모리에만 있어 함께 사라진다. 나머지는 session.exit 이벤트가 이미 그렸다
     else if (m.event === 'settings.changed') setSettings(m.params);
   });

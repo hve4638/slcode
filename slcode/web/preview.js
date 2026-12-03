@@ -454,14 +454,22 @@ export function previewDialog(h, rpc, get) {
   }
   const toTab = (t, label) => h('button', { class: 'ghost lnk', onclick: () => { tab = t; paint(); } }, label);
 
-  /** 세션 탭 (사용자 2026-12-01) — 지금 상태만 보이는 읽기 전용 한 칸. 켜고 끄는 것은 수와 꺼진 이름만 보이고 그 탭으로 가는 단추를 둔다 */
+  /** 프로필 줄 — 세션 탭에서 유일하게 바꾸는 값 (ticket slcode-profile-builtin-revamp, 사용자 결정 2026-12-04). 첫 메시지 뒤에 바꾸면 턴이 끝난 뒤 같은 대화로 다시 뜬다 */
+  const profPick = (g) => {
+    const ps = g.profiles, cur = ps.want ?? ps.current;
+    return h('span', { class: 'ppick' },
+      h('span', { class: 'hero-seg' }, ...ps.profiles.map((p) => h('button', { class: 'seg', 'aria-pressed': String(p.name === cur), title: p.summary, onclick: () => g.act.setProfile(p.name) }, p.name))),
+      h('span', { class: 'dim' }, ps.profiles.find((p) => p.name === cur)?.summary ?? ''),
+      ps.turned ? h('span', { class: 'dim' }, '바꾸면 지금 턴이 끝난 뒤 다시 띄웁니다. 도구와 지시문이 바뀌어 다음 턴은 프롬프트 캐시 없이 읽습니다') : null);
+  };
+  /** 세션 탭 (사용자 2026-12-01) — 지금 상태만 보이는 읽기 전용 한 칸(프로필 줄만 고른다, 2026-12-04). 켜고 끄는 것은 수와 꺼진 이름만 보이고 그 탭으로 가는 단추를 둔다 */
   function sessionSheet(g) {
     const sv = g.session();
     const rows = (sv.plugins ?? []).map((raw) => [raw, drafted(raw)]);
     const own = sessionOwn(rows), code = (v) => (v ? h('code', {}, v) : null);
     const off = UNITS.flatMap(([, , items]) => items).filter(([k]) => sv.units && k in sv.units && (unitOn(sv, k) === false || locked(sv, k))).map(([, nm]) => nm);
     return [
-      kv([['모델', [vendorTag(sv.vendor), sv.provider ?? '공식 계정', sv.model ?? '—', sv.effort].filter(Boolean).join(' · ')], ['프로필', sv.profile], ['권한 모드', sv.mode], ['작업 폴더', code(sv.cwd && home(sv.cwd))],
+      kv([['모델', [vendorTag(sv.vendor), sv.provider ?? '공식 계정', sv.model ?? '—', sv.effort].filter(Boolean).join(' · ')], ['프로필', g.profiles ? profPick(g) : sv.profile], ['권한 모드', sv.mode], ['작업 폴더', code(sv.cwd && home(sv.cwd))],
         ['프롬프트', h('span', { class: 'pline' }, promptText(sv), toTab('prompt', '프롬프트 탭에서 보기'))], ['알림', promptNote(sv)],
         ['플러그인', rows.length ? h('span', { class: 'pline' }, `${rows.length}개 중 ${rows.filter(([, p]) => p.on).length}개 켜짐`, toTab('plug', '플러그인 탭에서 보기')) : null],
         ['고급 설정', sv.units ? h('span', { class: 'pline' }, off.length ? `꺼짐 ${off.length} · ${off.join(', ')}` : '모두 켜짐', toTab('adv', '고급 설정 탭에서 보기')) : null],
@@ -473,13 +481,24 @@ export function previewDialog(h, rpc, get) {
   /** 고급 설정 탭의 왼쪽 칸 — 접히는 무리 안에 켜고 끄는 항목. 오른쪽 칸은 고른 항목의 영향(unitPane) */
   const advSheet = (g) => { const sv = g.session(); return [busyNote(sv), h('div', { class: 'ufolds' }, ...unitFolds(sv))]; };
 
+  /** 탭 이름 옆의 수 (ticket slcode-session-config-tab-counts, 사용자 2026-12-04) — 셀 수 있는 탭만, 탭 안 묶음 제목과 같은 값. 아직 모르면(첫 턴 전·받는 중) 붙이지 않는다 */
+  function tabCount(g, k) {
+    if (k === 'tool') return g.ready ? g.ready.tools.length : null;
+    if (k === 'skill') return g.ready ? g.ready.skills.length : null;
+    if (k === 'memory') return g.vendor === 'codex' || g.vendor === 'antigravity' || !src || src.loading || src.error ? null : src.memory?.length ?? null;
+    if (k === 'plug') {
+      const mine = g.session().plugins ?? [], loaded = (g.ready?.plugins ?? []).map((p) => p.name.replace(/@inline$/, ''));
+      return mine.length + loaded.filter((n) => !mine.some((p) => p.name === n)).length;
+    }
+    return null;
+  }
   function paint() {
     const g = get();
     if (g.key !== key) { key = g.key; prompt = null; src = null; filter = null; sel.clear(); files.clear(); dirs.clear(); pick.clear(); effects.clear(); }
     if (!dialog.open) return;
     if (['prompt', 'skill', 'tool'].includes(tab) && !prompt) load('prompt'); // 스킬·도구 탭은 줄마다 첫 메시지에서 빠질 글을 보인다
     if (!src) load('src');
-    tabs.replaceChildren(...TABS.map(([k, t]) => h('button', { 'aria-current': String(tab === k), onclick: () => { tab = k; paint(); } }, t)));
+    tabs.replaceChildren(...TABS.map(([k, t]) => { const n = tabCount(g, k); return h('button', { 'aria-current': String(tab === k), onclick: () => { tab = k; paint(); } }, t, n == null ? null : h('span', { class: 'n' }, String(n))); }));
     const sv = g.session();
     if (draftOf !== sv.id) { draft.clear(); unitDraft.clear(); unitSel = null; draftOf = sv.id; }
     for (const n of draft.keys()) if (sv.plugins && !sv.plugins.some((p) => p.name === n)) draft.delete(n); // 지워진 플러그인

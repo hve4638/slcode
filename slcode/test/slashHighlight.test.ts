@@ -423,7 +423,9 @@ test('웹: 사이드바는 고정 글 줄·활동 기록·"세션 구성" 한 �
     await b.ev(`document.querySelector('.side .open-pv').click()`);
     const rows = `[...document.querySelectorAll('.pvl .it')].map((x) => [x.querySelector('.nm').textContent, x.querySelector('.tag')?.textContent ?? null])`;
     const row = (nm: string) => `[...document.querySelectorAll('.pvl .it')].find((x) => x.querySelector('.nm').textContent === ${JSON.stringify(nm)})`;
-    assert.deepEqual(await b.ev(`[document.querySelector('dialog.pvd').open, [...document.querySelectorAll('.pvd .tabs button')].map((x) => [x.textContent, x.getAttribute('aria-current')])]`), [true, [['세션', 'true'], ['프롬프트', 'false'], ['AGENTS.md', 'false'], ['도구', 'false'], ['스킬', 'false'], ['플러그인', 'false'], ['고급 설정', 'false']]]);
+    assert.deepEqual(await b.ev(`[document.querySelector('dialog.pvd').open, [...document.querySelectorAll('.pvd .tabs button')].map((x) => [x.firstChild.textContent, x.getAttribute('aria-current')])]`), [true, [['세션', 'true'], ['프롬프트', 'false'], ['AGENTS.md', 'false'], ['도구', 'false'], ['스킬', 'false'], ['플러그인', 'false'], ['고급 설정', 'false']]]);
+    // 셀 수 있는 탭에는 수를 붙인다 — 첫 턴 뒤라 도구·스킬 수를 안다. 세션·프롬프트·고급 설정에는 붙이지 않는다 (ticket slcode-session-config-tab-counts, 사용자 2026-12-04)
+    assert.deepEqual(await b.ev(`[...document.querySelectorAll('.pvd .tabs button')].filter((x) => x.firstChild.textContent !== 'AGENTS.md').map((x) => [x.firstChild.textContent, /^\\d+$/.test(x.querySelector('.n')?.textContent ?? '')])`), [['세션', false], ['프롬프트', false], ['도구', true], ['스킬', true], ['플러그인', true], ['고급 설정', false]], '셀 수 있는 탭의 수');
     // 세션 탭이 먼저 — 목록 없이 한 칸에 지금 상태만(모델·프로필·권한 모드·작업 폴더·프롬프트·세션 id), 켜고 끄는 것은 없다 (ticket slcode-session-config-session-tab, 사용자 2026-12-01)
     await b.until(`document.querySelector('.pvc').classList.contains('one') && /세션 id/.test(document.querySelector('.pvb .sxl')?.innerText ?? '')`, '세션 탭');
     assert.match(await b.ev(`document.querySelector('.pvb .sxl').innerText`) as string, /모델\s+Claude Code[\s\S]*프롬프트\s+Claude Code 기본[\s\S]*고급 설정\s+꺼짐/);

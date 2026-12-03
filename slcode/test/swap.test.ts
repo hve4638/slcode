@@ -374,7 +374,7 @@ test('벤더 전환: 첫 메시지 전 claude → codex 는 같은 세션 id 로
   assert.equal(await within(e.exit, 'e.exit'), 0);
 });
 
-test('시작 프로필 전환: 첫 메시지 전엔 대화 화면에서 바꾼다 — 같은 세션 id 로 core 를 바꾸고 meta.profile 을 남기며, 첫 메시지 뒤엔 거절 (ticket slcode-session-profile)', async (t) => {
+test('시작 프로필 전환: 첫 메시지 전엔 곧바로, 뒤엔 턴이 끝난 뒤 같은 대화로 — 같은 세션 id 로 core 를 바꾸고 meta.profile 을 남긴다 (ticket slcode-session-profile, slcode-profile-builtin-revamp)', async (t) => {
   const dir = tmp('slcode-profile-');
   const e = cli(dir, ['new', tmp('slcode-work-'), '--vendor', 'codex']);
   t.after(() => { if (alive(e.child)) e.child.kill('SIGKILL'); });
@@ -394,8 +394,17 @@ test('시작 프로필 전환: 첫 메시지 전엔 대화 화면에서 바꾼�
   assert.notEqual(await corePid(a), oldCore);
   assert.equal(EventLog.open(corePaths(dir).sessionsDir, id)!.meta.profile, 'bare');
   await waitFor(async () => (await a.call('server.info')).result.owner === e.child.pid, 5000);
-  await a.call('session.send', { id, text: 'hello' });
-  assert.match((await a.call('session.setProfile', { id, profile: 'default' })).error?.message ?? '', /profile is fixed after the first message/);
+  await a.call('session.send', { id, text: 'no-call' }); // 가짜 codex 가 API 없이 턴을 마친다
+  // 첫 메시지 뒤 (사용자 결정 2026-12-04) — 벤더 대화는 그대로 두고 턴이 끝난 뒤 다시 띄운다
+  const log = () => EventLog.open(corePaths(dir).sessionsDir, id)!;
+  await waitFor(async () => log().all.some((x) => x.ev.kind === 'turn.end') && !!log().meta.vendorSessionId);
+  const thread = log().meta.vendorSessionId, midCore = await corePid(a);
+  assert.deepEqual((await a.call('session.setProfile', { id, profile: 'default' })).result, { ok: true });
+  assert.equal(log().meta.profile, undefined, 'default 는 meta 에 남기지 않는다');
+  await waitFor(async () => (await corePid(a).catch(() => midCore)) !== midCore);
+  await waitFor(async () => (await a.call('session.profiles', { id })).result?.current === 'default');
+  assert.equal(log().meta.vendorSessionId, thread, '같은 벤더 대화를 이어 간다');
+  assert.deepEqual((await a.call('session.setProfile', { id, profile: 'default' })).result, { ok: true }, '같은 프로필은 아무것도 하지 않는다');
   a.close();
   e.child.kill('SIGINT');
   assert.equal(await within(e.exit, 'e.exit'), 0);
