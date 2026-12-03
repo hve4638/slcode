@@ -5,6 +5,9 @@ process.env.SLCODE_CLAUDE_PEER ??= '0';
 process.env.SLCODE_MODEL_PREFETCH ??= '0';
 // 내장 에이전트 플러그인(builtin/)도 끈다 — 시험이 띄운 세션의 플러그인·flow·명령 목록에 끼지 않게. 내장을 보는 시험은 PKG/builtin 을 직접 본다 (client.ts BUILTIN_DIR)
 process.env.SLCODE_BUILTIN_DIR ??= '/nonexistent/slcode-test-no-builtin';
+// slcode 가 스스로 만드는 커밋(team merge-worktree)의 이름·메일 — Actions 러너에는 git 설정이 없어 거절된다 (ticket slcode-ci-test-timeout)
+process.env.GIT_AUTHOR_NAME ??= 't'; process.env.GIT_AUTHOR_EMAIL ??= 't@t';
+process.env.GIT_COMMITTER_NAME ??= 't'; process.env.GIT_COMMITTER_EMAIL ??= 't@t';
 
 // 테스트가 os.tmpdir() 바로 아래 만든 임시 폴더는 그 테스트 파일 프로세스가 끝날 때 지운다 (ticket slcode-tests-flaky-under-load).
 // 파일마다 지우는 코드를 두면 실패·시간 초과 경로에서 빠져 /tmp 에 수십만 개가 남았다. 프로세스가 끝나면 그 파일의 core·벤더도 내려간 뒤다

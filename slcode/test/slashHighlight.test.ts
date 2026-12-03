@@ -625,6 +625,8 @@ test('웹: 슬래시 명령을 전송 버튼이나 Enter 로 보내면 명령 �
     await b.send('Page.navigate', { url: h.url });
     await b.until(`document.querySelector('.pill')?.textContent === '대기'`, '화면');
     await b.until(`(() => { const i = document.querySelector('textarea'); i.value = '/roleas x'; i.oninput(); const ok = !!document.querySelector('.input-hl .slash'); i.value = ''; i.oninput(); return ok; })()`, '명령 목록');
+    // 100ms 넘게 걸린 인자 후보는 버린다(app.js COMPLETE_LATE_MS) — 느린 러너에서 늘 넘어 메뉴가 열리지 않았다. 이 시험은 그 기준을 보지 않으므로 시계를 멈춘다 (ticket slcode-ci-test-timeout)
+    await b.ev(`performance.now = () => 0`);
     assert.equal(await sent('/roleas leader', 'leader', 'button'), false, '인자 단계에서 전송 버튼');
     assert.equal(await sent('/orch:roleas', '/orch:roleas', 'button'), false, '이름 단계에서 전송 버튼');
     assert.equal(await sent('/roleas leader', 'leader', 'enter'), false, '인자 단계에서 Enter');
