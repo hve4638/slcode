@@ -170,7 +170,7 @@ test('claude: 질문 Chat 은 TUI 와 같은 피드백 거절로 턴이 이어�
 /** headless Chrome 과 CDP 탭 하나 (webSwitch.test.ts 와 같은 꼴) */
 async function openChrome(bin: string) {
   const profile = tmp('slcode-chrome-');
-  const proc = spawn(bin, ['--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'], detached: true });
+  const proc = spawn(bin, ['--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--disable-extensions', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'], detached: true });
   let err = '';
   proc.stderr.setEncoding('utf8').on('data', (d: string) => { err += d; });
   let ws: WebSocket | undefined;

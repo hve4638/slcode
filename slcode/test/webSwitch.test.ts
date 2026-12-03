@@ -16,10 +16,11 @@ import { corePaths } from '../src/paths.ts';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const chrome = ['google-chrome', 'chromium', 'chromium-browser'].find((c) => { try { execFileSync('which', [c], { stdio: 'ignore' }); return true; } catch { return false; } });
 
-/** headless Chrome 과 CDP 탭 하나. 뜨지 못하면 프로세스·프로필을 치우고 던진다 — 이 테스트는 그 경우 건너뛴다 */
+/** headless Chrome 과 CDP 탭 하나. 뜨지 못하면 프로세스·프로필을 치우고 던진다 — 이 테스트는 그 경우 건너뛴다.
+ *  --disable-extensions: 새 프로필의 Chrome 은 뜬 뒤 3~6초쯤 기본 확장을 내려받아 설치하고, 그 순간 읽던 페이지의 js·css 요청이 끊겨 화면이 빈다 (ticket slcode-web-reload-blank-page) */
 async function openChrome(bin: string) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'slcode-chrome-'));
-  const proc = spawn(bin, ['--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'], detached: true });
+  const proc = spawn(bin, ['--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--disable-extensions', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'], detached: true });
   let err = '';
   proc.stderr.setEncoding('utf8').on('data', (d: string) => { err += d; });
   let ws: WebSocket | undefined;
