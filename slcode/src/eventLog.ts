@@ -115,10 +115,11 @@ export function historyPage(events: readonly LoggedEvent[], before: number, limi
   return { history: vis.slice(cut, end), more: cut > 0 };
 }
 
-/** 요청 목록 (ticket slcode-prompt-outline) — 되돌린 턴을 뺀 turn.start 마다. 웹이 아직 받지 않은 옛 요청도 목록에 보이게 기록 전체에서 */
+/** 요청 목록 (ticket slcode-prompt-outline) — 되돌린 턴을 뺀 turn.start 가운데 사용자가 친 것(origin 없음)마다 — 메일·리더의 지시는 뺀다 (ticket slcode-outline-user-only).
+ *  웹이 아직 받지 않은 옛 요청도 목록에 보이게 기록 전체에서 */
 export function outline(events: readonly LoggedEvent[]): OutlineItem[] {
-  return unrewound(events).flatMap(({ seq, ev }) => ev.kind === 'turn.start'
-    ? [{ seq, origin: ev.origin, text: ev.origin === 'mail' ? ev.text : ev.text.slice(0, 300), files: ev.attachments?.map((a) => a.name) ?? [] }] : []);
+  return unrewound(events).flatMap(({ seq, ev }) => ev.kind === 'turn.start' && !ev.origin
+    ? [{ seq, text: ev.text.slice(0, 300), files: ev.attachments?.map((a) => a.name) ?? [] }] : []);
 }
 
 /** 지난 입력 전문 (ticket slcode-input-history-arrows, slcode-rewind-esc-picker) — outline 과 달리 자르지 않고, 사람이 친 플러그인 명령도 넣는다 */

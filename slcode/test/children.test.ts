@@ -127,6 +127,12 @@ test('team new --subagent (답하면 닫힘 끔): 리더가 입력을 쥐고, �
   assert.equal(mailTurns(dir, lid, 'result').length, results, '끊은 뒤의 턴은 보고하지 않는다');
   assert.equal((await c.request('session.attach', { id: kid, since: Number.MAX_SAFE_INTEGER })).info.locked, false);
 
+  // 리더가 쓴 지시(첫 지시·prompt)는 origin leader, 사람이 화면에서 친 것만 origin 없음 — 왼쪽 '기록' 목록에는 그것만 (ticket slcode-outline-user-only)
+  const kidTurns = log(dir, kid).flatMap((e) => (e.ev.kind === 'turn.start' ? [[e.ev.origin, e.ev.text.includes('from outside') ? 'mail' : e.ev.text]] : []));
+  assert.deepEqual(kidTurns, [['leader', 'no-call'], ['mail', 'mail'], ['leader', 'no-call'], [null, 'no-call']]);
+  const { prompts } = await c.request('session.attach', { id: kid, limit: 50 });
+  assert.deepEqual(prompts, [{ seq: log(dir, kid).filter((e) => e.ev.kind === 'turn.start').at(-1)!.seq, text: 'no-call', files: [] }]);
+
   // 리더가 닫히면 수명 연동 팀원도 닫힌다
   const pc = await connectSession(psock);
   await pc.request('session.close', { id: lid });

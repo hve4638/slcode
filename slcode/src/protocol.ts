@@ -159,10 +159,10 @@ export type Origin = 'builtin' | 'user' | 'project' | 'local' | 'managed' | 'plu
 export type PreviewSkill = { name: string; source: Origin; plugin: string | null; path: string | null };
 /** CLAUDE.md 같은 지시 파일 하나 — Claude Code 가 첫 메시지에 원문 그대로, 이 순서대로 붙인다(@ 로 부른 파일도 따로 한 줄) */
 export type PreviewMemory = { path: string; source: Origin };
-/** 요청 목록 한 줄 (ticket slcode-prompt-outline) — turn.start 의 seq·origin·앞 300자(메일 턴은 전부 — 웹이 머리표를 풀어 보낸 이·본문 첫 줄을 보인다)·첨부 이름 */
-export type OutlineItem = { seq: number; origin: string | null; text: string; files: string[] };
+/** 요청 목록 한 줄 (ticket slcode-prompt-outline) — 사용자가 친 turn.start(origin 없음)의 seq·앞 300자·첨부 이름 (ticket slcode-outline-user-only) */
+export type OutlineItem = { seq: number; text: string; files: string[] };
 /** 이 세션의 지난 입력 하나 (session.prompts) — 되돌린 턴을 뺀 turn.start 는 전문·시각, 에이전트 플러그인 명령은 친 글 그대로(command) */
-export type PromptTurn = OutlineItem & { at: number; command?: true };
+export type PromptTurn = OutlineItem & { origin: string | null; at: number; command?: true };
 
 /** 활동 기록 원자료 한 줄 (activity.ts, ticket slcode-activity-state) — 세션 폴더의 activity.jsonl. t 는 core 의 시계.
  *  agent 는 session.state 를 넷으로 접은 것(starting → idle, requires_action → asking), sent·answered 는 사람이 보낸 요청·처리한 질문(점),
@@ -312,8 +312,8 @@ export type Methods = {
   /** seq before 앞의 한 페이지 (attach limit 과 같은 규칙). more 는 그 앞이 더 있는가 */
   'session.history': { params: { id: string; before: number; limit: number }; result: { history: LoggedEvent[]; more: boolean } };
   'session.detach': { params: { id: string }; result: { ok: true } };
-  /** idle·running 가리지 않고 큐에 넣는다 — 한 호출. origin 은 발신자 표식 (메시지로 들어온 턴은 'mail') */
-  /** 사람이 보낸 글(origin 없음)이 `/<명령>` 이고 에이전트 플러그인 명령이면 턴 없이 그 명령을 돌린다 — command 는 그 결과 (ticket slcode-agent-plugin-command) */
+  /** idle·running 가리지 않고 큐에 넣는다 — 한 호출. origin 은 발신자 표식 (메시지로 들어온 턴은 'mail', 리더의 지시는 'leader' — 없으면 사용자가 친 것) */
+  /** 사람·리더가 보낸 글(origin 이 'mail' 이 아님)이 `/<명령>` 이고 에이전트 플러그인 명령이면 턴 없이 그 명령을 돌린다 — command 는 그 결과 (ticket slcode-agent-plugin-command) */
   'session.send': { params: { id: string; text: string; origin?: string; attachments?: Attachment[]; /** 리더의 기다림 표지 (childCall wait) — 이 지시가 연 턴의 답(kind=result)에 re 로 붙는다 */ ref?: string }; result: { ok: true; state: SessionState; command?: { plugin: string; name: string; outcome: 'ok' | 'error' | 'timeout'; error: string | null } | { plugin: string; name: string; queued: true } } };
   /** 벤더가 고를 수 있는 모델 목록과 지금 모델·effort */
   /** provider·providers (ticket slcode-custom-provider) — provider 는 custom 세션의 지금 프로바이더, providers 는 모델 메뉴의 custom 칸에 보일 프로바이더들.

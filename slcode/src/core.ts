@@ -469,7 +469,9 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     return { usable: t.usable, vendor };
   };
   if (hooks?.commands().length) void commandsNow().catch(() => {});
-  if (!opts.resume && opts.prompt?.trim() && !entering) session.send(opts.prompt); // flow 로 시작하면 진입 표시와 함께 아래에서
+  // 팀원의 첫 지시는 리더가 쓴 것이다 — 사용자가 친 글과 가른다 (ticket slcode-outline-user-only)
+  const firstOrigin = logFile.meta.parent?.kind === 'child' ? 'leader' : null;
+  if (!opts.resume && opts.prompt?.trim() && !entering) session.send(opts.prompt, firstOrigin); // flow 로 시작하면 진입 표시와 함께 아래에서
   // codex 감시 (사용자 결정 2026-10-19) — proxy 를 세운 뒤 처음 성공한 턴까지 모델 호출(/responses)이 하나도 기록되지 않았으면 codex 가 proxy 를 거치지 않는다
   // (openai 가 아닌 model_provider·workspace routing 등). 알리고 이 세션만 끈다 — 새 세션은 막지 않는다
   if (codex) session.onEvent((e) => {
@@ -609,8 +611,10 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     'session.send': async (_c, p) => {
       const s = mine(p?.id);
       const att = Array.isArray(p.attachments) ? p.attachments : [];
-      // 사람이 친 `/<명령>` 이 플러그인 명령이면 턴 없이 그것만 — 메시지 턴(origin)은 보지 않는다
-      if (!p.origin && hooks && typeof p.text === 'string' && p.text.trimStart().startsWith('/') && hooks.commands().length) {
+      // origin: 'mail' 은 메시지 턴, 'leader' 는 리더의 지시(childCall). 리더의 지시는 명령·대기가 사람이 친 것과 같고, 목록·입력 기록·활동 기록의 '요청 보냄' 에서만 빠진다 (ticket slcode-outline-user-only)
+      const origin = typeof p.origin === 'string' && p.origin ? p.origin : null, mail = origin === 'mail';
+      // 사람·리더가 친 `/<명령>` 이 플러그인 명령이면 턴 없이 그것만 — 메시지 턴은 보지 않는다
+      if (!mail && hooks && typeof p.text === 'string' && p.text.trimStart().startsWith('/') && hooks.commands().length) {
         const { usable, vendor } = await commandsNow();
         const hit = resolveCommand(p.text.trim(), usable, vendor);
         if (hit) {
@@ -632,11 +636,11 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       for (const a of att) if (typeof a?.name !== 'string' || typeof a.mediaType !== 'string' || typeof a.data !== 'string') throw new CoreError(ERR.badRequest, 'attachment {name, mediaType, data}');
       // 기다리는 명령 뒤에, 턴 중이면 idle 까지 core 가 쥐고 있다가 하나씩 한 턴으로 (ticket slcode-queued-message-bubble, 사용자 결정 2026-11-08)
       const ref = typeof p.ref === 'string' ? p.ref : undefined;
-      if (!p.origin && (waiting.length || draining || busy())) { waiting.push({ id: randomUUID(), text: p.text, att, ref }); queueChanged(); activity.sent(); return { ok: true, state: s.state }; }
-      if (!p.origin) await freshLimits();
+      if (!mail && (waiting.length || draining || busy())) { waiting.push({ id: randomUUID(), text: p.text, att, ref, origin }); queueChanged(); if (!origin) activity.sent(); return { ok: true, state: s.state }; }
+      if (!mail) await freshLimits();
       nextRef = ref ?? null;
-      s.send(p.text, p.origin ?? null, att);
-      if (!p.origin) activity.sent(); // 메시지 턴(origin mail 등)은 사람이 보낸 것이 아니다
+      s.send(p.text, origin, att);
+      if (!origin) activity.sent(); // 사람이 보낸 것만
       return { ok: true, state: s.state };
     },
     // custom provider (ticket slcode-custom-provider) — 모델 메뉴의 custom 칸에 보일 프로바이더들을 늘 함께. custom 세션의 목록은 그 프로바이더에 저장한 모델(지금 값)이다
@@ -1051,7 +1055,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       // 기다림은 보내기 전에 건다 (표지로 맞추니 순서가 상관없다), 보내기가 실패하면 뺀다. 팀원이 끝나서 푸는 것은 지시가 닿은 뒤부터다 (arm) —
       // 닫히는 중인 팀원에게 보내 다시 띄우는 동안 앞 팀원의 끝남이 이 기다림을 풀지 않게
       const ref = p.wait ? randomUUID().slice(0, 8) : undefined;
-      const params = { ...(p.params ?? {}), ...(ref ? { ref } : {}) };
+      const params = { ...(p.params ?? {}), origin: 'leader', ...(ref ? { ref } : {}) };
       const answer = ref ? waitAnswer(_c, child, ref) : null;
       const send = async () => { await children.reopen(child); return children.call(child, 'session.send', params); };
       let r: unknown;
@@ -1325,7 +1329,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   // 기다리는 명령이 있는 동안 사람이 보낸 메시지도 그 뒤에 선다 — '/roleas lead' 다음에 친 요청이 바뀐 역할로 돌게. 메시지 하나를 넣으면 턴이 시작되니 다음 idle 까지 멈춘다
   // 턴 중 메시지(ticket slcode-queued-message-bubble, 사용자 결정 2026-11-08): 벤더와 상관없이 여기서 idle 을 기다렸다가 하나씩 한 턴으로 — 도구 호출 중간에 끼우지 않는다.
   // Claude SDK 에 바로 넣으면 다음 도구 결과에 끼고, 턴 끝에 줄 선 것은 한 턴으로 합쳐진다(priority later 도 같다, 2026-11-08 실측)
-  type Waiting = { id: string } & ({ cmd: LoadedCommand; args: string } | { text: string; att: Attachment[]; ref?: string });
+  type Waiting = { id: string } & ({ cmd: LoadedCommand; args: string } | { text: string; att: Attachment[]; ref?: string; origin: string | null });
   const waiting: Waiting[] = [];
   /** 입력창에 되돌릴 글 — 명령은 친 꼴 그대로 */
   const waitingInput = (w: Waiting) => ('cmd' in w ? { text: `/${w.cmd.name}${w.args ? ` ${w.args}` : ''}`, att: [] as Attachment[] } : { text: w.text, att: w.att });
@@ -1353,7 +1357,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
           const w = waiting.shift()!;
           queueChanged();
           if ('cmd' in w) await hooks!.runCommand(w.cmd.plugin, w.cmd.name, w.args, { cwd });
-          else { nextRef = w.ref ?? null; session.send(w.text, null, w.att); }
+          else { nextRef = w.ref ?? null; session.send(w.text, w.origin, w.att); }
         }
       } finally { draining = false; }
     })();
@@ -1496,7 +1500,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   // 첫 메시지는 진입 표시, 지시가 있으면 빈 줄 뒤에 (사용자 2026-11-30). 모든 선언 뒤에 둔다 — start 가 방송하고 스크립트 노드의 결과를 메일로 받는다
   if (entering) {
     const r = await flow.start(entering, undefined, opts.flowVars), intro = enterText(r.view.flow, flowText(r, sid));
-    session.send(opts.prompt?.trim() ? `${intro}\n\n${opts.prompt}` : intro);
+    session.send(opts.prompt?.trim() ? `${intro}\n\n${opts.prompt}` : intro, firstOrigin);
   }
   // 벤더는 첫 메시지 전에만 바꾼다 — 그때 다른 벤더의 목록을 기억해 둔 것이 없으면 뒤에서 받아 둔다 (modelCache.prefetchModels). 기동·첫 턴과 겹치지 않게 조금 뒤, 팀원은 하지 않는다
   if (!parentId && !logFile.all.some((x) => x.ev.kind === 'turn.start') && process.env.SLCODE_MODEL_PREFETCH !== '0') {

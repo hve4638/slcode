@@ -1191,7 +1191,9 @@ export function mountAgentFront(root, transport, opts = {}) {
     m.set(c._f.flow, c);
   }
   // 진입 표시로 시작하는 메시지 — team new --flow 팀원의 첫 메시지(사용자 2026-11-30). 진입 카드와, 지시가 있으면 그 아래 보통 말풍선. 꼴이 맞지 않으면 null(보통 말풍선)
-  function enterCard(text, seq, at, live) {
+  // 사용자가 치지 않은 말풍선의 머리표 — 리더의 지시 (ticket slcode-outline-user-only)
+  const originTag = (origin) => origin ? h('span', { class: 'origin' }, origin === 'leader' ? '리더' : origin) : null;
+  function enterCard(text, seq, at, live, origin) {
     const en = FLOW_ENTER.exec(text), f = en && flowEnter(en[1], en[2], live);
     if (!f) return null;
     const c = flowCard(new Date(at || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
@@ -1200,7 +1202,7 @@ export function mountAgentFront(root, transport, opts = {}) {
     main.flowOpen = f.halt ? null : c;
     if (!f.halt) flowFill();
     const rest = en[3]?.trim();
-    return h('div', { class: 'mail flowmail' }, c, rest ? h('div', { class: 'user' }, h('div', { class: 'bubble' }, said(rest))) : null, rewindBtn(seq, text));
+    return h('div', { class: 'mail flowmail' }, c, rest ? h('div', { class: 'user' }, h('div', { class: 'bubble' }, originTag(origin), said(rest))) : null, rewindBtn(seq, text));
   }
   // 명령 아래 flow 카드 (사용자 2026-11-29) — flow 를 움직인 명령(slcode flow start·select, FlowSelect 도구)이 끝나면 그 도구 줄 바로 아래에 카드를 붙인다.
   // 결과 글(src/flow.ts flowText 의 첫 줄, 꼴을 바꾸면 같이)로 알아본다: 이어 가는 중이면 열린 카드(main.flowOpen)로 두고 session.flow 의 view.trail 로 실시간으로 채우다가
@@ -1272,11 +1274,11 @@ export function mountAgentFront(root, transport, opts = {}) {
         if (!replaying) busySince = e.at || Date.now(); setBusy('작업 중');
         endText(); main.acts = null; // 이 턴 마지막 응답의 아이콘 줄 — turn.end 가 inspect 버튼을 붙인다
         // main.turnEl: 이 턴의 내 요청(메시지 카드) — 그 바로 다음 항목이 '답변 시작으로' 가 가는 곳 (실행 중 줄은 늘 맨 끝으로 옮겨지므로 사이에 끼지 않는다)
-        { const en = !ev.origin && ev.text ? enterCard(ev.text, e.seq, e.at, live) : null; // team new --flow 팀원의 첫 메시지 (ticket slcode-team-new-flow)
+        { const en = ev.origin !== 'mail' && ev.text ? enterCard(ev.text, e.seq, e.at, live, ev.origin) : null; // team new --flow 팀원의 첫 메시지 (ticket slcode-team-new-flow)
           if (en) { outlineAdd(e.seq, ev, main.turnEl = push(en)); break; } }
         if (live && !ev.origin) hist.add(e.seq, ev.text);
-        if (ev.origin === 'mail') { outlineAdd(e.seq, ev, main.turnEl = push(mailCard(ev.text, e.seq))); break; }
-        outlineAdd(e.seq, ev, main.turnEl = push(h('div', { class: 'user' }, h('div', { class: 'bubble' }, ev.origin ? h('span', { class: 'origin' }, ev.origin) : null,
+        if (ev.origin === 'mail') { main.turnEl = push(mailCard(ev.text, e.seq)); break; }
+        outlineAdd(e.seq, ev, main.turnEl = push(h('div', { class: 'user' }, h('div', { class: 'bubble' }, originTag(ev.origin),
           ev.attachments?.length ? h('div', { class: 'chips' }, ...ev.attachments.map((a) => { const local = sentFiles.get(a.name); return h('span', { class: 'chip' }, local ? h('img', { src: local }) : null, a.name); })) : null,
           ev.text ? said(ev.text) : null), rewindBtn(e.seq, ev.text))));
         break;
@@ -2064,7 +2066,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   // ---- 지난 요청 목록 (ticket slcode-prompt-outline, chatgpt.com 의 prompt navigator 참조) — 대화 열 왼쪽 여백에 사용자 요청을 줄마다 하나씩.
   // 목록은 서버가 attach 때 기록 전체에서 준다(prompts) — 아직 받지 않은 옛 요청도 보이고, 누르면 그 자리까지 앞 기록을 이어 그린 뒤 옮긴다.
   // 옛 core 는 prompts 가 없다 — 그린 요청만 모인다. 지금 항목 = 화면 위 35% 선을 마지막으로 지난 요청(지금 읽는 답의 질문), 바닥이면 마지막 요청
-  const outline = []; // { seq, origin, text, files, node } — seq 순
+  const outline = []; // { seq, text, files, node } — seq 순, 사용자가 친 요청만 (ticket slcode-outline-user-only)
   const outlineAt = new Map();
   let outlineCur = -1, navTok = 0;
   // 접기 — 처음엔 접혀 제목줄만 보인다(대화 옆이 어수선하다). 펼침은 이 화면에서만 — 저장하지 않는다 (사용자 결정)
@@ -2078,7 +2080,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   }
   center.append(nav);
   const promptHead = (it) => {
-    if (it.origin === 'mail') { const m = mailParts(it.text)[0]; return { mail: true, text: `${m.from}: ${m.body.trim().split('\n')[0]}` }; }
+    if (it.origin === 'mail') { const m = mailParts(it.text)[0]; return { text: `${m.from}: ${m.body.trim().split('\n')[0]}` }; }
     const line = it.text.trim().split('\n').find((l) => l.trim()) ?? '';
     if (!line && it.files.length) return { files: true, text: `첨부 ${it.files.length}개 · ${it.files[0]}` };
     return { text: line, slash: /^\/\S+/.exec(line)?.[0] };
@@ -2086,7 +2088,6 @@ export function mountAgentFront(root, transport, opts = {}) {
   function itemEl(it, i) {
     const p = promptHead(it);
     const b = h('button', { class: `oitem${p.files ? ' files' : ''}`, role: 'listitem', tabindex: -1, title: it.text.trim().slice(0, 200) || it.files.join(', '), onclick: () => goPrompt(it.seq) },
-      p.mail ? icon('mail') : null,
       p.slash ? h('span', { class: 'slash' }, p.slash) : null, h('span', { class: 't' }, p.slash ? p.text.slice(p.slash.length) : p.text));
     b.dataset.i = i;
     return b;
@@ -2100,9 +2101,10 @@ export function mountAgentFront(root, transport, opts = {}) {
   const outlineRedraw = () => { if (!drawQueued) { drawQueued = true; requestAnimationFrame(() => { drawQueued = false; outlineDraw(); }); } };
   function outlineSeed(list) { outline.length = 0; outlineAt.clear(); for (const p of list) { const it = { ...p, node: null }; outline.push(it); outlineAt.set(p.seq, it); } outlineRedraw(); }
   function outlineAdd(seq, ev, node) {
+    if (ev.origin) return; // 메일·리더의 지시 — core outline 과 같은 규칙
     let it = outlineAt.get(seq);
     if (!it) {
-      it = { seq, origin: ev.origin, text: ev.text, files: ev.attachments?.map((a) => a.name) ?? [], node: null };
+      it = { seq, text: ev.text, files: ev.attachments?.map((a) => a.name) ?? [], node: null };
       outlineAt.set(seq, it);
       let i = outline.length; while (i > 0 && outline[i - 1].seq > seq) i--;
       outline.splice(i, 0, it); outlineRedraw();
