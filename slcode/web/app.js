@@ -414,13 +414,16 @@ export function mountAgentFront(root, transport, opts = {}) {
   // 팀원 세션 (ticket slcode-team-agent, 사용자 2026-11-08) — kidAsks: 리더의 입력창 위 "팀원" 승인 줄, lockOver: 입력 제어 중인 팀원의 흐린 입력 상자 위 자물쇠 (paintLock·paintKids).
   // kidAsks 는 composer 밖(dock 위)에 둔다 — 리더 자신의 승인 카드가 composer 를 가려도 남는다
   const kidAsks = h('div', { class: 'kid-asks', hidden: '' });
-  // 입력창 위 알약 줄 (ticket slcode-sidebar-revamp) — 세션 목록과 실행 중(에이전트·팀원·background)·flow. 채우는 쪽은 paintWk.
+  // 입력창 위 알약 줄 (ticket slcode-sidebar-revamp) — 세션 목록과 실행 중(에이전트·팀원·background). 채우는 쪽은 paintWk.
   // 큐와 함께 composer 밖(dock 위)에 둔다 — 승인 카드가 입력창 자리에 떠도 알약이 남는다 (사용자 2026-11-29)
   const wk = h('div', { class: 'wk' });
   // background 출력 창 (사용자 2026-11-25) — 알약 줄 위에 뜬다. icon·ago 는 아래에서 정의된다
   const term = bgTerm(h, (m, p) => rpc(m, p), { icon: (n) => icon(n), ago: (ms) => ago(ms) });
   const lockOver = h('div', { class: 'lockover', hidden: '' });
-  const box = h('div', { class: 'box' }, inputHint, chips, h('div', { class: 'field' }, input, inputHl), h('div', { class: 'row' }, addBtn, modeBtn, modeMenu, h('span', { class: 'gap' }), modelBtn, modelMenu, stopBtn, sendBtn), slashMenu, filePick, lockOver);
+  // flow 단추 — 입력창 안 '자동 승인' 옆에 글자만 (ticket slcode-composer-pill-row, 사용자 2026-12-04 후보 G: 입력창 위 알약이 너무 많았다). 채우는 쪽은 paintWk, 목록은 알약 줄 위에 열린다.
+  // 입력창 안이라 승인 카드가 입력창 자리에 뜨면 함께 숨는다 (알약 줄은 남는다)
+  const flowBtn = h('button', { class: 'ghost flowb', hidden: '' });
+  const box = h('div', { class: 'box' }, inputHint, chips, h('div', { class: 'field' }, input, inputHl), h('div', { class: 'row' }, addBtn, modeBtn, modeMenu, flowBtn, h('span', { class: 'gap' }), modelBtn, modelMenu, stopBtn, sendBtn), slashMenu, filePick, lockOver);
   const composer = h('div', { class: 'composer' }, box, stat);
   const side = h('aside', { class: 'side' });
   const dock = h('div', { class: 'dock' });
@@ -1702,7 +1705,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   let popOpen = null; // 'fam' | 'run' | null
   const closePop = () => { if (popOpen) { popOpen = null; paintWk(); } };
   // 목록과 알약 밖을 누르면 닫는다 — 알약 줄의 빈 곳·출력 창도 바깥 (사용자 2026-11-26). 알약은 제 click 으로 여닫는다
-  el.addEventListener('pointerdown', (e) => { const k = e.target.closest?.('.pop, .pl'); if (popOpen && k?.parentNode !== wk) closePop(); });
+  el.addEventListener('pointerdown', (e) => { const k = e.target.closest?.('.pop, .pl'); if (popOpen && k?.parentNode !== wk && !flowBtn.contains(e.target)) closePop(); });
   // 목록이 열려 있으면 Esc 는 목록만 닫는다 (사용자 2026-11-26) — 입력창의 중단·비우기·되돌리기로 가지 않게 capture 에서 먼저 받는다
   document.addEventListener('keydown', (e) => { if (popOpen && e.key === 'Escape' && !e.isComposing && !behind()) { e.preventDefault(); e.stopPropagation(); closePop(); } }, true);
   const vendorOf = (s) => (s.id === current ? info?.vendor ?? ready?.vendor : s.vendor) ?? 'claude';
@@ -1750,11 +1753,12 @@ export function mountAgentFront(root, transport, opts = {}) {
     if (popOpen === 'fam' && alone) popOpen = null;
     const fv = flowLive();
     if (popOpen === 'flow' && !fv) popOpen = null;
-    const pill = (key, cls, ...kids) => h('button', { class: `pl ${cls}${popOpen === key ? ' open' : ''}`, onclick: () => {
+    const toggle = (key) => {
       popOpen = popOpen === key ? null : key;
       if (popOpen === 'fam') opts.preload?.(sessions.filter((x) => x.live && x.id !== current).map((x) => x.id));
       paintWk();
-    } }, ...kids);
+    };
+    const pill = (key, cls, ...kids) => h('button', { class: `pl ${cls}${popOpen === key ? ' open' : ''}`, onclick: () => toggle(key) }, ...kids);
     let pop = null;
     if (popOpen === 'fam') pop = [famRow(sessions.find((s) => s.id === current) ?? { id: current, title: info?.title, live: true }), ...sessions.filter((s) => s.id !== current).map(famRow)];
     else if (popOpen === 'run') {
@@ -1772,9 +1776,12 @@ export function mountAgentFront(root, transport, opts = {}) {
       up ? famGo(up, 'pl back', icon('chevron'), h('span', { class: 'nm' }, famName(up))) : null,
       alone ? null : pill('fam', 'calm fam-chip', h('span', { class: 'rd' }), `세션 ${sessions.length} ▾`),
       n ? pill('run', 'busy', h('span', { class: 'rd' }), `${n} 실행 중`) : null,
-      fv ? pill('flow', `flowpl ${fv.state === 'running' ? 'busy' : fv.state === 'blocked' ? 'blk' : 'calm'}`, ...flowChip(fv)) : null,
       pop ? h('div', { class: `pop${popOpen === 'flow' ? ' fpop' : ''}` }, ...pop) : null].filter(Boolean));
     if (!term.el.parentNode) wk.append(term.el);
+    flowBtn.hidden = !fv;
+    flowBtn.className = `ghost flowb${fv?.state === 'running' ? ' busy' : fv?.state === 'blocked' ? ' blk' : ''}${popOpen === 'flow' ? ' open' : ''}`;
+    flowBtn.onclick = () => toggle('flow');
+    flowBtn.replaceChildren(...(fv ? flowChip(fv) : []));
   }
 
   // ---- background 작업 (ticket slcode-background-run-tool) — session.bgList·session.bg 로 받는다. 끝난 것은 세지 않는다.
@@ -1816,7 +1823,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   }
   const loadBg = () => rpc('session.bgList', { id: current }).then((r) => paintBg(r.tasks), () => paintBg([]));
 
-  // ---- flow 알약 (ticket slcode-flow-status-line, 사용자 결정 2026-11-28 — 후보 A) — 진행 중인 flow 의 지금 노드·방문 수. 도는 스크립트는 맥동 점과 지난 시간,
+  // ---- flow 알약 (ticket slcode-flow-status-line, 사용자 결정 2026-11-28 — 후보 A) — 진행 중인 flow 의 지금 노드. 도는 스크립트는 맥동 점과 지난 시간,
   // 멈춤(blocked)은 노란 글자, 직전 스크립트가 실패했으면 끝에 빨간 exit N. 붙을 때 session.flowStatus 한 번, 그 뒤는 core 의 session.flow 로만 다시 그린다(폴링 없음).
   // 누르면 위로 목록: 정의 파일, 지나온 스크립트 최근 셋(위쪽이 그라데이션으로 사라짐)과 지금 진행 중인 것 하나, '자세히' 로 전부. 끝내는 단추는 두지 않는다 — 에이전트에게 끄라고 말하면 된다(사용자 2026-11-28)
   let flowView = null, flowTick = null, flowMore = false;
@@ -1830,7 +1837,8 @@ export function mountAgentFront(root, transport, opts = {}) {
     if (v.state === 'running') return [h('span', { class: 'rd' }), h('span', {}, pre, `${v.flow} · ${v.node} 실행 중 · `, since(v.run?.startedAt ?? Date.now()))];
     if (v.state === 'blocked') return [icon('flow'), h('span', {}, pre, `${v.flow} · ${v.node} 멈춤`)];
     const last = v.runs.at(-1);
-    return [icon('flow'), h('span', {}, pre, `${v.flow} · ${v.node}${v.teammate?.as ? ` · 팀원 ${v.teammate.as}` : ''} ${v.visits[v.node] ?? 0}/${v.maxVisits[v.node]}`,
+    // 방문 수(3/50)는 두지 않는다 — 피드의 flow 카드에 있다 (ticket slcode-composer-pill-row, 사용자 2026-12-04)
+    return [icon('flow'), h('span', {}, pre, `${v.flow} · ${v.node}${v.teammate?.as ? ` · 팀원 ${v.teammate.as}` : ''}`,
       // 조건 노드의 아니오는 실패가 아니라 알약에 빨간 글을 붙이지 않는다 (사용자 2026-12-03)
       last && last.code !== 0 && !runAns(last) ? h('span', { class: 'bad' }, ` · ${last.node} ${runEnd(last)}`) : null)];
   }
@@ -1880,7 +1888,7 @@ export function mountAgentFront(root, transport, opts = {}) {
     flowView = v;
     flowFill();
     const lv = flowLive(), tick = lv?.state === 'running' || !!lv?.teammate;
-    if (tick && !flowTick) flowTick = setInterval(() => { for (const e of [...wk.querySelectorAll('[data-since]'), ...feed.querySelectorAll('.fcard [data-since]')]) e.textContent = ago(+e.dataset.since); }, 1000);
+    if (tick && !flowTick) flowTick = setInterval(() => { for (const e of [...wk.querySelectorAll('[data-since]'), ...flowBtn.querySelectorAll('[data-since]'), ...feed.querySelectorAll('.fcard [data-since]')]) e.textContent = ago(+e.dataset.since); }, 1000);
     else if (!tick && flowTick) { clearInterval(flowTick); flowTick = null; }
     paintWk();
   }

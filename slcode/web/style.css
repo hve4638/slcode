@@ -1524,10 +1524,17 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .wk .pop .r .act .bgstop:hover:not(:disabled) { color: var(--acf-err); border-color: color-mix(in srgb, var(--acf-err) 50%, var(--acf-line)); background: color-mix(in srgb, var(--acf-err) 8%, var(--acf-panel)); }
 .acf .wk .pop .r .act .bgstop:disabled { cursor: default; color: var(--acf-muted); }
 .acf .wk .pop .r .act .bgstop.arm, .acf .wk .pop .r .act .bgstop:disabled { padding: 0 8px; } /* 아이콘만일 때는 정사각형, 글자가 들어가면 옆으로 넓힌다 */
-.acf .wk .pl.flowpl svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-/* flow 알약 (ticket slcode-flow-status-line, 사용자 2026-11-28 후보 A) — 멈춤은 노란 글자, 직전 스크립트 실패는 끝에 빨간 글자 */
-.acf .wk .pl.flowpl.blk { color: var(--acf-warn); border-color: color-mix(in srgb, var(--acf-warn) 45%, var(--acf-line)); }
-.acf .wk .pl.flowpl .bad, .acf .wk .fpop .bad { color: var(--acf-err); }
+/* flow 단추 (ticket slcode-flow-status-line, 사용자 2026-11-28 후보 A) — 멈춤은 노란 글자, 직전 스크립트 실패는 끝에 빨간 글자.
+   자리는 입력창 안 '자동 승인' 옆, 배경 없이 글자만 (ticket slcode-composer-pill-row, 사용자 2026-12-04 후보 G). 좁으면 모델 단추와 함께 줄어 말줄임 */
+.acf .composer .row > button.flowb { flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 8px; font-size: 12px; color: var(--acf-fg); }
+.acf .composer .row > button.flowb[hidden] { display: none; }
+.acf .composer .row > button.flowb.open { background: var(--acf-soft); }
+.acf .composer .row > button.flowb > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acf .composer .flowb svg { width: 14px; height: 14px; flex: none; fill: none; stroke: var(--acf-muted); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.acf .composer .flowb.blk, .acf .composer .flowb.blk svg { color: var(--acf-warn); stroke: var(--acf-warn); }
+.acf .composer .flowb .rd { width: 11px; height: 11px; flex: none; box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--acf-accent); display: grid; place-items: center; }
+.acf .composer .flowb .rd::after { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--acf-accent); animation: acf-blink 1.2s ease-in-out infinite; }
+.acf .composer .flowb .bad, .acf .wk .fpop .bad { color: var(--acf-err); }
 .acf .wk .fpop .fh { display: flex; align-items: center; gap: 7px; padding: 7px 8px 4px; }
 .acf .wk .fpop .fh svg { width: 14px; height: 14px; flex: none; fill: none; stroke: var(--acf-muted); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .acf .wk .fpop .fh .dim { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--acf-muted); font-size: 12px; }
@@ -1552,7 +1559,7 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .wk .fpop .fsteps.fade { mask-image: linear-gradient(to bottom, transparent, #000 100%); -webkit-mask-image: linear-gradient(to bottom, transparent, #000 100%); }
 .acf .wk .fpop .fsteps.all { max-height: 130px; overflow-y: auto; scrollbar-width: thin; }
 /* flow 스택 (ticket slcode-flow-stack, 사용자 2026-11-29 후보 B) — 바깥 flow 는 앞에 흐린 글자 `a › ` */
-.acf .wk .fout, .acf .fcard .fhd .fout { color: var(--acf-muted); opacity: .75; }
+.acf .wk .fout, .acf .composer .flowb .fout, .acf .fcard .fhd .fout { color: var(--acf-muted); opacity: .75; }
 .acf .wk .fpop .fh .fout { font-size: 12px; }
 .acf .fcard .fnow.fback .lbl svg { width: 13px; height: 13px; }
 .acf .wk .fpop .fsteps.all.cut { mask-image: linear-gradient(to bottom, transparent, #000 40px); -webkit-mask-image: linear-gradient(to bottom, transparent, #000 40px); }
