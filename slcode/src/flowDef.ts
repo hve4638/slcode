@@ -16,13 +16,15 @@ export type FlowArg = { name: string; optional: boolean; choices?: string[] };
 export type FlowExit = { name: string; to: string; args: FlowArg[]; guide?: string };
 /** flow 변수의 타입 — 처음 값은 string "" · number 0 */
 export type FlowVarType = 'string' | 'number';
+/** next 는 다음 노드로 가는 선, tool 은 스크립트 노드들을 돌리고 부른 노드로 돌아오는 선 — 꼴은 같다 (ticket slcode-flow-next-tool, 사용자 결정 2026-12-04) */
 export type FlowNode =
-  | { kind: 'agent'; guide: string; maxVisits: number; exits: FlowExit[] }
-  /** 팀원 노드 (ticket slcode-flow-team-node) — as 는 팀원 정의(.slcode/agents/<as>.md), model 은 team new -m 처럼 */
-  | { kind: 'team'; guide: string; maxVisits: number; exits: FlowExit[]; as?: string; model?: string }
+  | { kind: 'agent'; guide: string; maxVisits: number; next: FlowExit[]; tool: FlowExit[] }
+  /** 팀원 노드 (ticket slcode-flow-team-node) — as 는 팀원 정의(.slcode/agents/<as>.md), model 은 team new -m 처럼. tool 은 없다 */
+  | { kind: 'team'; guide: string; maxVisits: number; next: FlowExit[]; as?: string; model?: string }
   /** sync 는 동기 노드 — 메인 바로 뒤에 이어지면 select 가 기다린다 (flow.ts, ticket slcode-builtin-orchestrate 사용자 결정 2026-12-01) */
   /** cond 는 조건 노드 — `on: { yes, no }` 로 적고 종료 코드 0 이 예, 그 밖이 아니오. 아니오는 실패가 아니다 (ticket slcode-orchestrate-role-switch 사용자 2026-12-03). ok·fail 에 예·아니오 쪽을 둔다 */
-  | { kind: 'script'; run: string; maxVisits: number; sync: boolean; cond: boolean; ok: string; fail: string }
+  /** tool 은 tool 이 닿는 노드 — ok·fail 이 없을 수 있고(그 결과에서 tool 이 끝난다) 고리를 이룰 수 있다. 그 밖의 스크립트 노드는 둘 다 있다 */
+  | { kind: 'script'; run: string; maxVisits: number; sync: boolean; cond: boolean; ok?: string; fail?: string; tool: boolean }
   | { kind: 'end'; maxVisits: number };
 /** hidden 은 세션 지시의 flow 목록에서 뺀다 — 팀원으로 띄울 때 쓰는 flow (prompt.familyPrompt, ticket slcode-builtin-orchestrate 사용자 결정 2026-12-01) */
 /** vars 는 flow 변수 (ticket slcode-orchestrate-role-switch, 사용자 결정 2026-12-02) — 값은 돌고 있는 flow 의 상태에 산다 (flow.ts) */
@@ -86,6 +88,8 @@ export function parseFlow(text: string, file: string): FlowDef {
   if (!isObj(top.nodes) || !Object.keys(top.nodes).length) bad('nodes must be a mapping of node names');
   const start = nodeName(top.start, 'start');
   const nodes: Record<string, FlowNode> = {};
+  /** sync·max-visits 를 적은 스크립트 노드 — tool 의 노드면 거절한다 */
+  const own = new Set<string>();
   for (const [name, raw] of Object.entries(top.nodes as Obj)) {
     const at = `node ${name}`;
     if (!NODE_NAME.test(name)) bad(`${at}: not a node name ([a-z0-9-])`);
@@ -97,34 +101,49 @@ export function parseFlow(text: string, file: string): FlowDef {
     if (kinds[0] === 'agent') {
       if (n.agent !== 'main' && n.agent !== 'team') bad(`${at}: agent must be main or team`);
       const team = n.agent === 'team';
-      only(n, ['agent', 'guide', 'max-visits', 'exits', ...(team ? ['as', 'model'] : [])], at);
+      if (team && n.tool !== undefined) bad(`${at}: tool is only for main nodes; a teammate node takes next only`);
+      only(n, ['agent', 'guide', 'max-visits', 'next', ...(team ? ['as', 'model'] : ['tool'])], at);
       if (n.as !== undefined && (typeof n.as !== 'string' || !AGENT_NAME.test(n.as))) bad(`${at}: as must be a teammate definition name (.slcode/agents/<name>.md)`);
-      if (!isObj(n.exits) || !Object.keys(n.exits).length) bad(`${at}: exits must map exit names to nodes`);
-      const exits: FlowExit[] = [];
-      for (const [ex, e] of Object.entries(n.exits as Obj)) {
-        const where = `${at} exit ${ex}`;
-        if (!NODE_NAME.test(ex)) bad(`${where}: not an exit name ([a-z0-9-])`);
-        if (typeof e === 'string') { exits.push({ name: ex, to: nodeName(e, where), args: [] }); continue; }
-        if (!isObj(e)) bad(`${where}: must be a node name or { to, args, guide }`);
-        only(e as Obj, ['to', 'args', 'guide'], where);
-        const { to, args = [], guide } = e as Obj;
-        if (!Array.isArray(args)) bad(`${where}: args must be a list (name, name?, or { name: [value, ...] })`);
-        const list = (args as unknown[]).map((a) => exitArg(a, where));
-        if (new Set(list.map((a) => a.name)).size !== list.length) bad(`${where}: an argument is listed twice`);
-        exits.push({ name: ex, to: nodeName(to, `${where} to`), args: list, ...(guide !== undefined ? { guide: str(guide, `${where} guide`) } : {}) });
-      }
+      /** next·tool 하나 — 이름 → 노드, 또는 { to, args, guide } */
+      const exitsOf = (raw: unknown, key: 'next' | 'tool'): FlowExit[] => {
+        if (raw === undefined) return [];
+        if (!isObj(raw) || !Object.keys(raw).length) bad(`${at}: ${key} must map names to nodes`);
+        const out: FlowExit[] = [];
+        for (const [ex, e] of Object.entries(raw as Obj)) {
+          const where = `${at} ${key} ${ex}`;
+          if (!NODE_NAME.test(ex)) bad(`${where}: not a ${key} name ([a-z0-9-])`);
+          if (typeof e === 'string') { out.push({ name: ex, to: nodeName(e, where), args: [] }); continue; }
+          if (!isObj(e)) bad(`${where}: must be a node name or { to, args, guide }`);
+          only(e as Obj, ['to', 'args', 'guide'], where);
+          const { to, args = [], guide } = e as Obj;
+          if (!Array.isArray(args)) bad(`${where}: args must be a list (name, name?, or { name: [value, ...] })`);
+          const list = (args as unknown[]).map((a) => exitArg(a, where));
+          if (new Set(list.map((a) => a.name)).size !== list.length) bad(`${where}: an argument is listed twice`);
+          out.push({ name: ex, to: nodeName(to, `${where} to`), args: list, ...(guide !== undefined ? { guide: str(guide, `${where} guide`) } : {}) });
+        }
+        return out;
+      };
+      const next = exitsOf(n.next, 'next'), tool = exitsOf(n.tool, 'tool');
+      if (team && !next.length) bad(`${at}: next must map names to nodes`);
+      if (!next.length && !tool.length) bad(`${at}: needs next or tool (names mapped to nodes)`);
+      // 동사를 잘못 고르면 맞는 동사를 알려 주므로 한 이름은 한 쪽에만
+      const both = next.find((e) => tool.some((x) => x.name === e.name));
+      if (both) bad(`${at}: '${both.name}' is both a next and a tool; give them different names`);
       const guide = n.guide === undefined ? '' : str(n.guide, `${at} guide`);
       nodes[name] = team
-        ? { kind: 'team', guide, maxVisits, exits, ...(n.as !== undefined ? { as: n.as as string } : {}), ...(n.model !== undefined ? { model: str(n.model, `${at} model`) } : {}) }
-        : { kind: 'agent', guide, maxVisits, exits };
+        ? { kind: 'team', guide, maxVisits, next, ...(n.as !== undefined ? { as: n.as as string } : {}), ...(n.model !== undefined ? { model: str(n.model, `${at} model`) } : {}) }
+        : { kind: 'agent', guide, maxVisits, next, tool };
     } else if (kinds[0] === 'run') {
       only(n, ['run', 'max-visits', 'sync', 'on'], at);
       if (n.sync !== undefined && n.sync !== true) bad(`${at}: sync must be true (leave it out for a node that runs in the background)`);
-      if (!isObj(n.on)) bad(`${at}: on must be { ok: <node>, fail: <node> }, or { yes: <node>, no: <node> } for a condition`);
-      const on = n.on as Obj, cond = on.yes !== undefined || on.no !== undefined;
+      // on 의 갈 곳은 tool 의 노드에서만 뺄 수 있다 — 아래에서 tool 이 닿는 노드를 가린 뒤 본다
+      if (n.on !== undefined && !isObj(n.on)) bad(`${at}: on must be { ok: <node>, fail: <node> }, or { yes: <node>, no: <node> } for a condition`);
+      const on = (n.on ?? {}) as Obj, cond = on.yes !== undefined || on.no !== undefined;
       only(on, cond ? ['yes', 'no'] : ['ok', 'fail'], `${at} on`);
       const [y, f] = cond ? ['yes', 'no'] : ['ok', 'fail'];
-      nodes[name] = { kind: 'script', run: str(n.run, `${at} run`), maxVisits, sync: n.sync === true, cond, ok: nodeName(on[y], `${at} on.${y}`), fail: nodeName(on[f], `${at} on.${f}`) };
+      nodes[name] = { kind: 'script', run: str(n.run, `${at} run`), maxVisits, sync: n.sync === true, cond, tool: false,
+        ...(on[y] !== undefined ? { ok: nodeName(on[y], `${at} on.${y}`) } : {}), ...(on[f] !== undefined ? { fail: nodeName(on[f], `${at} on.${f}`) } : {}) };
+      if (n.sync !== undefined || n['max-visits'] !== undefined) own.add(name);
     } else {
       only(n, ['end'], at); // 닿으면 끝나므로 상한이 뜻이 없다 (사용자 결정 2026-11-29)
       if (n.end !== true) bad(`${at}: end must be true`);
@@ -133,19 +152,50 @@ export function parseFlow(text: string, file: string): FlowDef {
   }
   const has = (to: string, where: string) => { if (!Object.hasOwn(nodes, to)) bad(`${where} points to a missing node '${to}'`); };
   has(start, 'start');
+  const onName = (n: { cond: boolean }, ok: boolean) => (n.cond ? (ok ? 'yes' : 'no') : ok ? 'ok' : 'fail');
   for (const [name, n] of Object.entries(nodes)) {
-    if (n.kind === 'agent' || n.kind === 'team') for (const e of n.exits) has(e.to, `node ${name} exit ${e.name}`);
-    if (n.kind === 'script') { has(n.ok, `node ${name} on.${n.cond ? 'yes' : 'ok'}`); has(n.fail, `node ${name} on.${n.cond ? 'no' : 'fail'}`); }
+    if (n.kind === 'agent') for (const e of n.tool) has(e.to, `node ${name} tool ${e.name}`);
+    if (n.kind === 'agent' || n.kind === 'team') for (const e of n.next) has(e.to, `node ${name} next ${e.name}`);
+    if (n.kind === 'script') { if (n.ok) has(n.ok, `node ${name} on.${onName(n, true)}`); if (n.fail) has(n.fail, `node ${name} on.${onName(n, false)}`); }
   }
-  // 스크립트 노드끼리 도는 고리(에이전트·팀원 노드를 거치지 않는다) — next 한 번에 노드 한 번이라는 규칙을 정의 단계에서 지킨다 (재시도로 쓰기가 두 번 일어나지 않게)
+  // tool 의 노드 — tool 이 가리키는 노드에서 on 으로 닿는 곳. 스크립트 노드만, 끝나면 늘 부른 노드로 돌아온다 (ticket slcode-flow-next-tool, 사용자 결정 2026-12-04)
+  for (const [name, n] of Object.entries(nodes)) {
+    if (n.kind !== 'agent') continue;
+    for (const e of n.tool) {
+      const seen = new Set<string>();
+      const reach = (to: string, from: string) => {
+        const m = nodes[to];
+        if (m.kind !== 'script') bad(`${from} goes to ${to}, which is not a script node: a tool runs script nodes and comes back to the node that called it (leave the target out to end the tool there)`);
+        if (seen.has(to)) return;
+        seen.add(to);
+        const s = m as Extract<FlowNode, { kind: 'script' }>;
+        s.tool = true;
+        if (own.has(to)) bad(`node ${to}: a tool's node takes no sync or max-visits (a tool always waits, and counts its steps per call)`);
+        if (s.ok) reach(s.ok, `node ${to} on.${onName(s, true)}`);
+        if (s.fail) reach(s.fail, `node ${to} on.${onName(s, false)}`);
+      };
+      reach(e.to, `node ${name} tool ${e.name}`);
+    }
+  }
+  // tool 의 노드는 next 의 길에 들어가지 않는다 — 그 길의 결과는 다음 노드로 가야 한다
+  const notTool = (to: string, where: string) => { const m = nodes[to]; if (m.kind === 'script' && m.tool) bad(`${where} goes to ${to}, a tool's node; a tool's nodes are reached only through tool`); };
+  notTool(start, 'start');
+  for (const [name, n] of Object.entries(nodes)) {
+    if (n.kind === 'agent' || n.kind === 'team') for (const e of n.next) notTool(e.to, `node ${name} next ${e.name}`);
+    if (n.kind !== 'script' || n.tool) continue;
+    if (!n.ok || !n.fail) bad(`node ${name}: on must be { ok: <node>, fail: <node> }, or { yes: <node>, no: <node> } for a condition (only a tool's nodes may leave a target out)`);
+    notTool(n.ok!, `node ${name} on.${onName(n, true)}`); notTool(n.fail!, `node ${name} on.${onName(n, false)}`);
+  }
+  // 스크립트 노드끼리 도는 고리(에이전트·팀원 노드를 거치지 않는다) — next 한 번에 노드 한 번이라는 규칙을 정의 단계에서 지킨다 (재시도로 쓰기가 두 번 일어나지 않게).
+  // tool 의 노드는 고리를 이뤄도 된다 — 호출 한도가 막는다 (flow.ts)
   const state = new Map<string, 'open' | 'done'>();
   const walk = (name: string, trail: string[]) => {
     const n = nodes[name];
-    if (n.kind !== 'script') return;
+    if (n.kind !== 'script' || n.tool) return;
     if (state.get(name) === 'done') return;
     if (state.get(name) === 'open') bad(`script nodes loop without an agent node: ${[...trail.slice(trail.indexOf(name)), name].join(' → ')}`);
     state.set(name, 'open');
-    for (const to of new Set([n.ok, n.fail])) walk(to, [...trail, name]);
+    for (const to of new Set([n.ok!, n.fail!])) walk(to, [...trail, name]);
     state.set(name, 'done');
   };
   for (const name of Object.keys(nodes)) walk(name, []);

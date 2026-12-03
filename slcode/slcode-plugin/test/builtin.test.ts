@@ -16,7 +16,7 @@ function plugin(dir: string, name: string, rule: string, version = '0.1.0') {
     'slcode-plugin.json': JSON.stringify({ name, version, parts: { main: {}, extra: { default: false } } }),
     'main/instructions/rule.md': rule,
     'main/skills/hi/SKILL.md': '---\ndescription: hi\n---\nhi',
-    'main/flows/w/FLOW.yaml': 'start: a\nnodes:\n  a: { agent: main, exits: { done: b } }\n  b: { end: true }\n',
+    'main/flows/w/FLOW.yaml': 'start: a\nnodes:\n  a: { agent: main, next: { done: b } }\n  b: { end: true }\n',
     'extra/instructions/extra.md': 'Extra rule.',
   });
 }

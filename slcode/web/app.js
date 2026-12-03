@@ -1096,9 +1096,16 @@ export function mountAgentFront(root, transport, opts = {}) {
   }
   function mailCard(text, seq) {
     const when = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); };
-    const parts = mailParts(text).map((m) => ({ m, f: m.kind === 'flow' ? parseFlowMail(m.body) : null }));
+    const parts = mailParts(text).map((m) => ({ m, f: m.kind === 'flow' ? parseFlowMail(m.body) ?? parseToolText(m.body) : null }));
     // flow 결과 — 그 명령 아래의 열린 카드를 같은 내용으로 굳히고, 도착한 자리에도 카드를 둔다(앞 카드는 접힌다, 사용자 2026-11-29 안 2)
     const arrived = (f, m) => {
+      // 5분이 지나 메시지로 온 tool 결과 — 열어 둔 카드를 굳히고 도착한 자리에도 둔다 (ticket slcode-flow-next-tool)
+      if (f.tool) {
+        const t = main.toolOpen;
+        if (t && t._f.name === f.name) { t._paint(f, m.body); main.toolOpen = null; main.toolCall = null; }
+        const c = flowToolCard(when(m.at)); c._paint(f, m.body);
+        return c;
+      }
       const open = main.flowOpen;
       if (open && open._f.flow === f.flow) { open._paint(f, m.body); main.flowOpen = null; }
       const c = flowCard(when(m.at)); c._paint(f, m.body); flowShow(c);
@@ -1113,23 +1120,26 @@ export function mountAgentFront(root, transport, opts = {}) {
   // flow 메시지 카드 (ticket slcode-flow-team-node, 사용자 2026-11-29 프로토타입 안 A) — src/flow.ts trailText 의 꼴을 읽는다(꼴을 바꾸면 같이).
   // GitHub Actions 의 step 처럼 지나온 단계를 한 줄씩: 스크립트는 성공·실패 아이콘·명령·걸린 시간, 누르면 출력 파일을 줄 번호와 함께 아래에 펼친다(실패는 처음부터 펼침).
   // 팀원 판정은 고른 선과 그 인자(이유)를 아래에. 끝에 지금 노드의 안내 — 나가는 선은 보이지 않는다(에이전트가 고른다, 사용자 2026-11-30). 꼴이 맞지 않으면 봉투 그대로
-  const FLOW_HEAD = /^flow (\S+)(?:: \[(\S+)\] took (\S+)(.*)| started at \[(\S+)\])$/;
+  const FLOW_HEAD = /^flow (\S+)(?:: \[(\S+)\] took (\S+)(.*)| entered at \[(\S+)\])$/;
   // 조건 노드는 exit 대신 yes·no (src/flow.ts trailText, 사용자 2026-12-03 — 아니오는 실패로 보이지 않는다)
   const FLOW_RUN = /^\[(\S+)\] (.*) → (exit (-?\d+)|killed by .*|yes|no) in (\d+s|\d+m \d+s) \(output: (.*)\)$/;
   const FLOW_MATE = /^\[(\S+)\] teammate (?:(\S+) )?\((\S+)\) took (\S+)(.*) in (\d+s|\d+m \d+s)$/;
   // 스택 (ticket slcode-flow-stack) — 맨 위가 끝나 바깥 flow 로 돌아온 줄, 바깥이 기다린다는 꼬리 줄
   const FLOW_BACK = /^Back in flow (\S+) at \[(\S+)\]\.$/;
-  const FLOW_OUTER = /^When \S+ ends or is stopped, flow \S+ resumes at \[\S+\]\.$/;
-  // flow 진입 표시 (ticket slcode-team-new-flow, 사용자 2026-11-30) — src/flow.ts enterText 의 꼴. flow start 의 출력과 team new --flow 팀원의 첫 메시지.
+  const FLOW_OUTER = /^When \S+ ends or is left, flow \S+ resumes at \[\S+\]\.$/;
+  // tool 결과 (ticket slcode-flow-next-tool, 사용자 2026-12-04) — src/flow.ts toolText 의 꼴. 머리 줄, 단계 줄(FLOW_RUN), 줄인 단계, 마지막 출력 끝, 끝 줄
+  const TOOL_HEAD = /^flow (\S+): \[(\S+)\] used tool (\S+)(.*)$/;
+  const TOOL_END = /^tool \S+ (?:(passed) in \d+ steps?|(failed) at \[\S+\]|stopped after \d+ steps, the (limit) of one call)\.$/;
+  // flow 진입 표시 (ticket slcode-team-new-flow, 사용자 2026-11-30) — src/flow.ts enterText 의 꼴. flow enter 의 출력과 team new --flow 팀원의 첫 메시지.
   // 도구 결과는 잘려 올 수 있어 닫는 태그가 없어도 읽는다. 뒤(rest)는 팀원 첫 메시지의 지시
   const FLOW_ENTER = /^<slcode-flow-enter:([^>\s]+)>\n([\s\S]*?)(?:\n<\/slcode-flow-enter:\1>(?:\n\n([\s\S]*))?|$)/;
   /** 진입 글 → 카드의 꼴. live 면 방금 들어간 것 — 잘린 안내·선은 view 에서 */
   function flowEnter(name, inner, live) {
     let m;
     if (FLOW_HEAD.test(inner.split('\n')[0])) return flowDone(inner, live); // 처음 노드가 동기 노드였다
-    if ((m = /^flow \S+ started at \[(\S+)\]\. slcode runs/.exec(inner))) return { flow: name, from: m[1], steps: [] };
+    if ((m = /^flow \S+ entered at \[(\S+)\]\. slcode runs/.exec(inner))) return { flow: name, from: m[1], steps: [] };
     if (!(m = /^\[(\S+)\] (?:main|teammate) · visit /.exec(inner))) return null;
-    const f = parseFlowMail(`flow ${name} started at [${m[1]}]\n${inner}`), v = flowView;
+    const f = parseFlowMail(`flow ${name} entered at [${m[1]}]\n${inner}`), v = flowView;
     if (f && live && v?.flow === name && v.node === m[1] && v.state === 'waiting') f.halt = { kind: 'node', node: v.node, visit: `${v.visits[v.node] ?? 0}/${v.maxVisits[v.node]}`, guide: v.guide };
     return f;
   }
@@ -1161,11 +1171,33 @@ export function mountAgentFront(root, transport, opts = {}) {
     const back = b < 0 ? undefined : (() => { const m = FLOW_BACK.exec(rest[b]); return { flow: m[1], node: m[2], halt: flowHalt(rest.slice(b + 1)) }; })();
     return { flow: head[1], from: head[2] ?? head[5], exit: head[3], steps, halt: flowHalt(b < 0 ? rest : rest.slice(0, b)), back };
   }
+  /** tool 결과 글 → tool 카드의 꼴 {tool: true, flow, from, name, args, steps, result: passed|failed|limit|null}. 잘린 글(도구 결과 400자)이면 끝 줄이 없어 result 가 null */
+  function parseToolText(body) {
+    const lines = String(body).split('\n'), head = TOOL_HEAD.exec(lines[0]);
+    if (!head) return null;
+    const steps = [];
+    let result = null;
+    for (let i = 1, m; i < lines.length; i++) {
+      const l = lines[i];
+      if ((m = FLOW_RUN.exec(l))) { const ans = m[3] === 'yes' || m[3] === 'no' ? m[3] : undefined; steps.push({ node: m[1], command: m[2], ok: m[4] === '0' || !!ans, ans, end: m[3], dur: m[5], log: m[6], tail: [] }); }
+      else if ((m = /^… (\d+) steps$/.exec(l))) steps.push({ skip: +m[1] });
+      else if (l.startsWith('  ') && steps.at(-1)?.tail) steps.at(-1).tail.push(l.slice(2));
+      else if ((m = TOOL_END.exec(l))) result = m[1] ?? m[2] ?? m[3];
+    }
+    return { tool: true, flow: head[1], from: head[2], name: head[3], args: flowArgs(head[4]), steps, result };
+  }
+  /** view.call → tool 카드의 꼴 — 도는 중이면 result 가 없고 live 에 지금 단계 */
+  function callTool(v) {
+    const c = v.call;
+    return { tool: true, flow: v.flow, from: c.from, name: c.tool, args: Object.entries(c.args), steps: trailSteps({ steps: c.steps }),
+      result: c.ok === undefined ? null : c.limit ? 'limit' : c.ok ? 'passed' : 'failed',
+      live: c.ok === undefined && v.run ? { node: v.run.log.replace(/^.*\/\d+-(.+)\.log$/, '$1'), text: '실행 중', since: v.run.startedAt } : undefined };
+  }
   /** 멈춘 곳 — src/flow.ts flowText 의 꼴. 바깥 flow 가 기다린다는 꼬리 줄은 뺀다 */
   function flowHalt(lines) {
     const rest = lines.filter((l) => !FLOW_OUTER.test(l)), now = /^\[(\S+)\] (main|teammate) · visit (\d+)\/(\d+)$/.exec(rest[0] ?? '');
     if (now) {
-      const x = rest.findIndex((l) => /^Exits( \(.*\))?:$/.test(l));
+      const x = rest.findIndex((l) => /^(Next|Tools) \(.*\):$/.test(l));
       return { kind: 'node', node: now[1], visit: `${now[3]}/${now[4]}`, guide: rest.slice(1, x < 0 ? undefined : x).join('\n') };
     }
     if (/^\[\S+\] flow \S+ ended\.$/.test(rest[0] ?? '')) return { kind: 'ended' };
@@ -1186,7 +1218,7 @@ export function mountAgentFront(root, transport, opts = {}) {
     if (m) return `${m[1]} 을 상한(${m[2]}번)까지 돌아 더 가지 않습니다`;
     const mate = /^could not start the teammate of (\S+): (.*?) Tell the user/.exec(t);
     if (mate) return `${mate[1]} 의 팀원을 띄우지 못했습니다: ${mate[2]}`;
-    return t.replace(/ Tell the user; only slcode flow stop ends this flow\.$/, '');
+    return t.replace(/ Tell the user; only slcode flow leave ends this flow\.$/, '');
   }
   // 카드 하나 — _paint(f, body) 로 다시 그린다. f 는 parseFlowMail 의 꼴에 live(지금 도는 것 {node, text, since?})를 더한 것, halt 가 없으면 아직 가는 중. body 는 에이전트가 받은 원문(있을 때만 <> 단추).
   // 머리 줄을 누르면 접는다 — 접힌 머리는 글 없이 맨 오른쪽 표시 하나: 통과 체크·실패 빨간 글자·중지·멈춤·도는 점 (사용자 2026-11-29)
@@ -1199,18 +1231,10 @@ export function mountAgentFront(root, transport, opts = {}) {
           const why = s.args.map(([k, v]) => h('div', { class: 'why' }, k === 'reason' ? `“${v}”` : `${k}: ${v}`));
           return [h('div', { class: 'fst mate' }, h('span', { class: 'chev' }), icon('bot'), h('span', { class: 'nd' }, s.node), h('span', { class: 'cmd' }, `팀원 ${s.as ?? ''} · ${s.exit} 선택`), h('span', { class: 'dur' }, s.dur)), ...why];
         }
-        let log = null;
-        const row = h('div', { class: `fst run ${s.ans ? 'cond' : s.ok ? 'pass' : 'fail'}`, onclick: () => {
-          row.classList.toggle('open');
-          if (!log) row.after(log = flowLog(s));
-          log.hidden = !row.classList.contains('open');
-        } }, h('span', { class: 'chev' }, icon('chevron')), icon(s.ans ? 'flow' : s.ok ? 'passed' : 'failed'), h('span', { class: 'nd' }, s.node), h('span', { class: 'cmd' }, s.command),
-          s.ans ? h('span', { class: 'ans' }, s.ans === 'yes' ? '예' : '아니오') : s.ok ? null : h('span', { class: 'bad' }, s.end), h('span', { class: 'dur' }, s.dur));
-        if (s.ok) return [row];
-        row.classList.add('open');
-        return [row, log = flowLog(s)];
+        // next 길의 스크립트 노드는 ok·fail 모두 갈 곳이 있다(flowDef) — 0 아닌 종료도 갈림길이다
+        return flowRunRow(s, 1, true);
       });
-      if (f.live) rows.push([h('div', { class: 'fst live' }, h('span', { class: 'chev' }), h('span', { class: 'rd' }), h('span', { class: 'nd' }, f.live.node), h('span', { class: 'cmd' }, f.live.text), f.live.since ? h('span', { class: 'dur' }, since(f.live.since)) : null)]);
+      if (f.live) rows.push(flowLiveRow(f.live));
       const x = f.halt;
       const now = !x ? null : x.kind === 'node'
         ? h('div', { class: 'fnow' }, h('div', { class: 'lbl' }, h('span', { class: 'dot' }), '지금 ', h('b', {}, x.node), ` · ${x.visit}번째`),
@@ -1223,9 +1247,7 @@ export function mountAgentFront(root, transport, opts = {}) {
       const backEl = !bk ? null : h('div', { class: 'fnow fback' }, h('div', { class: 'lbl' }, icon('flow'), h('b', {}, bk.flow), ' 의 ', h('b', {}, bk.node), ' 로 돌아왔습니다',
           bk.halt.kind === 'node' ? ` · ${bk.halt.visit}번째` : ''),
         bk.halt.kind === 'node' && bk.halt.guide ? h('div', { class: 'guide' }, bk.halt.guide) : null);
-      const bad = f.steps.find((s) => s.log && !s.ok);
-      const mark = bad ? h('span', { class: 'mk bad' }, `${bad.node} ${bad.end}`)
-        : !x ? (f.live ? h('span', { class: 'mk' }, h('span', { class: 'rd' })) : null)
+      const mark = !x ? (f.live ? h('span', { class: 'mk' }, h('span', { class: 'rd' })) : null)
         : x.kind === 'stopped' ? h('span', { class: 'mk', title: '중지됨' }, icon('circleStop'))
         : x.kind === 'other' ? h('span', { class: 'mk warn', title: '멈춤' }, icon('triangleAlert'))
         : h('span', { class: 'mk ok', title: x.kind === 'ended' ? '끝남' : `${x.node} 에서 메인 차례` }, icon('circleCheck'));
@@ -1241,6 +1263,100 @@ export function mountAgentFront(root, transport, opts = {}) {
         rows.length ? h('div', { class: 'fsts' }, rows.flat()) : null, now, backEl, raw].filter(Boolean));
     };
     return el;
+  }
+  /** 스크립트 단계 한 줄 — 누르면 출력을 펼친다, 실패는 처음부터 펼침. times 는 같은 노드가 이어 돈 횟수(tool 의 반복, ×N).
+   *  routed 는 0 아닌 종료가 on.fail 의 갈 곳으로 이어졌다는 것 — 실패가 아니라 갈림길이라 조건 노드의 아니오처럼 회색으로, 펼치지 않는다.
+   *  실패는 진행이 멈춘 것뿐이다: tool 에서 갈 곳 없이 끝난 단계 (사용자 2026-12-04) */
+  function flowRunRow(s, times = 1, routed = false) {
+    let log = null;
+    const branch = s.ans || (routed && !s.ok);
+    const row = h('div', { class: `fst run ${branch ? 'cond' : s.ok ? 'pass' : 'fail'}`, onclick: () => {
+      row.classList.toggle('open');
+      if (!log) row.after(log = flowLog(s));
+      log.hidden = !row.classList.contains('open');
+    } }, h('span', { class: 'chev' }, icon('chevron')), icon(branch ? 'flow' : s.ok ? 'passed' : 'failed'), h('span', { class: 'nd' }, s.node), times > 1 ? h('span', { class: 'ans' }, `×${times}`) : null, h('span', { class: 'cmd' }, s.command),
+      s.ans ? h('span', { class: 'ans' }, s.ans === 'yes' ? '예' : '아니오') : s.ok ? null : h('span', { class: branch ? 'ans' : 'bad' }, s.end), h('span', { class: 'dur' }, s.dur));
+    if (s.ok || branch) return [row];
+    row.classList.add('open');
+    return [row, log = flowLog(s)];
+  }
+  function flowLiveRow(lv) { return [h('div', { class: 'fst live' }, h('span', { class: 'chev' }), h('span', { class: 'rd' }), h('span', { class: 'nd' }, lv.node), h('span', { class: 'cmd' }, lv.text), lv.since ? h('span', { class: 'dur' }, since(lv.since)) : null)]; }
+  // tool 카드 (ticket slcode-flow-next-tool, 사용자 2026-12-04 — GitHub Actions 검사 목록 모달처럼) — 머리 줄에 tool 이름과 부른 노드, 그 아래 결과 한 줄(모두 통과·실패·한도),
+  // 단계마다 한 줄(같은 노드가 같은 결과로 이어 돌면 한 줄에 ×N). 노드 안내는 그리지 않는다 — 같은 노드에 남았다. f 는 parseToolText·callTool 의 꼴
+  function flowToolCard(at) {
+    const el = h('div', { class: 'fcard tcard' });
+    el._paint = (f, body) => {
+      el._f = f; el._body = body;
+      const groups = [];
+      for (const s of f.steps) {
+        const g = groups.at(-1);
+        if (g && !s.skip && !g.s.skip && g.s.node === s.node && g.s.ok === s.ok && g.s.ans === s.ans) { g.n++; g.s = s; } else groups.push({ s, n: 1 });
+      }
+      const res = f.result ?? (f.ok === false ? 'failed' : f.ok === true ? 'passed' : null);
+      // 빨간 실패는 tool 이 갈 곳 없이 끝난 마지막 단계뿐 — 그 앞의 0 아닌 종료는 on.fail 로 이어진 갈림길 (사용자 2026-12-04). 잘린 카드는 마지막 단계가 보이지 않는다
+      const rows = groups.map((g, i) => g.s.skip ? [h('div', { class: 'fst' }, h('span', { class: 'chev' }), h('span', { class: 'cmd' }, `… ${g.s.skip}단계`))]
+        : flowRunRow(g.s, g.n, f.cut || !(i === groups.length - 1 && res === 'failed')));
+      if (f.live) rows.push(flowLiveRow(f.live));
+      const n = f.steps.reduce((a, s) => a + (s.skip ?? 1), 0), bad = [...f.steps].reverse().find((s) => s.log && !s.ok);
+      const count = f.cut ? ' · 앞 단계만 보임' : ` · ${n}단계`;
+      const sum = res === 'passed' ? h('div', { class: 'lbl ok' }, icon('circleCheck'), `모두 통과${count}`)
+        : res === 'failed' ? h('div', { class: 'lbl err' }, icon('failed'), `실패${bad && !f.cut ? ` · ${bad.node} ${bad.end}` : ''}${count}`)
+        : res === 'limit' ? h('div', { class: 'lbl warn' }, icon('triangleAlert'), `한 번에 돌 수 있는 ${n}단계에 닿아 멈춤`)
+        : h('div', { class: 'lbl' }, h('span', { class: 'rd' }), `실행 중 · ${n}단계 끝남`);
+      const mark = res === 'passed' ? h('span', { class: 'mk ok', title: '모두 통과' }, icon('circleCheck'))
+        : res === 'failed' ? h('span', { class: 'mk bad' }, bad && !f.cut ? `${bad.node} ${bad.end}` : '실패')
+        : res === 'limit' ? h('span', { class: 'mk warn', title: '한도' }, icon('triangleAlert')) : h('span', { class: 'mk' }, h('span', { class: 'rd' }));
+      const raw = body ? h('pre', { class: 'raw' }, body) : null;
+      if (raw) raw.hidden = true;
+      const rawB = raw ? iconBtn('raw', '에이전트가 받은 글 보기', () => { raw.hidden = !raw.hidden; rawB.setAttribute('aria-pressed', !raw.hidden); }) : null;
+      rawB?.setAttribute('aria-pressed', false);
+      el.replaceChildren(...[
+        h('div', { class: 'fhd', onclick: (e) => { if (!e.target.closest('button')) el.classList.toggle('fold'); } },
+          icon('flow'), h('b', {}, `tool ${f.name}`), h('span', { class: 'dim' }, f.from ? `· ${f.flow} 의 ${f.from}` : `· ${f.flow}`), h('span', { class: 'at' }, at), mark, rawB),
+        h('div', { class: 'fnow' }, sum),
+        ...f.args.map(([k, v]) => h('div', { class: 'why' }, `${k}: ${v}`)),
+        rows.length ? h('div', { class: 'fsts' }, rows.flat()) : null, raw].filter(Boolean));
+    };
+    return el;
+  }
+  /** tool 카드는 FlowTool 도구·slcode flow tool 명령 줄을 대신한다 (사용자 2026-12-04 — 부르고 끝날 때까지 기다리는 한 번의 호출이라 한 상자). 줄은 숨겨 두고 그 자리에 카드 */
+  function toolAttach(d, card) {
+    card._d = d;
+    const box = h('div', { class: 'flowunder tbox' }, card);
+    box.dataset.seq = curSeq; d.after(box); d.hidden = true;
+  }
+  /** tool 줄이 시작했다 — 인자의 <flow>:<tool> 로 빈 카드를 둔다. 거절되면 toolOnEnd 가 카드를 빼고 줄을 다시 보인다 */
+  function toolStart(d, at) {
+    const t = d._tool, target = typeof t.input?.tool === 'string' ? t.input.tool : /\bslcode flow tool ([^\s'"]+)/.exec(t.input?.command ?? '')?.[1] ?? '';
+    const [flow, name] = target.includes(':') ? [target.slice(0, target.indexOf(':')), target.slice(target.indexOf(':') + 1)] : [flowView?.flow ?? '', target];
+    const c = flowToolCard(new Date(at || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+    c._paint({ tool: true, flow, from: '', name, args: [], steps: [], result: null }, '');
+    toolAttach(d, c);
+    main.toolOpen = c;
+  }
+  /** 도는 tool 의 카드를 session.flow 의 view.call 로 채운다 */
+  function toolFill() {
+    const v = flowView, c = main.toolOpen;
+    if (!v?.call || !c) return;
+    c._paint(callTool(v), c._body);
+    main.toolCall = v.call;
+  }
+  function isToolCall(d) { return /FlowTool$/.test(d._tool?.name ?? '') || /\bslcode flow tool /.test(d._tool?.input?.command ?? ''); }
+  /** tool 줄이 끝났다 — 결과 글(잘렸으면 방금 받은 view.call)로 카드를 굳힌다. 5분이 지나 먼저 돌아왔으면 열어 두고 결과 메시지가 굳힌다 */
+  function toolOnEnd(d, ev, at, live) {
+    const out = ev.summary ?? '';
+    let f = parseToolText(out);
+    const open = main.toolOpen?._d === d ? main.toolOpen : null;
+    // 거절(없는 tool·빠진 인자 등) — 카드를 빼고 도구 줄을 다시 보인다
+    if (!f) { if (open && !/^\[\S+\] tool \S+ is still running\./.test(out)) { open.parentElement?.remove(); d.hidden = false; main.toolOpen = null; } return; }
+    const c = main.toolCall;
+    if (live && c && c.ok !== undefined && c.tool === f.name && c.from === f.from) f = { ...callTool({ flow: f.flow, call: c }), result: f.result ?? callTool({ flow: f.flow, call: c }).result };
+    // 도구 결과는 400자에서 잘린다 — 끝 줄이 없으면 결과는 도구의 성공·실패로, 단계는 앞의 몇 개만 보이므로 수를 적지 않는다
+    if (!f.result) { f.result = ev.ok ? 'passed' : 'failed'; f.cut = true; }
+    const card = open ?? flowToolCard(new Date(at || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+    card._paint(f, out);
+    if (!open) toolAttach(d, card);
+    main.toolOpen = null; main.toolCall = null;
   }
   /** 돌아온 바깥 flow 는 맨 위 flow 의 카드 c 안에 보인다 (ticket slcode-flow-stack) — 바깥 flow 의 앞 카드를 접는다.
    *  c 는 맨 위 flow 의 것으로 남긴다 — 다음 바깥 flow 카드가 c 를 접지 않게 */
@@ -1269,19 +1385,22 @@ export function mountAgentFront(root, transport, opts = {}) {
     const rest = en[3]?.trim();
     return h('div', { class: 'mail flowmail' }, c, rest ? h('div', { class: 'user' }, h('div', { class: 'bubble' }, originTag(origin), said(rest))) : null, rewindBtn(seq, text));
   }
-  // 명령 아래 flow 카드 (사용자 2026-11-29) — flow 를 움직인 명령(slcode flow start·select, FlowSelect 도구)이 끝나면 그 도구 줄 바로 아래에 카드를 붙인다.
+  // 명령 아래 flow 카드 (사용자 2026-11-29) — flow 를 움직인 명령(slcode flow enter·next, FlowEnter·FlowNext 도구)이 끝나면 그 도구 줄 바로 아래에 카드를 붙인다.
   // 결과 글(src/flow.ts flowText 의 첫 줄, 꼴을 바꾸면 같이)로 알아본다: 이어 가는 중이면 열린 카드(main.flowOpen)로 두고 session.flow 의 view.trail 로 실시간으로 채우다가
   // 결과 메시지가 오면 그 내용으로 굳힌다(mailCard). 곧바로 메인 노드에 닿은 start 는 처음부터 굳은 카드. stop 은 그 flow 의 마지막 카드에 남긴다. 거절·status 는 카드를 만들지 않는다
   function flowOnTool(d, ev, at, live) {
-    if (!ev.ok || ev.parent) return;
+    if (ev.parent) return;
+    // tool 은 실패해도 카드로 (ticket slcode-flow-next-tool)
+    if (isToolCall(d)) { toolOnEnd(d, ev, at, live); return; }
+    if (!ev.ok) return;
     const out = ev.summary ?? '', cmd = d._tool?.input?.command ?? '', en = FLOW_ENTER.exec(out);
-    // 선은 <flow>:<선> — 셸 명령이나 FlowSelect 도구의 exit 에서 flow 이름 (ticket slcode-flow-stack)
-    const sel = /\bslcode flow select ([^:\s'"]+):/.exec(cmd)?.[1] ?? (typeof d._tool?.input?.exit === 'string' ? d._tool.input.exit.split(':')[0] : null);
+    // 선은 <flow>:<선> — 셸 명령이나 FlowNext 도구의 next 에서 flow 이름 (ticket slcode-flow-stack)
+    const sel = /\bslcode flow next ([^:\s'"]+):/.exec(cmd)?.[1] ?? (typeof d._tool?.input?.next === 'string' ? d._tool.input.next.split(':')[0] : null);
     let m, f;
     if (en) f = flowEnter(en[1], en[2], live);
     else if (FLOW_HEAD.test(out.split('\n')[0])) f = flowDone(out, live); // 동기 노드만 지나 멈췄다 — 메시지가 오지 않으니 이 카드로 끝
     else if ((m = /^\[(\S+)\] took (\S+)\. slcode runs the flow from here/.exec(out))) f = { flow: sel ?? flowView?.flow ?? '', from: m[1], exit: m[2], steps: [] };
-    else if ((m = /^flow (\S+) was stopped at \[(\S+)\]/.exec(out))) {
+    else if ((m = /^flow (\S+) was left at \[(\S+)\]/.exec(out))) {
       const c = main.flowOpen ?? main.flows?.get(m[1]);
       // 맨 위를 멈춰 바깥 flow 로 돌아왔다 — 그 노드의 안내는 stop 출력에 (ticket slcode-flow-stack)
       const lines = out.split('\n'), b = lines.findIndex((l) => FLOW_BACK.test(l)), bm = b < 0 ? null : FLOW_BACK.exec(lines[b]);
@@ -1376,6 +1495,7 @@ export function mountAgentFront(root, transport, opts = {}) {
         const d = push(toolCard(ev.name, toolArg(ev.name, ev.input), ev.input), sc);
         d._tool = { name: ev.name, input: ev.input }; // task 행이 띄운 도구로 갈래를 정한다 (taskRow)
         tools.set(ev.toolUseId, d);
+        if (!ev.parent && isToolCall(d)) toolStart(d, e.at);
         if (ev.parent) toolParent.set(ev.toolUseId, ev.parent);
         break;
       }
@@ -1935,11 +2055,9 @@ export function mountAgentFront(root, transport, opts = {}) {
     const pre = flowCrumb(v, ' › ');
     if (v.state === 'running') return [h('span', { class: 'rd' }), h('span', {}, pre, `${v.flow} · ${v.node} 실행 중 · `, since(v.run?.startedAt ?? Date.now()))];
     if (v.state === 'blocked') return [icon('flow'), h('span', {}, pre, `${v.flow} · ${v.node} 멈춤`)];
-    const last = v.runs.at(-1);
     // 방문 수(3/50)는 두지 않는다 — 피드의 flow 카드에 있다 (ticket slcode-composer-pill-row, 사용자 2026-12-04)
-    return [icon('flow'), h('span', {}, pre, `${v.flow} · ${v.node}${v.teammate?.as ? ` · 팀원 ${v.teammate.as}` : ''}`,
-      // 조건 노드의 아니오는 실패가 아니라 알약에 빨간 글을 붙이지 않는다 (사용자 2026-12-03)
-      last && last.code !== 0 && !runAns(last) ? h('span', { class: 'bad' }, ` · ${last.node} ${runEnd(last)}`) : null)];
+    // 마지막 스크립트의 0 아닌 종료는 붙이지 않는다 — next 길의 실패는 갈 곳으로 이어진 갈림길이고, 실패는 멈춤(blocked)뿐이다 (사용자 2026-12-04)
+    return [icon('flow'), h('span', {}, pre, `${v.flow} · ${v.node}${v.teammate?.as ? ` · 팀원 ${v.teammate.as}` : ''}`)];
   }
   /** 바깥 flow 들 — 맨 아래부터 `a › b › ` 를 흐린 글자로 (ticket slcode-flow-stack, 사용자 2026-11-29 후보 B) */
   const flowCrumb = (v, end) => (v.outer?.length ? h('span', { class: 'fout' }, `${v.outer.map((x) => x.flow).reverse().join(' › ')}${end}`) : null);
@@ -1986,6 +2104,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   function paintFlow(v) {
     flowView = v;
     flowFill();
+    toolFill();
     const lv = flowLive(), tick = lv?.state === 'running' || !!lv?.teammate;
     if (tick && !flowTick) flowTick = setInterval(() => { for (const e of [...wk.querySelectorAll('[data-since]'), ...flowBtn.querySelectorAll('[data-since]'), ...feed.querySelectorAll('.fcard [data-since]')]) e.textContent = ago(+e.dataset.since); }, 1000);
     else if (!tick && flowTick) { clearInterval(flowTick); flowTick = null; }

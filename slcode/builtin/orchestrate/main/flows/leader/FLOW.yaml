@@ -1,7 +1,7 @@
 # leader flow (ticket slcode-builtin-orchestrate, 데모판 사용자 2026-11-30) — orchestrator 가 leader 선으로 띄운 팀원, 또는 `/roleas leader` 를 친 세션.
 # worker 를 띄우고, 끝나면 land 한다. sync·merge·land·abandon 은 worker flow 와 같고 합치는 방식만 no-ff 로 고정한다 —
 # leader 브랜치에서 worker 브랜치들이 갈라지므로 이 브랜치를 고쳐 쓰는 squash 는 그 브랜치들을 꼬이게 한다 (ticket slcode-orchestrate-role-switch, 사용자 2026-12-03).
-# worker 는 worker 선으로 띄운다 — 스크립트가 --flow worker 를 붙인다(orchestrator flow 와 같은 까닭, 사용자 2026-12-01).
+# worker 는 worker tool 로 띄운다 — 스크립트가 --flow worker 를 붙인다(orchestrator flow 와 같은 까닭, 사용자 2026-12-01).
 description: Lead one piece of work through workers, then land (report to your parent and close this session)
 # 팀원으로 띄울 때 쓰는 flow 라 세션 지시의 flow 목록에서 뺀다 — 맨 위 세션이 스스로 들어가지 않게 (사용자 2026-12-01)
 hidden: true
@@ -24,7 +24,7 @@ nodes:
       Nobody is set to receive your land report: leader:parent is empty. Tell the user this now, and ask who should
       get the report: a slcode session id or title, or claude:<name> for a Claude Code session. When the user names
       one, take fix with it. Do not start the work before that.
-    exits:
+    next:
       fix: { to: fix, args: [parent], guide: the user named who gets the land report }
   fix:
     run: slcode flow var "leader:parent=\"$ARG_parent\""
@@ -32,10 +32,9 @@ nodes:
     on: { ok: lead, fail: wait }
   lead:
     agent: main
-    max-visits: 50
     guide: >-
       You are a leader: you own one piece of work and hand its tasks to workers. Start each worker with the worker
-      exit; it starts one worker and comes back here. Start workers only through this exit, never with
+      tool; it starts one worker and comes back here. Start workers only through this tool, never with
       `slcode team new` or the Subagent tool. Put everything a worker needs in the instructions; it knows nothing of
       this conversation. By default a worker works in this folder; give dir for another folder, or wt "true" for a
       new git worktree of this checkout (on a branch named after the worker), not both. A worker tells you by
@@ -48,28 +47,23 @@ nodes:
       removes the worktree, and closes this session if it can. Take abandon only after the user agrees to drop the
       work. If abandon refuses with a key, show the user what would be lost, and pass the key only when the user
       says so.
-    exits:
+    tool:
       worker: { to: start-worker, args: [name, instructions, dir?, { wt?: ["true"] }], guide: start a worker for one task }
       sync: { to: sync, guide: bring your parent's branch into yours (worktree only) }
       merge: { to: merge, args: [message?], guide: hand your commits to your parent's branch as a merge commit (worktree only) }
+    next:
       land: { to: land, args: [summary, message?], guide: the user told you to land }
       abandon: { to: abandon, args: [reason, key?], guide: the user agreed to drop the work }
   start-worker:
-    # 한도를 lead 와 같게 — 없으면 기본 10 이라 11번째 worker 에서 flow 가 blocked 가 되고 land 도 못 한다 (ticket slcode-flow-superlite-robustness)
-    max-visits: 50
     # dir 은 없으면 만든다. wt 면 이 checkout 의 HEAD 에서 worktree 를 만들고(브랜치 이름은 -n 에서) 팀원 flow 의 wt 를 true 로 (사용자 2026-12-03)
     run: |
       if [ -n "$ARG_dir" ] && [ -n "$ARG_wt" ]; then echo "give dir or wt, not both: a wt teammate works in a new worktree of this checkout" >&2; exit 1; fi
       if [ -n "$ARG_dir" ]; then mkdir -p "$ARG_dir" || exit 1; fi
       slcode team new --flow worker --var parent="$SLCODE_SESSION_ID" ${ARG_dir:+--cwd "$ARG_dir"} ${ARG_wt:+--worktree --var wt=true} -n "$ARG_name" -- "$ARG_instructions"
-    sync: true
-    on: { ok: lead, fail: lead }
   sync:
     run: |
       if [ -z "$VAR_wt" ]; then echo "this teammate does not work in a worktree: nothing to sync"; exit 0; fi
       slcode team sync-worktree --self
-    sync: true
-    on: { ok: lead, fail: lead }
   merge:
     # worker flow 의 merge 와 같다 (합치는 방식만 no-ff) — 합쳐지면 부모에게 알린다
     run: |
@@ -79,8 +73,6 @@ nodes:
       line=$(printf '%s\n' "$out" | head -n 1)
       case "$line" in merged\ *) ;; *) exit 0 ;; esac
       if [ -n "${VAR_parent:-}" ]; then slcode mail "$VAR_parent" "$line: $(printf '%s\n' "$ARG_message" | head -n 1)" || echo "merged, but could not tell $VAR_parent" >&2; else echo "no parent set, so nobody was told"; fi
-    sync: true
-    on: { ok: lead, fail: lead }
   land:
     # worker flow 의 land 와 같다 (합치는 방식만 no-ff). 보고가 실패하면(그 이름의 세션이 없다 등) lead 로 돌아가 출력이 보인다
     run: |

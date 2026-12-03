@@ -4,7 +4,7 @@
 // FAKE_AGY_NOAUTH=<1+지연 ms> 면 session/new 가 그만큼 뒤 -32000 로그인 필요로 실패한다 (로그인하지 않은 agy).
 // session/resume 은 sessionId 가 gone 이면 대화가 없다고 실패한다. 프롬프트 글로 턴을 고른다:
 //   (기본) run_command 도구 + 승인 요청(mode auto 면 묻지 않는다) → 'echo:<글>' 'decision=<optionId|cancelled|auto>'
-//   auth → -32000 로그인 필요, ask → interaction_ 질문, slcodetool → mcp_slcode_FlowSelect 승인 요청, slow → session/cancel 까지 기다린다
+//   auth → -32000 로그인 필요, ask → interaction_ 질문, slcodetool → mcp_slcode_FlowNext 승인 요청, slow → session/cancel 까지 기다린다
 // AGY_LLM_GATEWAY_URL(게이트웨이 모드)이면 session/prompt 에 그 주소로 genai 요청 둘(제목 짓기 — 도구 없음, 본 요청 — systemInstruction 에 받은 append)을 보내고, 기동 env·인자를 로그에 {gateway} 로 남긴다
 import fs from 'node:fs';
 import readline from 'node:readline';
@@ -65,7 +65,7 @@ const afterOpen = () => setTimeout(() => {
 async function turn(id, text) {
   if (GW) {
     await post({ systemInstruction: { parts: [{ text: 'You are a conversation title generator.' }] }, contents: [{ role: 'user', parts: [{ text }] }] });
-    await post({ systemInstruction: { role: 'user', parts: [{ text: `FAKE AGY BASE PROMPT\n\n${append}` }] }, contents: [{ role: 'user', parts: [{ text: `<USER_REQUEST>\n${text}\n</USER_REQUEST>` }] }], tools: [{ functionDeclarations: [{ name: 'run_command' }, { name: 'mcp_slcode_FlowSelect' }] }] });
+    await post({ systemInstruction: { role: 'user', parts: [{ text: `FAKE AGY BASE PROMPT\n\n${append}` }] }, contents: [{ role: 'user', parts: [{ text: `<USER_REQUEST>\n${text}\n</USER_REQUEST>` }] }], tools: [{ functionDeclarations: [{ name: 'run_command' }, { name: 'mcp_slcode_FlowNext' }] }] });
     return; // 게이트웨이가 오류로 답하면 agy 는 재시도한다 — 턴을 끝내지 않는다
   }
   if (text === 'auth') return out({ jsonrpc: '2.0', id, error: { code: -32000, message: 'Authentication required' } });
@@ -77,7 +77,7 @@ async function turn(id, text) {
     say(`picked=${picked(r)}`); return done('end_turn');
   }
   if (text === 'slcodetool') {
-    const tc = { toolCallId: 'call_2', name: 'mcp_slcode_FlowSelect', args: { exit: 'ship:go' }, status: 'pending', kind: 'other', title: 'Run mcp_slcode_FlowSelect', rawInput: { exit: 'ship:go' } };
+    const tc = { toolCallId: 'call_2', name: 'mcp_slcode_FlowNext', args: { next: 'ship:go' }, status: 'pending', kind: 'other', title: 'Run mcp_slcode_FlowNext', rawInput: { next: 'ship:go' } };
     update({ sessionUpdate: 'tool_call', ...tc, status: 'in_progress' });
     const r = await ask({ toolCall: tc, options: ALLOW });
     update({ sessionUpdate: 'tool_call_update', ...tc, status: 'completed' });

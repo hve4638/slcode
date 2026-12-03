@@ -15,8 +15,8 @@ const NO_LIMIT_MS = 2147483647;
 
 /** 세션이 보는 도구 이름 — mcp__<서버 키>__<도구>. 서버 키 slcode 는 core 의 mcpServers 키다. 이 이름들은 승인을 묻지 않는다 */
 export const TEAM_TOOL_NAMES = ['mcp__slcode__Subagent', 'mcp__slcode__ContinueSubagent'] as const;
-/** flow 의 선 고르기 (ticket slcode-flow-core) — 모든 Claude 세션에, 승인을 묻지 않는다 */
-export const FLOW_SELECT_TOOL = 'mcp__slcode__FlowSelect';
+/** flow 도구 (ticket slcode-flow-core, slcode-flow-next-tool) — 모든 Claude·ACP 세션에, 승인을 묻지 않는다 */
+export const FLOW_TOOL_NAMES = ['mcp__slcode__FlowEnter', 'mcp__slcode__FlowNext', 'mcp__slcode__FlowTool', 'mcp__slcode__FlowLeave', 'mcp__slcode__FlowStatus'] as const;
 
 type Run = { code: number; out: string; err: string };
 export type TeamToolsOptions = {
@@ -133,26 +133,42 @@ export function teamTools(o: TeamToolsOptions) {
 }
 
 /** MCP 서버 slcode — 팀원 도구는 team 일 때만, background 도구(background.bgTools, ticket slcode-background-run-tool)는 모든 Claude 세션에 */
-/** FlowSelect (ticket slcode-flow-core, 사용자 2026-11-28) — `slcode flow select` 를 부른다. 곧 돌아오고 결과는 메시지로 온다 (사용자 결정 2026-11-29).
- *  고른 선 뒤에 동기 노드가 이어지면 최대 30초 기다렸다가 지나온 길과 다음 노드를 결과로 준다 (ticket slcode-builtin-orchestrate, 사용자 결정 2026-12-01). 중단하면 CLI 가 끊겨 core 가 메시지로 넘긴다.
- *  선은 <flow>:<선> — 바깥 flow 에 대고 고른 선이 맨 위의 같은 이름 선을 타지 않게 (ticket slcode-flow-stack, 사용자 결정 2026-11-29) */
+/** flow 도구 다섯 (ticket slcode-flow-next-tool, 사용자 결정 2026-12-04) — 에이전트의 주 경로. 이름은 CLI 동사와 같고, 도구는 그 CLI 를 부른다(동작은 core).
+ *  FlowNext 는 곧 돌아오고 결과는 메시지로 온다(이어지는 동기 노드는 30초까지 기다린다). FlowTool 은 끝날 때까지(5분) 기다려 결과를 준다. 중단하면 CLI 가 끊겨 core 가 메시지로 넘긴다.
+ *  선은 <flow>:<이름> — 바깥 flow 에 대고 고른 선이 맨 위의 같은 이름 선을 타지 않게 (ticket slcode-flow-stack, 사용자 결정 2026-11-29). 종료 코드가 0 이 아니면(거절·tool 실패) isError */
 export function flowTools(o: TeamToolsOptions) {
-  const select = tool(
-    'FlowSelect',
-    'Take an exit of the current slcode flow node, the same as the shell command `slcode flow select <flow>:<exit> [\'<JSON arguments>\']`. '
-      + 'slcode then runs the script nodes on that path itself (judged by their exit codes) and any teammate nodes. '
-      + 'If the path goes only through sync steps, the result shows what ran and your next node\'s guide and exits: continue with that node in this turn. '
-      + 'Otherwise it says the result will come as a message: end your turn and wait for it.',
-    {
-      exit: z.string().describe('The flow name and the exit name joined by a colon, exactly as the exits list shows them, for example "release:commit"'),
-      args: z.record(z.string(), z.union([z.string(), z.number()])).optional().describe('The arguments the exit takes, as the exits list shows them, for example {"message": "fix: …"}. Leave out a key marked with ? to give no value'),
-    },
-    async (a, extra) => {
-      const r = await runCli(o, ['flow', 'select', a.exit, ...(a.args && Object.keys(a.args).length ? [JSON.stringify(a.args)] : [])], null, signalOf(extra));
-      return text([r.out, r.err].filter(Boolean).join('\n') || `slcode exited with ${r.code}`, r.code !== 0);
-    },
-  );
-  return [select] as const;
+  const call = async (args: string[], extra: unknown) => {
+    const r = await runCli(o, args, null, signalOf(extra));
+    return text([r.out, r.err].filter(Boolean).join('\n') || `slcode exited with ${r.code}`, r.code !== 0);
+  };
+  const json = (a?: Record<string, string | number>) => (a && Object.keys(a).length ? [JSON.stringify(a)] : []);
+  const argsShape = (what: string) => z.record(z.string(), z.union([z.string(), z.number()])).optional()
+    .describe(`The arguments the ${what} takes, as the node's list shows them, for example {"message": "fix: …"}. Leave out a key marked with ? to give no value`);
+  return [
+    tool('FlowEnter', 'Enter an slcode flow, the same as the shell command `slcode flow enter <name | path>`. Shows its first node: its guide, its next exits and its tools.',
+      {
+        flow: z.string().describe('A flow name from the flow list, or a path to a FLOW.yaml or a flow folder'),
+        vars: z.record(z.string(), z.string()).optional().describe('Starting values of the flow\'s variables, if the flow declares any'),
+      },
+      (a, extra) => call(['flow', 'enter', a.flow, ...Object.entries(a.vars ?? {}).flatMap(([k, v]) => ['--var', `${k}=${v}`])], extra)),
+    tool('FlowNext',
+      'Take a next exit of the current slcode flow node, the same as the shell command `slcode flow next <flow>:<name> [\'<JSON arguments>\']`. '
+        + 'slcode then runs the script nodes on that path itself (judged by their exit codes) and any teammate nodes. '
+        + 'If the path goes only through sync steps, the result shows what ran and your next node\'s guide: continue with that node in this turn. '
+        + 'Otherwise it says the result will come as a message: end your turn and wait for it.',
+      { next: z.string().describe('The flow name and the next name joined by a colon, exactly as the Next list shows them, for example "release:commit"'), args: argsShape('next') },
+      (a, extra) => call(['flow', 'next', a.next, ...json(a.args)], extra)),
+    tool('FlowTool',
+      'Use a tool of the current slcode flow node, the same as the shell command `slcode flow tool <flow>:<name> [\'<JSON arguments>\']`. '
+        + 'slcode runs the tool\'s script nodes and comes back to the same node; the result shows each step and the last output. '
+        + 'A failed tool is an error result; you are still at the same node either way. If it runs longer than 5 minutes, its result comes as a message.',
+      { tool: z.string().describe('The flow name and the tool name joined by a colon, exactly as the Tools list shows them, for example "worker:merge"'), args: argsShape('tool') },
+      (a, extra) => call(['flow', 'tool', a.tool, ...json(a.args)], extra)),
+    tool('FlowLeave', 'Leave the top slcode flow, the same as the shell command `slcode flow leave`. A script it runs is stopped; a flow under it resumes.', {},
+      (_a, extra) => call(['flow', 'leave'], extra)),
+    tool('FlowStatus', 'Show where you are in an slcode flow, the same as the shell command `slcode flow status`: the node, its guide, its next exits and tools. Without a flow, it lists the flows.', {},
+      (_a, extra) => call(['flow', 'status'], extra)),
+  ] as const;
 }
 
 const slcodeTools = (o: TeamToolsOptions, team: boolean) => [...(team ? teamTools(o) : []), ...bgTools(o), ...flowTools(o)];

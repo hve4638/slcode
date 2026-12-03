@@ -157,6 +157,6 @@ test('core: /roleas 는 턴 없이 돌아 state 를 바꾸고, 보관한 컨텍�
   }
   const sessions = path.join(dir, 'sessions');
   const stateFile = fs.readdirSync(sessions).flatMap((s) => fs.readdirSync(path.join(sessions, s)).map((i) => path.join(sessions, s, i, 'agent-state', 'orch.json'))).find((f) => fs.existsSync(f))!;
-  // exec 는 세션 env 를 받는다 — SLCODE_SESSION_ID 등 (ticket slcode-builtin-orchestrate: /roleas 가 명령 안에서 slcode flow start 를 부른다)
+  // exec 는 세션 env 를 받는다 — SLCODE_SESSION_ID 등 (ticket slcode-builtin-orchestrate: /roleas 가 명령 안에서 slcode flow enter 를 부른다)
   assert.deepEqual(JSON.parse(fs.readFileSync(stateFile, 'utf8')), { role: 'worker', sid: id });
 });

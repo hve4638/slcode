@@ -1,3 +1,6 @@
+// 물려받은 SUPERLITE_* 를 지운다 — 아래 SLCODE_ISOLATE 가 카드 열기·서비스 웹 소켓을 막지만, 카드 길을 보려고 ISOLATE 를 끄는 시험(bare·newopts·children 등)은
+// 가짜 SUPERLITE_SOCK 과 함께 이 셸의 진짜 SUPERLITE_SERVICE_WEB 까지 물려받는다 (ticket slcode-flow-next-tool, slcode-isolated-no-card·slcode-isolate-service-web 뒤에도 남긴다). 그 길을 보는 시험은 직접 넣는다
+for (const k of Object.keys(process.env)) if (k.startsWith('SUPERLITE_')) delete process.env[k];
 // 테스트 프로세스와 그 자식(core)의 env — 테스트가 띄운 세션이 사용자 ~/.claude/sessions 에 오르지 않게 Claude Code 등록을 끈다 (claudePeer.ts).
 // 등록을 보는 테스트는 SLCODE_CLAUDE_PEER 를 직접 정한다.
 process.env.SLCODE_CLAUDE_PEER ??= '0';

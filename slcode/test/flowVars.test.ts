@@ -58,7 +58,7 @@ nodes:
     agent: main
     max-visits: 20
     guide: lead the work
-    exits:
+    next:
       again: { to: bump }
       land: { to: land }
   bump: { run: 'echo "$VAR_parent|$VAR_count" >> seen', on: { ok: lead, fail: lead } }
@@ -68,11 +68,11 @@ nodes:
 
 test('정의: vars 는 이름 → string|number — 없으면 {}. once 칸은 없다(2026-12-03 에 지웠다, 노드로 짠다)', () => {
   assert.deepEqual(parseFlow(DEF, 'F').vars, { parent: 'string', count: 'number' });
-  assert.deepEqual(parseFlow('start: a\nnodes:\n  a: { agent: main, exits: { x: b } }\n  b: { end: true }\n', 'F').vars, {});
+  assert.deepEqual(parseFlow('start: a\nnodes:\n  a: { agent: main, next: { x: b } }\n  b: { end: true }\n', 'F').vars, {});
   const bad = (text: string, re: RegExp) => assert.throws(() => parseFlow(text, 'F'), re);
   bad('vars: { parent: text }\nstart: a\nnodes:\n  a: { end: true }\n', /vars: parent must be string or number/);
   bad('vars: { Parent: string }\nstart: a\nnodes:\n  a: { end: true }\n', /'Parent' is not a variable name/);
-  bad('start: a\nnodes:\n  a: { agent: main, once: hi, exits: { x: b } }\n  b: { end: true }\n', /unknown field 'once'/);
+  bad('start: a\nnodes:\n  a: { agent: main, once: hi, next: { x: b } }\n  b: { end: true }\n', /unknown field 'once'/);
 });
 
 function flow(def = DEF) {
@@ -86,21 +86,21 @@ function flow(def = DEF) {
 }
 
 test('정의·실행: 조건 노드 on: { yes, no } — 0 이 예, 그 밖은 아니오. 아니오는 실패가 아니라 notice·출력 끝 없이 → no (사용자 2026-12-03)', async () => {
-  const COND = `vars:\n  parent: string\nstart: valid\nnodes:\n  valid: { run: '[ -n "$VAR_parent" ]', sync: true, on: { yes: lead, no: wait } }\n  wait: { agent: main, exits: { go: lead } }\n  lead: { agent: main, exits: { done: end } }\n  end: { end: true }\n`;
+  const COND = `vars:\n  parent: string\nstart: valid\nnodes:\n  valid: { run: '[ -n "$VAR_parent" ]', sync: true, on: { yes: lead, no: wait } }\n  wait: { agent: main, next: { go: lead } }\n  lead: { agent: main, next: { done: end } }\n  end: { end: true }\n`;
   const n = parseFlow(COND, 'F').nodes.valid;
   assert.ok(n.kind === 'script' && n.cond && n.ok === 'lead' && n.fail === 'wait');
   assert.throws(() => parseFlow(COND.replace('no: wait', 'fail: wait'), 'F'), /unknown field 'fail' \(yes, no\)/);
-  assert.throws(() => parseFlow(COND.replace('yes: lead, no: wait', 'yes: lead'), 'F'), /on\.no must be text/);
+  assert.throws(() => parseFlow(COND.replace('yes: lead, no: wait', 'yes: lead'), 'F'), /only a tool's nodes may leave a target out/);
   let { f, file } = flow(COND);
-  let r = await f.start(file);
+  let r = await f.enter(file);
   assert.equal(r.view.node, 'wait');
   assert.equal(r.view.notice, undefined, '아니오는 실패 notice 가 아니다');
   assert.deepEqual(r.trail?.steps.map((s) => 'cond' in s && s.cond && s.code), [1]);
-  assert.match(trailText('F', r.trail!, r.view), /^flow F started at \[valid\]\n\[valid\] \[ -n "\$VAR_parent" \] → no in \d+s \(output: .*\)\n\[wait\] main/);
+  assert.match(trailText('F', r.trail!, r.view), /^flow F entered at \[valid\]\n\[valid\] \[ -n "\$VAR_parent" \] → no in \d+s \(output: .*\)\n\[wait\] main/);
   assert.deepEqual(f.status().view?.runs.map((x) => x.cond), [true]);
   await f.close();
   ({ f, file } = flow(COND));
-  r = await f.start(file, undefined, { parent: 'p' });
+  r = await f.enter(file, undefined, { parent: 'p' });
   assert.equal(r.view.node, 'lead');
   assert.match(trailText('F', r.trail!, r.view), /→ yes in/);
   await f.close();
@@ -108,7 +108,7 @@ test('정의·실행: 조건 노드 on: { yes, no } — 0 이 예, 그 밖은 �
 
 test('Flow: 처음 값은 "" · 0, start 의 vars 가 선언 타입으로 덮는다 — 선언하지 않은 이름·수가 아닌 글은 거절', async () => {
   const { f, file } = flow();
-  await f.start(file, undefined, { parent: 'orch0001', count: '7' });
+  await f.enter(file, undefined, { parent: 'orch0001', count: '7' });
   assert.deepEqual(f.inspect().vars, [{ name: 'parent', type: 'string', value: 'orch0001' }, { name: 'count', type: 'number', value: 7 }]);
   const def = parseFlow(DEF, 'F');
   assert.throws(() => startVars({ name: 'lead', file, def }, { who: 'x' }), refused(/flow lead has no variable 'who' \(parent, count\)/));
@@ -119,7 +119,7 @@ test('Flow: 처음 값은 "" · 0, start 의 vars 가 선언 타입으로 덮는
 
 test('Flow: var 는 식의 값 — 넣기는 그 flow 의 변수를 바꿔 저장하고 같은 값을 돌려준다. 스크립트는 VAR_<이름> 으로 읽는다', async () => {
   const { f, file, root, told } = flow();
-  await f.start(file);
+  await f.enter(file);
   assert.equal(f.var('lead:parent="claude:1234"'), 'claude:1234');
   assert.equal(f.var('lead:parent'), 'claude:1234');
   assert.equal(f.var('lead:count=lead:count+1'), 1);
@@ -129,7 +129,7 @@ test('Flow: var 는 식의 값 — 넣기는 그 flow 의 변수를 바꿔 저�
   // 저장된다 — 새 Flow 가 state.json 에서 읽는다
   const saved = JSON.parse(fs.readFileSync(path.join(root, 'flow', 'state.json'), 'utf8'));
   assert.deepEqual(saved.stack[0].vars, { parent: 'claude:1234', count: 1 });
-  await f.select('lead', 'again');
+  await f.next('lead', 'again');
   await until(() => told.length === 1);
   assert.equal(fs.readFileSync(path.join(root, 'seen'), 'utf8').trim(), 'claude:1234|1');
   await f.close();
@@ -139,7 +139,7 @@ test('Flow: var 의 거절 — 없는 flow·선언하지 않은 변수·타입 �
   const { f, file } = flow();
   assert.throws(() => f.var('lead:count'), refused(/no flow lead is running in this session \(none is running\)/));
   assert.throws(() => f.inspect(), refused(/no flow is running/));
-  await f.start(file);
+  await f.enter(file);
   assert.throws(() => f.var('lead:who'), refused(/flow lead has no variable 'who' \(lead:parent, lead:count\)/));
   assert.throws(() => f.var('lead:who=1'), refused(/no variable 'who'/));
   assert.throws(() => f.var('lead:count="a"'), refused(/lead:count is a number; the value is the text "a"/));

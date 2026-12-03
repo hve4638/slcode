@@ -28,7 +28,7 @@ import { providerMethod, PROVIDER_METHODS, type ProviderMethod } from './provide
 import { findAgent, listAgents, modelVendor, type AgentDef } from './teamAgents.js';
 import { createWorktree, mergeWorktree, openChildren, removeWorktree, syncWorktree, worktreeLoss, type Loss } from './worktree.js';
 import { summarize } from './activity.js';
-import { enterText, flowText, parseSelectArgs, whereText } from './flow.js';
+import { enterText, flowText, parseExitArgs, whereText } from './flow.js';
 import { valueText } from './flowExpr.js';
 import { isFlowPath } from './flowDef.js';
 import type { Worktree } from './worktree.js';
@@ -119,7 +119,7 @@ const HELP = `usage: slcode [옵션] | slcode <동사> ...   (<s>·<to> 는 세�
                                  cleanWithLeader: 리더가 닫힐 때 worktree 를 잃을 작업이 없으면 지운다 (endWithLeader 가 있어야, --subagent 기본 켜짐).
                                  -m 은 모델 이름 또는 anthropic:<모델>·openai:<모델>. 주지 않은 모델·effort·권한 모드는 리더를 따른다.
                                  --agent 는 .slcode/agents/<A>.md(리더 폴더에서 위로)·<상태 폴더>/agents/<A>.md 의 에이전트 정의 — 본문은 팀원의 지시문, frontmatter 의 model·effort·mode·relation·profile·flow 는 주지 않은 옵션의 기본값.
-                                 --flow: 팀원이 뜨자마자 그 flow 를 시작한다(이름은 팀원 폴더에서 flow start 처럼 찾고, 정의의 flow: 경로는 정의 파일 폴더 기준).
+                                 --flow: 팀원이 뜨자마자 그 flow 를 시작한다(이름은 팀원 폴더에서 flow enter 처럼 찾고, 정의의 flow: 경로는 정의 파일 폴더 기준).
                                  첫 메시지는 <slcode-flow-enter:<flow>> 로 감싼 첫 노드 안내와 지시. 시작하지 못하면 팀원을 띄우지 않고 종료 코드 2. --wait 와는 쓰지 않는다.
                                  --var: 그 flow 의 변수 처음 값(여러 번, 값은 글 그대로 — 수 변수면 수여야 한다).
                                  팀원에게 지시는 prompt·interrupt·respond·close <팀원> 이 리더 core 를 거쳐 간다. prompt <팀원> --wait 는 답을 기다려 출력한다
@@ -142,16 +142,20 @@ background 실행 (세션 안의 에이전트가 친다 — Claude 세션은 같
                                  Esc(중지)에는 살고 세션을 닫으면 꺼진다. 스스로 끝나면 이 세션이 <slcode-message from="bg:<id>" kind="exited"> 를 받는다
 * bg stop <id>                   프로세스 그룹에 SIGTERM, 5초 안에 끝나지 않으면 SIGKILL. 끝난 꼴을 출력한다 (메시지는 오지 않는다)
 * bg list                        이 세션의 작업 — id·상태·시작 시각·설명·명령·출력 파일
-flow 절차 (세션 안의 에이전트가 친다 — Claude 세션은 같은 일을 하는 FlowSelect 도구도 있다)
-* flow start <flow | 경로> [--var <이름>=<값>]...
+flow 절차 (세션 안의 에이전트가 친다 — Claude·Antigravity 세션은 같은 일을 하는 FlowEnter·FlowNext·FlowTool·FlowLeave·FlowStatus 도구도 있다)
+* flow enter <flow | 경로> [--var <이름>=<값>]...
                                  절차 .slcode/flows/<flow>/FLOW.yaml(폴더에서 위로, 그다음 상태 폴더의 flows/, 실린 플러그인의 flows/) 또는 그 경로의 FLOW.yaml·.yaml 을 시작한다.
                                  진행 중인 flow 가 메인 노드에서 기다리면 그 위에 쌓이고, 끝나거나 멈추면 아래 flow 가 그 노드에서 이어진다
-* flow select <flow>:<선> ['<인자 JSON>']
-                                 맨 위 flow 의 지금 에이전트 노드에서 선을 고른다. 인자는 매핑 하나 — 한 줄 JSON 낱말, 또는 낱말 없이 stdin 의 YAML
-                                 (heredoc: flow select release:commit <<'EOF' … EOF — 긴 글은 키: | 아래에 들여 쓴다). 키 뒤 ? 는 빼도 되는 인자. 곧 돌아오고, 그 길의 스크립트 노드를 core 가 실행해
+* flow next <flow>:<선> ['<인자 JSON>']
+                                 맨 위 flow 의 지금 에이전트 노드에서 next 를 고른다. 인자는 매핑 하나 — 한 줄 JSON 낱말, 또는 낱말 없이 stdin 의 YAML
+                                 (heredoc: flow next release:commit <<'EOF' … EOF — 긴 글은 키: | 아래에 들여 쓴다). 키 뒤 ? 는 빼도 되는 인자. 곧 돌아오고, 그 길의 스크립트 노드를 core 가 실행해
                                  다음 에이전트 노드나 끝에서 멈추면 결과가 메시지로 온다. 거절(맨 위가 아닌 flow, 선·인자 틀림)은 종료 코드 2
+* flow tool <flow>:<이름> ['<인자 JSON>']
+                                 맨 위 flow 의 지금 메인 노드에서 tool 을 쓴다. 그 tool 의 스크립트 노드들을 돌리고 같은 노드로 돌아와
+                                 단계마다 한 줄과 마지막 출력 끝을 보인다. 방문 수는 세지 않고, 한 번에 500단계까지. 실패하면 종료 코드 1.
+                                 5분을 넘기면 먼저 돌아오고 결과는 메시지로 온다. 인자는 next 와 같다
 * flow status                    지금 위치 — flow 와 노드, 그 노드의 방문 수·안내·나가는 선 (flow 가 없으면 쓸 수 있는 flow 목록)
-* flow stop                      맨 위 flow 를 끝낸다 (도는 스크립트는 끈다)
+* flow leave                     맨 위 flow 에서 나간다 (도는 스크립트는 끈다)
 * flow var <식>                  flow 변수(FLOW.yaml 의 vars)를 넣거나 읽고 값만 출력한다. 변수는 <flow>:<이름>, 수, "글"(큰따옴표)을 + 로 잇는다(수는 - 도).
                                  <flow>:<이름>=<식> 은 넣고 그 값을 출력한다. 예: flow var leader:count=leader:count+1 · flow var 'leader:parent="claude:이름"'
 * flow inspect [<flow>]          진행 중인 그 flow(빼면 맨 위)의 변수 — 이름·타입·값
@@ -353,50 +357,56 @@ async function bg(rest: string[]) {
     } else usage('bg run|stop|list');
   } finally { client.close(); }
 }
-/** `slcode flow start|select|status|stop` (ticket slcode-flow-core, 사용자 결정 2026-11-28; select·경로는 ticket slcode-flow-stack 2026-11-29) — 자기 세션 core 의 session.flow*. 거절(flow_refused)·틀린 인자는 종료 코드 2.
+/** `slcode flow enter|next|tool|status|leave` (옛 start|select|stop — ticket slcode-flow-next-tool 사용자 결정 2026-12-04) (ticket slcode-flow-core, 사용자 결정 2026-11-28; select·경로는 ticket slcode-flow-stack 2026-11-29) — 자기 세션 core 의 session.flow*. 거절(flow_refused)·틀린 인자는 종료 코드 2.
  *  글에는 자기 세션 id 를 준다 — 팀원 노드를 맡은 팀원은 그 노드의 guide·선을 본다 (ticket slcode-flow-team-node).
  *  status 는 진행 중인 flow 면 지금 위치(flow.whereText)를 찍는다 — 에이전트가 자리와 안내를 다시 본다 (ticket slcode-flow-self-locate, 사용자 결정 2026-12-02) */
 async function flowCmd(argv: string[]) {
   const sid = inSession();
   const [sub, ...args] = argv;
-  // start 의 --var <이름>=<값> (ticket slcode-orchestrate-role-switch) — 값은 글 그대로, 식이 아니다
-  let start: string | undefined, vars: Record<string, string> = {};
-  if (sub === 'start') {
+  // enter 의 --var <이름>=<값> (ticket slcode-orchestrate-role-switch) — 값은 글 그대로, 식이 아니다
+  let enter: string | undefined, vars: Record<string, string> = {};
+  if (sub === 'enter') {
     const pairs: string[] = [];
     for (let i = 0; i < args.length; i++) {
       const a = args[i];
-      if (a === '--var') { if (args[i + 1] === undefined) usage('flow start: --var needs <name>=<value>'); pairs.push(args[++i]); }
+      if (a === '--var') { if (args[i + 1] === undefined) usage('flow enter: --var needs <name>=<value>'); pairs.push(args[++i]); }
       else if (a.startsWith('--var=')) pairs.push(a.slice(6));
-      else if (a.startsWith('-') || start !== undefined) usage('flow start <flow | path> [--var <name>=<value>]...');
-      else start = a;
+      else if (a.startsWith('-') || enter !== undefined) usage('flow enter <flow | path> [--var <name>=<value>]...');
+      else enter = a;
     }
-    if (start === undefined) usage('flow start <flow | path> [--var <name>=<value>]...');
-    vars = varPairs(pairs, 'flow start');
+    if (enter === undefined) usage('flow enter <flow | path> [--var <name>=<value>]...');
+    vars = varPairs(pairs, 'flow enter');
   }
-  if ((sub === 'status' || sub === 'stop') && args.length) usage(`flow ${sub} takes no arguments`);
+  if ((sub === 'status' || sub === 'leave') && args.length) usage(`flow ${sub} takes no arguments`);
   if (sub === 'var' && !args.length) usage(`flow var <expression> — for example: flow var leader:count=leader:count+1, or flow var 'leader:parent="claude:name"'`);
   if (sub === 'inspect' && args.length > 1) usage('flow inspect [<flow>]');
-  let sel: ReturnType<typeof parseSelectArgs> | null = null;
+  let sel: ReturnType<typeof parseExitArgs> | null = null;
   // 인자 매핑 — 둘째 낱말이 없으면 stdin(heredoc 의 YAML, team new 의 지시와 같은 규칙) (사용자 결정 2026-12-03)
-  if (sub === 'select') { const input = args.length < 2 ? await stdinPrompt() : undefined; try { sel = parseSelectArgs(args, input); } catch (e) { usage(`flow select: ${(e as Error).message}`); } }
-  if (!['start', 'select', 'status', 'stop', 'var', 'inspect'].includes(sub)) usage(`flow start <flow | path> [--var <name>=<value>]... | select <flow>:<exit> ['<JSON arguments>' | <<'EOF' YAML arguments] | status | stop | var <expression> | inspect [<flow>]`);
+  if (sub === 'next' || sub === 'tool') { const input = args.length < 2 ? await stdinPrompt() : undefined; try { sel = parseExitArgs(sub, args, input); } catch (e) { usage(`flow ${sub}: ${(e as Error).message}`); } }
+  if (!['enter', 'next', 'tool', 'status', 'leave', 'var', 'inspect'].includes(sub)) usage(`flow enter <flow | path> [--var <name>=<value>]... | next <flow>:<name> ['<JSON arguments>' | <<'EOF' YAML arguments] | tool <flow>:<name> [arguments] | status | leave | var <expression> | inspect [<flow>]`);
   const { client } = await liveClient(sid);
   try {
     // 경로는 이 셸의 폴더 기준 — core 의 폴더(세션 폴더)와 다를 수 있다
-    if (sub === 'start') { const r = await client.request('session.flowStart', { id: sid, flow: isFlowPath(start!) ? path.resolve(start!) : start!, ...(Object.keys(vars).length ? { vars } : {}) }); console.log(enterText(r.view.flow, flowText(r, sid))); }
+    if (sub === 'enter') { const r = await client.request('session.flowEnter', { id: sid, flow: isFlowPath(enter!) ? path.resolve(enter!) : enter!, ...(Object.keys(vars).length ? { vars } : {}) }); console.log(enterText(r.view.flow, flowText(r, sid))); }
     // 값만 한 줄 — 스크립트가 $(slcode flow var …) 로 받는다. 셸이 나눈 낱말은 공백 하나로 잇는다
     else if (sub === 'var') console.log(valueText((await client.request('session.flowVar', { id: sid, expr: args.join(' ') })).value));
     else if (sub === 'inspect') {
       const r = await client.request('session.flowInspect', { id: sid, ...(args[0] !== undefined ? { flow: args[0] } : {}) });
       console.log(r.vars.length ? r.vars.map((v) => `${r.flow}:${v.name}: ${v.type} = ${typeof v.value === 'string' ? JSON.stringify(v.value) : v.value}`).join('\n') : `flow ${r.flow} has no vars.`);
     }
-    else if (sub === 'select') console.log(flowText(await client.request('session.flowSelect', { id: sid, ...sel! }), sid));
-    else if (sub === 'stop') console.log(flowText(await client.request('session.flowStop', { id: sid })) || 'no flow is running.');
+    else if (sub === 'next') console.log(flowText(await client.request('session.flowNext', { id: sid, ...sel! }), sid));
+    else if (sub === 'tool') {
+      // tool 이 실패하면 종료 코드 1 — 에이전트의 셸 도구에서 실패로 보인다 (ticket slcode-flow-next-tool)
+      const r = await client.request('session.flowTool', { id: sid, flow: sel!.flow, tool: sel!.exit, args: sel!.args });
+      console.log(flowText(r, sid));
+      if (r.call && !r.call.ok) process.exitCode = 1;
+    }
+    else if (sub === 'leave') console.log(flowText(await client.request('session.flowLeave', { id: sid })) || 'no flow is running.');
     else {
       const { view, flows } = await client.request('session.flowStatus', { id: sid });
       const going = view && (view.state === 'waiting' || view.state === 'running' || view.state === 'blocked');
       const list = flows.length ? flows.map((f) => `  ${f.name}  ${f.error ? `(error: ${f.error})` : f.description || '-'}  ${f.plugin ? `plugin ${f.plugin}` : f.file}`).join('\n') : '  (none — add .slcode/flows/<name>/FLOW.yaml)';
-      console.log(going ? whereText(view, sid) : `${view ? flowText({ view }, sid) : 'no flow is running.'}\nFlows (slcode flow start <name>):\n${list}`);
+      console.log(going ? whereText(view, sid) : `${view ? flowText({ view }, sid) : 'no flow is running.'}\nFlows (slcode flow enter <name>):\n${list}`);
     }
   } catch (e) {
     if (!(e instanceof CoreError) || e.code !== ERR.flowRefused) throw e;
@@ -461,7 +471,7 @@ async function teamNew(args: string[]): Promise<void> {
     }));
   } catch (e) {
     client.close(); if (wt) try { removeWorktree(wt, true); } catch {}
-    // flow 를 시작하지 못했다 — 팀원은 뜨지 않았다. flow start 와 같은 거절 (사용자 2026-11-30)
+    // flow 를 시작하지 못했다 — 팀원은 뜨지 않았다. flow enter 와 같은 거절 (사용자 2026-11-30)
     if (e instanceof CoreError && e.code === ERR.flowRefused) { console.error(e.message); process.exit(2); }
     err((e as Error).message); process.exit(1);
   }

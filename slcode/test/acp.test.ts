@@ -83,7 +83,7 @@ test('acp: initialize→session/new(지시·slcode MCP), 도구·승인·turn.en
     assert.equal(nw.mcpServers[0].name, 'slcode');
     assert.ok(nw.mcpServers[0].env.some((e: any) => e.name === 'SLCODE_SESSION_ID' && e.value === id));
     const mcp = await until(() => lines(agyLog).find((x) => x.mcp === 'slcode'), 'mcpMain tools/list');
-    assert.deepEqual(mcp.tools, ['Subagent', 'ContinueSubagent', 'BackgroundRun', 'BackgroundStop', 'FlowSelect']); assert.equal(mcp.schema, 'object');
+    assert.deepEqual(mcp.tools, ['Subagent', 'ContinueSubagent', 'BackgroundRun', 'BackgroundStop', 'FlowEnter', 'FlowNext', 'FlowTool', 'FlowLeave', 'FlowStatus']); assert.equal(mcp.schema, 'object');
 
     // 승인 요청 모드 — 명령 승인 카드, 허락하면 결과 줄(앞의 Created At 줄을 뗀다)
     let evs = await turn(c, id, 'hello', () => ({ decision: 'allow' }));
@@ -136,10 +136,10 @@ test('acp: initialize→session/new(지시·slcode MCP), 도구·승인·turn.en
     assert.equal(q.name, 'AskUserQuestion'); assert.deepEqual(q.input.questions[0].options.map((o: any) => o.label), ['Red', 'Blue']);
     assert.ok(evs.some((e) => e.kind === 'text.delta' && e.text === 'picked=b'));
 
-    // 묻지 않는 slcode 도구(FlowSelect)는 승인 요청 모드에서도 slcode 가 허락한다
+    // 묻지 않는 slcode 도구(FlowNext)는 승인 요청 모드에서도 slcode 가 허락한다
     evs = await turn(c, id, 'slcodetool');
     assert.ok(!evs.some((e) => e.kind === 'approval.requested')); assert.ok(evs.some((e) => e.kind === 'text.delta' && e.text === 'decision=allow'));
-    assert.equal(evs.find((e) => e.kind === 'tool.start').name, 'mcp:slcode/FlowSelect');
+    assert.equal(evs.find((e) => e.kind === 'tool.start').name, 'mcp:slcode/FlowNext');
 
     // 자동 승인 = agy 자체 auto 모드, 전체 액세스 = default + slcode 가 모두 허락
     await c.request('session.setMode', { id, mode: 'auto' });
