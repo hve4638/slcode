@@ -1700,8 +1700,8 @@ export function mountAgentFront(root, transport, opts = {}) {
   }
 
   // ---- 입력창 위 알약 (ticket slcode-sidebar-revamp, 사용자 2026-11-25 — Paseo 의 "● 4 working" 을 참고한 후보 C).
-  // "세션 N ▾" 은 늘 보이고 누르면 이 화면이 갈 수 있는 세션 목록(전엔 헤더의 가족 메뉴), "N 실행 중" 은 벤더 서브에이전트(tasks)·작업 중인 팀원·background 가 있을 때만이고
-  // 누르면 에이전트와 background 를 나눈 목록. 목록은 알약 위로 열리고, 행 아이콘은 벤더 로고 + 오른쪽 아래 상태 점. 사이드바가 열려 있어도 보인다
+  // "세션 N ▾" 은 늘 보이고 누르면 이 화면이 갈 수 있는 세션 목록(전엔 헤더의 가족 메뉴), 작업 중인 팀원이 있으면 점이 파랗게 맥동한다. "N 실행 중" 은 벤더 서브에이전트(tasks)·background 가 있을 때만이고
+  // 누르면 에이전트와 background 를 나눈 목록. 팀원 세션은 세지 않는다 — '세션 N' 목록에서 본다 (ticket slcode-small-fixes-1204-2, 사용자 2026-12-04). 목록은 알약 위로 열리고, 행 아이콘은 벤더 로고 + 오른쪽 아래 상태 점. 사이드바가 열려 있어도 보인다
   const workingKids = () => kids.filter((k) => k.state && k.state !== 'idle' && k.state !== 'exited');
   const goTask = (card) => { closePop(); card.open = true; card.scrollIntoView({ block: 'center' }); };
   let popOpen = null; // 'fam' | 'run' | null
@@ -1742,7 +1742,7 @@ export function mountAgentFront(root, transport, opts = {}) {
       [name, ev.startedAt ? ago(ev.startedAt) : null, ev.description && cmd && cmd !== ev.description ? h('code', { class: 'cmd', title: cmd }, cmd) : null].filter(Boolean).flatMap((x, i) => (i ? [' · ', x] : [x])));
   };
   function paintWk() {
-    const mates = workingKids(), bg = bgRunning(), n = tasks.size + mates.length + bg.length;
+    const mates = workingKids(), bg = bgRunning(), n = tasks.size + bg.length;
     const all = [...tasks.values()], shells = all.filter(isShell), agentTasks = all.filter((t) => !isShell(t));
     if (popOpen === 'run' && !n) popOpen = null;
     // 펼친 동안만 2초마다 background 목록을 다시 받는다 — 지난 시간·출력 크기 (생기고 끝나는 것은 session.bg 로 온다)
@@ -1764,7 +1764,7 @@ export function mountAgentFront(root, transport, opts = {}) {
     let pop = null;
     if (popOpen === 'fam') pop = [famRow(sessions.find((s) => s.id === current) ?? { id: current, title: info?.title, live: true }), ...sessions.filter((s) => s.id !== current).map(famRow)];
     else if (popOpen === 'run') {
-      const agents = [...agentTasks.map(taskRow), ...mates.map((k) => famRow(sessions.find((s) => s.id === k.id) ?? { id: k.id, title: k.title, parent: { kind: 'child' }, live: true }))];
+      const agents = agentTasks.map(taskRow);
       const back = [...shells.map(shellRow), ...bg.map(bgRow)];
       pop = [agents.length ? h('div', { class: 'gh' }, `에이전트 ${agents.length}`) : null, ...agents, back.length ? h('div', { class: 'gh' }, `background ${back.length}`) : null, ...back];
     } else if (popOpen === 'flow') pop = flowPop(fv, sessions);
@@ -1776,7 +1776,7 @@ export function mountAgentFront(root, transport, opts = {}) {
     for (const c of [...wk.children]) if (c !== term.el) c.remove();
     wk.prepend(...[
       up ? famGo(up, 'pl back', icon('chevron'), h('span', { class: 'nm' }, famName(up))) : null,
-      alone ? null : pill('fam', 'calm fam-chip', h('span', { class: 'rd' }), `세션 ${sessions.length} ▾`),
+      alone ? null : pill('fam', `${mates.length ? 'busy' : 'calm'} fam-chip`, h('span', { class: 'rd' }), `세션 ${sessions.length} ▾`),
       n ? pill('run', 'busy', h('span', { class: 'rd' }), `${n} 실행 중`) : null,
       pop ? h('div', { class: `pop${popOpen === 'flow' ? ' fpop' : ''}` }, ...pop) : null].filter(Boolean));
     if (!term.el.parentNode) wk.append(term.el);
@@ -2405,7 +2405,11 @@ export function mountAgentFront(root, transport, opts = {}) {
   const viewImg = h('img', { alt: '' });
   let viewing = null;
   const viewer = h('dialog', { class: 'imgview' }, h('div', { class: 'bar' }, iconBtn('download', '다운로드', () => viewing && download(viewing)), iconBtn('x', '닫기', () => viewer.close())), viewImg);
-  closeOnBackdrop(viewer); // 이미지 밖(배경)을 누르면 닫는다, Esc 는 dialog 가
+  // 이미지 밖(여백)을 누르면 닫는다, Esc 는 dialog 가. 이 dialog 는 화면 전체라 사각형 밖을 보는 closeOnBackdrop 으로는 닫히지 않았다 (ticket slcode-small-fixes-1204-2).
+  // 누른 곳과 뗀 곳이 둘 다 여백일 때만 — 이미지에서 끌다 여백에서 떼면 닫지 않는다
+  let downOnBg = false;
+  viewer.addEventListener('pointerdown', (e) => { downOnBg = e.target === viewer; });
+  viewer.addEventListener('click', (e) => { if (downOnBg && e.target === viewer) viewer.close(); });
   el.append(viewer);
   el.addEventListener('click', (e) => {
     const a = e.target.closest?.('a[data-open]');

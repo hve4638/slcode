@@ -660,7 +660,7 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .acf .chips:empty { display: none; }
 .acf .chip { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 3px 8px; border: 1px solid var(--acf-line); border-radius: 8px; background: var(--acf-soft); max-width: 260px; }
-.acf .chip img { height: 40px; border-radius: 4px; }
+.acf .chip img { height: 40px; max-width: 120px; object-fit: cover; object-position: left; border-radius: 4px; } /* 가로로 긴 이미지가 칩 밖으로 나가 옆 칩과 겹쳤다 — 왼쪽 끝을 잘라 보인다 (ticket slcode-small-fixes-1204-2, 사용자 2026-12-04) */
 .acf .chip a { cursor: pointer; color: var(--acf-muted); }
 .acf .chip a svg.gi { width: 12px; height: 12px; }
 .acf .user .chips { margin-bottom: 6px; }
@@ -1495,7 +1495,8 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .below > .wk { position: relative; max-width: 780px; width: calc(100% - 32px); margin: 0 auto 8px; display: flex; gap: 6px; min-width: 0; }
 .acf .wk .pl { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 12px 0 10px; border-radius: 999px; border: 1px solid var(--acf-line); background: var(--acf-panel); color: var(--acf-muted); font-size: 13px; white-space: nowrap; }
 .acf .wk .pl:hover, .acf .wk .pl.open { background: var(--acf-soft); color: var(--acf-fg); }
-.acf .wk .pl .rd { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid currentColor; display: grid; place-items: center; }
+/* 고리는 border 대신 안쪽 그림자 — border 굵기는 기기 픽셀로 반올림되고 가운데 점은 그렇지 않아 배율 1.25·1.5 에서 점이 왼쪽 위로 밀렸다 (ticket slcode-small-fixes-1204-2) */
+.acf .wk .pl .rd { width: 12px; height: 12px; border-radius: 50%; box-shadow: inset 0 0 0 1.25px currentColor; display: grid; place-items: center; }
 .acf .wk .pl .rd::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .acf .wk .pl.calm .rd::after { background: transparent; }
 .acf .wk .pl.busy .rd { color: var(--acf-accent); }
