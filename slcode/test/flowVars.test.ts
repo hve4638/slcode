@@ -56,7 +56,6 @@ start: lead
 nodes:
   lead:
     agent: main
-    max-visits: 20
     guide: lead the work
     next:
       again: { to: bump }

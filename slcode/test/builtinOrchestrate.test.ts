@@ -18,8 +18,8 @@ const flowFile = (name: string) => path.join(BUILTIN, 'orchestrate', 'main', 'fl
 test('내장 orchestrate: 이름이 맞는 manifest 로 실리고 orchestrator·leader·worker flow 정의가 검사를 통과한다', () => {
   assert.ok(builtinPlugins(BUILTIN).some((b) => b.name === 'orchestrate'));
   const nodes = (name: string) => Object.keys(parseFlow(fs.readFileSync(flowFile(name), 'utf8'), flowFile(name)).nodes).sort();
-  assert.deepEqual(nodes('orchestrator'), ['end', 'orchestrate', 'start-leader', 'start-worker']);
-  assert.deepEqual(nodes('leader'), ['abandon', 'end', 'fix', 'land', 'lead', 'merge', 'start-worker', 'sync', 'valid', 'wait']);
+  assert.deepEqual(nodes('orchestrator'), ['end', 'list-team', 'orchestrate', 'start-leader', 'start-worker']);
+  assert.deepEqual(nodes('leader'), ['abandon', 'end', 'fix', 'land', 'lead', 'list-team', 'merge', 'start-worker', 'sync', 'valid', 'wait']);
   assert.deepEqual(nodes('worker'), ['abandon', 'end', 'land', 'merge', 'sync', 'work']);
   // 세션 지시의 flow 목록에는 orchestrator 만 — leader·worker 는 팀원으로 띄울 때 쓴다 (사용자 2026-12-01)
   const hidden = (name: string) => parseFlow(fs.readFileSync(flowFile(name), 'utf8'), flowFile(name)).hidden;
@@ -115,7 +115,7 @@ test('leader: 처음 구성 — parent 가 있으면 valid 를 지나 lead, 없�
   await f.close();
 });
 
-test('팀원 띄우기는 tool 로: orchestrator 의 leader·worker, leader 의 worker tool 은 --flow 와 --var parent=<자기 id> 를 붙여 team new 를 부르고 일하던 노드로 돌아온다 — 결과는 tool 의 답으로, 방문 수는 그대로 (ticket slcode-flow-next-tool)', async () => {
+test('팀원 띄우기는 tool 로: orchestrator 의 leader·worker, leader 의 worker tool 은 --flow 와 --var parent=<자기 id> 를 붙여 team new 를 부르고 일하던 노드로 돌아온다 — 결과는 tool 의 답으로 (ticket slcode-flow-next-tool)', async () => {
   for (const [name, exit, flow, back] of [['orchestrator', 'leader', 'leader', 'orchestrate'], ['orchestrator', 'worker', 'worker', 'orchestrate'], ['leader', 'worker', 'worker', 'lead']]) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'slcode-orch-'));
     const bin = path.join(root, 'bin'), calls = path.join(root, 'calls');
@@ -126,20 +126,24 @@ test('팀원 띄우기는 tool 로: orchestrator 의 leader·worker, leader 의 
     const noTeam: FlowTeam = { start: async () => { throw new Error('no teammates'); }, close: async () => {} };
     const f = new Flow({ dir: path.join(root, 'flow'), cwd: root, stateDir: path.join(root, 'state'), env, log: () => {}, team: noTeam, plugins: () => [], tell: (_from, text) => { told.push(text); } });
     await f.enter(flowFile(name), undefined, name === 'leader' ? { parent: 'orch0001' } : {});
-    const visits = { ...f.status().view!.visits };
     const r = await f.tool(name, exit, { name: 'NX', instructions: "do it's job" });
     assert.equal(r.call?.steps.length, 1, `${name}:${exit}`);
     assert.equal(r.call?.ok, true, `${name}:${exit}`);
-    assert.deepEqual(f.status().view!.visits, visits, `${name}:${exit} 방문 수를 세지 않는다`);
     assert.deepEqual(told, [], `${name}:${exit} 메시지는 오지 않는다`);
-    assert.deepEqual(fs.readFileSync(calls, 'utf8').trim().split('\n'), [`team|new|--flow|${flow}|--var|parent=self1234|-n|NX|--|do it's job|`], `${name}:${exit}`);
+    assert.deepEqual(fs.readFileSync(calls, 'utf8').trim().split('\n'), [`orchestrate|new|${flow}|-n|NX|--|do it's job|`], `${name}:${exit}`);
     assert.equal(f.status().view?.node, back, `${name}:${exit}`);
+    // team tool — 팀원 목록을 보이고 일하던 노드로 돌아온다 (ticket slcode-orchestrate-rules)
+    fs.writeFileSync(calls, '');
+    const l = await f.tool(name, 'team', {});
+    assert.equal(l.call?.ok, true, `${name}:team`);
+    assert.deepEqual(fs.readFileSync(calls, 'utf8').trim().split('\n'), ['team|list|'], `${name}:team`);
+    assert.equal(f.status().view?.node, back, `${name}:team`);
     await f.close();
   }
 });
 
-test('같은 노드로 돌아오는 팀원 띄우기·sync·merge 는 tool, 끝으로 가는 land·abandon·finish 는 next — tool 은 방문 수를 세지 않아 오래 사는 세션이 한도에 막히지 않는다 (ticket slcode-flow-next-tool, 사용자 2026-12-04)', () => {
-  for (const [name, main, tools, next] of [['orchestrator', 'orchestrate', ['leader', 'worker'], ['finish']], ['leader', 'lead', ['worker', 'sync', 'merge'], ['land', 'abandon']], ['worker', 'work', ['sync', 'merge'], ['land', 'abandon']]] as const) {
+test('같은 노드로 돌아오는 팀원 띄우기·sync·merge 는 tool, 끝으로 가는 land·abandon·finish 는 next (ticket slcode-flow-next-tool, 사용자 2026-12-04)', () => {
+  for (const [name, main, tools, next] of [['orchestrator', 'orchestrate', ['leader', 'worker', 'team'], ['finish']], ['leader', 'lead', ['worker', 'team', 'sync', 'merge'], ['land', 'abandon']], ['worker', 'work', ['sync', 'merge'], ['land', 'abandon']]] as const) {
     const n = parseFlow(fs.readFileSync(flowFile(name), 'utf8'), flowFile(name)).nodes[main];
     assert.ok(n.kind === 'agent');
     assert.deepEqual([n.tool.map((e) => e.name), n.next.map((e) => e.name)], [tools, next], name);
@@ -151,13 +155,13 @@ const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t',
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, ...args], { env: GIT_ENV, encoding: 'utf8' }).trim();
 
 /** 가짜 slcode(부른 인자를 | 로 이어 한 줄씩 적는다)를 PATH 앞에 두고 cwd 에서 flow 를 띄운다. fail 에 맞는 첫 인자면 그 slcode 호출이 실패한다.
- *  team merge-worktree 는 진짜처럼 결과 줄(merged)을 낸다 — merge 선이 그 줄을 보고 부모에게 알린다 */
+ *  orchestrate merge 는 진짜처럼 결과 줄(merged)을 낸다 — merge 선이 그 줄을 보고 부모에게 알린다 */
 const MERGED = 'merged feat-x into main as 1a2b3c4d (test)';
 async function scriptRun(name: string, vars: Record<string, string>, cwd?: string, fail?: string, merged = MERGED) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'slcode-orch-'));
   const bin = path.join(root, 'bin'), calls = path.join(root, 'calls');
   fs.mkdirSync(bin);
-  fs.writeFileSync(path.join(bin, 'slcode'), `#!/bin/sh\nfor a in "$@"; do printf '%s|' "$a" >> ${calls}; done\necho >> ${calls}\n${fail ? `case "$*" in ${fail}*) echo "refused: $*" >&2; exit 1;; esac\n` : ''}case "$*" in "team merge-worktree"*) printf '%s\\n' '${merged}';; esac\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'slcode'), `#!/bin/sh\nfor a in "$@"; do printf '%s|' "$a" >> ${calls}; done\necho >> ${calls}\n${fail ? `case "$*" in ${fail}*) echo "refused: $*" >&2; exit 1;; esac\n` : ''}case "$*" in "orchestrate merge"*) printf '%s\\n' '${merged}';; esac\n`, { mode: 0o755 });
   const env: NodeJS.ProcessEnv = { ...GIT_ENV, PATH: `${bin}:${process.env.PATH}`, SLCODE_SESSION_ID: 'self1234', SLCODE_SELF_END: '1' };
   const told: string[] = [];
   const noTeam: FlowTeam = { start: async () => { throw new Error('no teammates'); }, close: async () => {} };
@@ -192,11 +196,11 @@ test('등록 tool 의 dir·wt: dir 은 없으면 만들고 --cwd 로, wt 는 --w
     const dir = path.join(r.root, 'new', 'place');
     await r.f.tool(name, exit, { name: 'NX', instructions: 'go', dir });
     assert.ok(fs.statSync(dir).isDirectory(), `${name}:${exit} dir 을 만든다`);
-    assert.deepEqual(r.calls(), [`team|new|--flow|${flow}|--var|parent=self1234|--cwd|${dir}|-n|NX|--|go|`], `${name}:${exit}`);
+    assert.deepEqual(r.calls(), [`orchestrate|new|${flow}|--cwd|${dir}|-n|NX|--|go|`], `${name}:${exit}`);
     await r.f.close();
     r = await scriptRun(name, vars);
     await r.f.tool(name, exit, { name: 'NX', instructions: 'go', wt: 'true' });
-    assert.deepEqual(r.calls(), [`team|new|--flow|${flow}|--var|parent=self1234|--worktree|--var|wt=true|-n|NX|--|go|`], `${name}:${exit}`);
+    assert.deepEqual(r.calls(), [`orchestrate|new|${flow}|--worktree|-n|NX|--|go|`], `${name}:${exit}`);
     await r.f.close();
     r = await scriptRun(name, vars);
     const both = await r.f.tool(name, exit, { name: 'NX', instructions: 'go', dir, wt: 'true' });
@@ -224,12 +228,12 @@ test('worktree 가 아닌 팀원: sync·merge 는 할 것이 없다고만 하고
 });
 
 test('worktree 팀원의 land: 합치고(worker squash, leader no-ff) → 보고 → worktree 정리 → 닫기. 커밋하지 않은 변경이나 이 브랜치에서 갈라진 브랜치가 있으면 아무것도 하지 않고 일하던 노드로', async () => {
-  for (const [name, mode, node] of [['worker', '--squash', 'work'], ['leader', '--no-ff', 'lead']]) {
+  for (const [name, node] of [['worker', 'work'], ['leader', 'lead']]) {
     const { work, wt } = repoWithWorktree();
     let r = await scriptRun(name, { parent: 'p1', wt: 'true' }, wt);
     await r.f.next(name, 'land', { summary: 'done', message: 'feat: x' });
     await r.settle();
-    assert.deepEqual(r.calls(), [`team|merge-worktree|--self|${mode}|--|feat: x|`, 'mail|p1|landed: done|', 'team|clean-worktree|--self|', 'close|self1234|'], name);
+    assert.deepEqual(r.calls(), [`orchestrate|merge|${name}|--|feat: x|`, 'mail|p1|landed: done|', 'team|clean-worktree|--self|', 'close|self1234|'], name);
     await r.f.close();
     // 커밋하지 않은 변경
     fs.writeFileSync(path.join(wt, 'wip.txt'), 'x\n');
@@ -252,24 +256,27 @@ test('worktree 팀원의 land: 합치고(worker squash, leader no-ff) → 보고
     await r.f.close();
     // 합치기가 거절되면 보고하지 않는다
     git(work, 'branch', '-D', 'kid');
-    r = await scriptRun(name, { parent: 'p1', wt: 'true' }, wt, 'team merge-worktree');
+    r = await scriptRun(name, { parent: 'p1', wt: 'true' }, wt, 'orchestrate merge');
     await r.f.next(name, 'land', { summary: 'done', message: 'm' });
     back = await r.failed();
     assert.equal(back.node, node);
-    assert.deepEqual(r.calls(), [`team|merge-worktree|--self|${mode}|--|m|`], name);
+    assert.deepEqual(r.calls(), [`orchestrate|merge|${name}|--|m|`], name);
     await r.f.close();
   }
 });
 
 test('worktree 팀원의 sync·merge 는 자기 worktree 명령을 부르고, merge 는 합친 결과와 커밋 제목을 부모에게 알린다. abandon 은 key 를 넘겨 정리한다 — 정리가 거절되면(잃을 작업) 보고하지 않고 일하던 노드로', async () => {
-  for (const [name, mode, node] of [['worker', '--squash', 'work'], ['leader', '--no-ff', 'lead']]) {
+  for (const [name, node] of [['worker', 'work'], ['leader', 'lead']]) {
     const { wt } = repoWithWorktree();
     let r = await scriptRun(name, { parent: 'p1', wt: 'true' }, wt);
     await r.f.tool(name, 'sync', {});
     await r.f.tool(name, 'merge', { message: 'part one\n\n<reason>\nwhy\n</reason>' });
-    assert.deepEqual(r.calls().slice(0, 2), ['team|sync-worktree|--self|', `team|merge-worktree|--self|${mode}|--|part one`], name);
+    assert.deepEqual(r.calls().slice(0, 2), ['team|sync-worktree|--self|', `orchestrate|merge|${name}|--|part one`], name);
     // 여러 줄 메시지는 첫 줄(제목)만 알린다
     assert.equal(r.calls().at(-1), `mail|p1|${MERGED}: part one|`, name);
+    // report 를 주면 결과 줄 아래에 붙여 보낸다 — 완료 보고를 따로 보내지 않아도 된다 (ticket slcode-orchestrate-rules)
+    await r.f.tool(name, 'merge', { message: 'part two', report: 'changed: x\nleft: y' });
+    assert.deepEqual(r.calls().slice(-3), [`mail|p1|${MERGED}: part two`, "changed: x", "left: y|"], name);
     const before = r.calls().length;
     await r.f.next(name, 'abandon', { reason: 'wrong', key: 'a1b2c' });
     await r.settle();
@@ -286,9 +293,9 @@ test('worktree 팀원의 sync·merge 는 자기 worktree 명령을 부르고, me
 });
 
 test('merge 의 보고: 합칠 것이 없었으면 알리지 않고, parent 가 비었으면 보내지 않고, 보고가 실패해도 합친 것은 그대로라 일하던 노드로 돌아가 글만 남긴다. 합치기가 거절되면 알리지 않는다', async () => {
-  for (const [name, mode, node] of [['worker', '--squash', 'work'], ['leader', '--no-ff', 'lead']]) {
+  for (const [name, node] of [['worker', 'work'], ['leader', 'lead']]) {
     const { wt } = repoWithWorktree();
-    const merge = `team|merge-worktree|--self|${mode}|--|m|`;
+    const merge = `orchestrate|merge|${name}|--|m|`;
     // 합칠 것이 없다
     let r = await scriptRun(name, { parent: 'p1', wt: 'true' }, wt, undefined, 'nothing to merge: feat-x adds no changes to main');
     assert.equal((await r.f.tool(name, 'merge', { message: 'm' })).view.node, node);
@@ -302,7 +309,7 @@ test('merge 의 보고: 합칠 것이 없었으면 알리지 않고, parent 가 
     assert.match(r.output(), /merged, but could not tell p1/);
     await r.f.close();
     // 합치기가 거절된다
-    r = await scriptRun(name, { parent: 'p1', wt: 'true' }, wt, 'team merge-worktree');
+    r = await scriptRun(name, { parent: 'p1', wt: 'true' }, wt, 'orchestrate merge');
     assert.equal((await r.f.tool(name, 'merge', { message: 'm' })).view.node, node);
     assert.deepEqual(r.calls(), [merge], name);
     await r.f.close();
@@ -311,7 +318,7 @@ test('merge 의 보고: 합칠 것이 없었으면 알리지 않고, parent 가 
   const { wt } = repoWithWorktree();
   const r = await scriptRun('worker', { wt: 'true' }, wt);
   await r.f.tool('worker', 'merge', { message: 'm' });
-  assert.deepEqual(r.calls(), ['team|merge-worktree|--self|--squash|--|m|']);
+  assert.deepEqual(r.calls(), ['orchestrate|merge|worker|--|m|']);
   assert.match(r.output(), /no parent set, so nobody was told/);
   await r.f.close();
 });

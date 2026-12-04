@@ -1138,9 +1138,9 @@ export function mountAgentFront(root, transport, opts = {}) {
     let m;
     if (FLOW_HEAD.test(inner.split('\n')[0])) return flowDone(inner, live); // 처음 노드가 동기 노드였다
     if ((m = /^flow \S+ entered at \[(\S+)\]\. slcode runs/.exec(inner))) return { flow: name, from: m[1], steps: [] };
-    if (!(m = /^\[(\S+)\] (?:main|teammate) · visit /.exec(inner))) return null;
+    if (!(m = /^\[(\S+)\] (?:main|teammate)(?:\n|$)/.exec(inner))) return null;
     const f = parseFlowMail(`flow ${name} entered at [${m[1]}]\n${inner}`), v = flowView;
-    if (f && live && v?.flow === name && v.node === m[1] && v.state === 'waiting') f.halt = { kind: 'node', node: v.node, visit: `${v.visits[v.node] ?? 0}/${v.maxVisits[v.node]}`, guide: v.guide };
+    if (f && live && v?.flow === name && v.node === m[1] && v.state === 'waiting') f.halt = { kind: 'node', node: v.node, guide: v.guide };
     return f;
   }
   /** 동기 노드만 지나 멈춘 결과 — 메시지와 같은 꼴(src/flow.ts trailText)이 도구 결과로 왔다 (ticket slcode-builtin-orchestrate, 사용자 결정 2026-12-01).
@@ -1149,7 +1149,7 @@ export function mountAgentFront(root, transport, opts = {}) {
     const f = parseFlowMail(text), v = flowView;
     if (!f || !live || v?.flow !== f.flow || v.trail?.from !== f.from) return f;
     f.steps = trailSteps(v.trail);
-    if (v.state === 'waiting' && v.kind === 'agent') f.halt = { kind: 'node', node: v.node, visit: `${v.visits[v.node] ?? 0}/${v.maxVisits[v.node]}`, guide: v.guide };
+    if (v.state === 'waiting' && v.kind === 'agent') f.halt = { kind: 'node', node: v.node, guide: v.guide };
     return f;
   }
   // 인자는 JSON 한 줄 (src/flow.ts argText, 사용자 결정 2026-12-03) — 읽지 못하면 없는 것으로
@@ -1195,10 +1195,10 @@ export function mountAgentFront(root, transport, opts = {}) {
   }
   /** 멈춘 곳 — src/flow.ts flowText 의 꼴. 바깥 flow 가 기다린다는 꼬리 줄은 뺀다 */
   function flowHalt(lines) {
-    const rest = lines.filter((l) => !FLOW_OUTER.test(l)), now = /^\[(\S+)\] (main|teammate) · visit (\d+)\/(\d+)$/.exec(rest[0] ?? '');
+    const rest = lines.filter((l) => !FLOW_OUTER.test(l)), now = /^\[(\S+)\] (main|teammate)$/.exec(rest[0] ?? '');
     if (now) {
       const x = rest.findIndex((l) => /^(Next|Tools) \(.*\):$/.test(l));
-      return { kind: 'node', node: now[1], visit: `${now[3]}/${now[4]}`, guide: rest.slice(1, x < 0 ? undefined : x).join('\n') };
+      return { kind: 'node', node: now[1], guide: rest.slice(1, x < 0 ? undefined : x).join('\n') };
     }
     if (/^\[\S+\] flow \S+ ended\.$/.test(rest[0] ?? '')) return { kind: 'ended' };
     return { kind: 'other', text: rest.join('\n').replace(/^\[\S+\] blocked: /, '') };
@@ -1214,8 +1214,6 @@ export function mountAgentFront(root, transport, opts = {}) {
   }
   /** 막힌 까닭 — 에이전트용 영어 글을 알약 목록(flowNow)과 같은 말로. 모르는 꼴이면 '사용자에게 알려라' 꼬리만 떼고 그대로 */
   function blockedText(t) {
-    const m = /^(\S+) reached its visit limit \((\d+)\)/.exec(t);
-    if (m) return `${m[1]} 을 상한(${m[2]}번)까지 돌아 더 가지 않습니다`;
     const mate = /^could not start the teammate of (\S+): (.*?) Tell the user/.exec(t);
     if (mate) return `${mate[1]} 의 팀원을 띄우지 못했습니다: ${mate[2]}`;
     return t.replace(/ Tell the user; only slcode flow leave ends this flow\.$/, '');
@@ -1237,15 +1235,14 @@ export function mountAgentFront(root, transport, opts = {}) {
       if (f.live) rows.push(flowLiveRow(f.live));
       const x = f.halt;
       const now = !x ? null : x.kind === 'node'
-        ? h('div', { class: 'fnow' }, h('div', { class: 'lbl' }, h('span', { class: 'dot' }), '지금 ', h('b', {}, x.node), ` · ${x.visit}번째`),
+        ? h('div', { class: 'fnow' }, h('div', { class: 'lbl' }, h('span', { class: 'dot' }), '지금 ', h('b', {}, x.node)),
           x.guide ? h('div', { class: 'guide' }, x.guide) : null)
         : x.kind === 'ended' ? h('div', { class: 'fnow' }, h('div', { class: 'lbl ok' }, icon('circleCheck'), `flow ${f.flow} 가 끝났습니다`))
         : x.kind === 'stopped' ? h('div', { class: 'fnow' }, h('div', { class: 'lbl' }, icon('circleStop'), `flow ${f.flow} 를 ${x.node} 에서 중지했습니다`))
         : h('div', { class: 'fnow' }, h('div', { class: 'lbl warn' }, icon('triangleAlert'), '멈춤'), h('div', { class: 'guide' }, blockedText(x.text)));
       // 맨 위가 끝나거나 멈춰 돌아온 바깥 flow — 이 카드 안에 그 노드의 안내 (ticket slcode-flow-stack, 사용자 2026-11-29 후보 B)
       const bk = f.back;
-      const backEl = !bk ? null : h('div', { class: 'fnow fback' }, h('div', { class: 'lbl' }, icon('flow'), h('b', {}, bk.flow), ' 의 ', h('b', {}, bk.node), ' 로 돌아왔습니다',
-          bk.halt.kind === 'node' ? ` · ${bk.halt.visit}번째` : ''),
+      const backEl = !bk ? null : h('div', { class: 'fnow fback' }, h('div', { class: 'lbl' }, icon('flow'), h('b', {}, bk.flow), ' 의 ', h('b', {}, bk.node), ' 로 돌아왔습니다'),
         bk.halt.kind === 'node' && bk.halt.guide ? h('div', { class: 'guide' }, bk.halt.guide) : null);
       const mark = !x ? (f.live ? h('span', { class: 'mk' }, h('span', { class: 'rd' })) : null)
         : x.kind === 'stopped' ? h('span', { class: 'mk', title: '중지됨' }, icon('circleStop'))
@@ -2068,8 +2065,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   // 메인 노드는 이 세션 행과 진행 중·대기, 멈춤은 사유. 에이전트가 볼 선·안내는 두지 않는다. 오래된 실행 기록은 '자세히' 를 눌러야 보인다
   function flowNow(v, sessions) {
     if (v.state === 'blocked') {
-      const m = /^(\S+) reached its visit limit \((\d+)\)/.exec(v.notice ?? '');
-      return popRow('div', { class: 'cur fblk' }, icon('flow'), `${v.node} 에서 멈춤`, m ? `${m[1]} 을 상한(${m[2]}번)까지 돌아 더 가지 않습니다` : '더 가지 않습니다');
+      return popRow('div', { class: 'cur fblk' }, icon('flow'), `${v.node} 에서 멈춤`, '더 가지 않습니다');
     }
     if (v.state === 'running' && v.run) return logRow(v.run.log, v.node, ['실행 중 · ', since(v.run.startedAt)]);
     if (v.kind === 'team' && !v.teammate) return popRow('div', { class: 'cur' }, vic(vendorOf({ id: current })), `팀원 · ${v.node}`, '띄우는 중');

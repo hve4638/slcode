@@ -566,7 +566,6 @@ export type FlowView = {
   flow: string; description: string; file: string; node: string; kind: 'agent' | 'team' | 'script' | 'end'; state: 'waiting' | 'running' | 'blocked' | 'ended' | 'stopped';
   /** next·tool 은 그 노드의 선 (ticket slcode-flow-next-tool) — args 는 선의 인자, optional 은 `이름?`, choices 는 고를 값 (flowDef.FlowArg, ticket slcode-orchestrate-role-switch 2026-12-03) */
   guide: string; notice?: string; next: FlowExitView[]; tool: FlowExitView[];
-  visits: Record<string, number>; maxVisits: Record<string, number>;
   /** 이 flow 아래에 쌓인 바깥 flow 들, 가까운 것부터 — 혼자면 빈 목록 (ticket slcode-flow-stack) */
   outer: { flow: string; node: string }[]; teammate?: { id: string; as?: string; startedAt: number };
   run?: { command: string; seq: number; startedAt: number; log: string }; runs: FlowRun[]; trail?: FlowTrail;

@@ -38,8 +38,10 @@ function git(cwd: string, args: string[], input?: string): Run {
   return { code: r.status ?? 1, out: args.includes('-z') ? out : out.trim(), err: (r.stderr ?? '').trim() || (r.error?.message ?? '') };
 }
 
-function nameFrom(hint: string | undefined): string {
-  return (hint ?? '').toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^[-._]+|[-._]+$/g, '').slice(0, 40).replace(/[-._]+$/, '');
+/** 팀원 이름에서 worktree 이름을 — / 는 남긴다: 이름 feat/x 는 브랜치 feat/x, 폴더만 feat-x (ticket slcode-orchestrate-rules, 2026-12-04 — / 가 - 로 바뀌던 것을 고쳤다) */
+export function nameFrom(hint: string | undefined): string {
+  const part = (s: string) => s.replace(/[^a-z0-9._-]+/g, '-').replace(/^[-._]+|[-._]+$/g, '');
+  return (hint ?? '').toLowerCase().split('/').map(part).filter(Boolean).join('/').slice(0, 40).replace(/[-._/]+$/, '');
 }
 
 function copyIncluded(from: string, to: string) {
@@ -56,7 +58,7 @@ function copyIncluded(from: string, to: string) {
   }
 }
 
-export function createWorktree(cwd: string, name: string | undefined, hint: string | undefined): Worktree {
+export function createWorktree(cwd: string, name: string | undefined, hint: string | undefined, into?: string): Worktree {
   const top = git(cwd, ['rev-parse', '--show-toplevel']);
   if (top.code !== 0) throw new Error(`not a git repository: ${cwd} — --worktree needs one`);
   const from = top.out;
@@ -64,7 +66,8 @@ export function createWorktree(cwd: string, name: string | undefined, hint: stri
   if (base.code !== 0) throw new Error(`${from} has no commit yet — a worktree starts from your HEAD, so commit once first`);
   const common = git(from, ['rev-parse', '--path-format=absolute', '--git-common-dir']).out;
   const repo = path.basename(common) === '.git' ? path.dirname(common) : from;
-  const root = `${repo}.worktrees`;
+  // into 는 내장 orchestrate 의 tiered 규칙이 준 층 폴더 (ticket slcode-orchestrate-rules) — 없으면 wtree 와 같은 <repo>.worktrees
+  const root = into ?? `${repo}.worktrees`;
   const taken = (n: string) => fs.existsSync(path.join(root, folderOf(n))) || git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${n}`]).code === 0;
   if (name !== undefined) {
     if (git(repo, ['check-ref-format', '--branch', name]).code !== 0 || name.startsWith('-')) throw new Error(`bad worktree name '${name}' — it is the branch name, so it must be a valid git branch name`);
@@ -76,8 +79,10 @@ export function createWorktree(cwd: string, name: string | undefined, hint: stri
   }
   const branch = name, dir = path.join(root, folderOf(name));
   // <repo>.worktrees 를 repo 안에 두는 사람(…/repo/x.worktrees)도 있어 그 폴더는 통째로 무시된다
+  // 준 폴더(into)에는 이미 다른 것(층 공통 CLAUDE.md 등)이 있을 수 있다 — 우리가 새로 만들었을 때만 .gitignore 를 넣는다
+  const made = !fs.existsSync(root);
   fs.mkdirSync(root, { recursive: true });
-  if (!fs.existsSync(path.join(root, '.gitignore'))) fs.writeFileSync(path.join(root, '.gitignore'), '*\n');
+  if ((made || into === undefined) && !fs.existsSync(path.join(root, '.gitignore'))) fs.writeFileSync(path.join(root, '.gitignore'), '*\n');
   const add = git(from, ['worktree', 'add', '-b', branch, dir, base.out]);
   if (add.code !== 0) { dropRoot(root); throw new Error(`git worktree add failed: ${add.err}`); }
   const wt: Worktree = { name, branch, path: dir, repo, from, base: base.out };
@@ -126,6 +131,26 @@ function confirmationKey(wt: Worktree): string {
   return h.digest('hex').slice(0, 5);
 }
 
+/** 브랜치의 커밋 가운데 부모에 반영되지 않은 것이 있으면 그 까닭, 없으면 null. 부모 브랜치가 없으면 만든 checkout 의 지금 HEAD 가 기준. 브랜치가 이미 없으면 null */
+function unmergedWhy(wt: Worktree): string | null {
+  if (git(wt.repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${wt.branch}`]).code !== 0) return null;
+  const parent = parentBranch(wt);
+  if (parent) {
+    if (git(wt.repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${parent}`]).code !== 0) return `its parent branch ${parent} no longer exists`;
+    return reflected(wt.repo, parent, wt.branch) ? null : `commits on ${wt.branch} not in ${parent}`;
+  }
+  const at = fs.existsSync(wt.from) ? wt.from : wt.repo;
+  return reflected(at, 'HEAD', wt.branch) ? null : `commits on ${wt.branch} not in the HEAD of ${at}`;
+}
+
+/** 팀원 목록에 보이는 worktree 상태 한마디 (cli teamList, ticket slcode-orchestrate-rules) — 합쳤는지는 clean-worktree 가 잃을 작업을 볼 때와 같은 기준 */
+export function worktreeStatus(wt: Worktree): string {
+  const tip = git(wt.repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${wt.branch}`]);
+  if (wt.removedAt || tip.code !== 0) return 'removed';
+  const dirty = fs.existsSync(wt.path) && git(wt.path, ['status', '--porcelain']).out ? ', uncommitted changes' : '';
+  return (tip.out === wt.base ? 'no commits' : unmergedWhy(wt) ? 'not merged' : 'merged') + dirty;
+}
+
 /** 지우면 잃는 것 — reasons(사유 하나가 원소 하나)와 그것을 버리고 지울 확인 키 */
 export type Loss = { reasons: string[]; key: string };
 
@@ -138,16 +163,8 @@ export function worktreeLoss(wt: Worktree): Loss | null {
     if (st.code !== 0) why.push(`git status failed in ${wt.path}: ${st.err}`);
     else if (st.out) why.push(`uncommitted changes in ${wt.path}`);
   }
-  if (git(wt.repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${wt.branch}`]).code === 0) {
-    const parent = parentBranch(wt);
-    if (parent) {
-      if (git(wt.repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${parent}`]).code !== 0) why.push(`its parent branch ${parent} no longer exists`);
-      else if (!reflected(wt.repo, parent, wt.branch)) why.push(`commits on ${wt.branch} not in ${parent}`);
-    } else {
-      const at = fs.existsSync(wt.from) ? wt.from : wt.repo;
-      if (!reflected(at, 'HEAD', wt.branch)) why.push(`commits on ${wt.branch} not in the HEAD of ${at}`);
-    }
-  }
+  const unmerged = unmergedWhy(wt);
+  if (unmerged) why.push(unmerged);
   return why.length ? { reasons: why, key: confirmationKey(wt) } : null;
 }
 

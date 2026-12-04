@@ -592,6 +592,15 @@ test('worktree: team new --worktree [이름] 은 리더 HEAD 에서 <이름> 브
   fs.writeFileSync(path.join(wa, 'b.txt'), 'b\n');
   const dirty = await cli(dir, lid, ['team', 'clean-worktree', aid]);
   assert.equal(dirty.code, 1);
+  // team list — 이 세션 아래의 팀원과 worktree 상태를 한 번에 (ticket slcode-orchestrate-rules)
+  const listed = await cli(dir, lid, ['team', 'list', '--json']);
+  assert.equal(listed.code, 0, listed.err);
+  const rows = JSON.parse(listed.out) as { id: string; title: string | null; depth: number; live: boolean; worktree?: { branch: string; parent: string | null; status: string } }[];
+  assert.deepEqual(rows.find((r) => r.id === aid), { id: aid, title: 'alpha', depth: 0, leader: lid, cwd: wa, live: true, state: rows.find((r) => r.id === aid)!.state, worktree: { branch: 'feat-a', parent: 'main', path: wa, status: 'not merged, uncommitted changes' } });
+  assert.deepEqual(rows.find((r) => r.id === bid)!.worktree, { branch: 'beta-task', parent: 'main', path: path.join(`${work}.worktrees`, 'beta-task'), status: 'no commits' });
+  const teamPlain = await cli(dir, lid, ['team', 'list']);
+  assert.match(teamPlain.out, new RegExp(`^alpha +${aid} +\\S+ +- +feat-a -> main \\(not merged, uncommitted changes\\) +${wa}$`, 'm'));
+  assert.equal((await cli(dir, aid, ['team', 'list'])).out, '(no teammates)\n');
   assert.match(dirty.err, /uncommitted changes.*commits on feat-a not in main/s);
   assert.match(dirty.err, new RegExp(`slcode team clean-worktree ${aid} --key [0-9a-f]{5}`));
   assert.equal(await sockAlive(sockOf(dir, aid)), true, '거절하면 팀원을 닫지 않는다');
@@ -733,6 +742,71 @@ test('worktree subagent: Subagent 도구의 isolation "worktree" 는 이름 없�
 });
 
 // ---- team new --flow (ticket slcode-team-new-flow, 사용자 결정 2026-11-30)
+// ---- 내장 orchestrate 의 동사 (ticket slcode-orchestrate-rules, 사용자 결정 2026-12-04)
+const ROLE_FLOW = `vars: { parent: string, wt: string, standing: string }
+start: work
+nodes:
+  work: { agent: main, guide: do the work, next: { done: end } }
+  end: { end: true }
+`;
+test('orchestrate new·merge: 규칙 파일이 없으면 team new --flow <역할> 과 같고, .slcode/orchestrate/tiered.yaml 이 있으면 층 leader 는 층 폴더에·그 worker 는 leader 옆에 뜨고 지침 파일이 붙으며 이름 꼴과 합치는 방식을 규칙이 정한다', async (t) => {
+  const { dir, work, lid } = await start(t);
+  repo(work);
+  for (const f of ['leader', 'worker']) { fs.mkdirSync(path.join(work, '.slcode', 'flows', f), { recursive: true }); fs.writeFileSync(path.join(work, '.slcode', 'flows', f, 'FLOW.yaml'), ROLE_FLOW); }
+  git(work, 'add', '.slcode'); git(work, 'commit', '-q', '-m', 'flows');
+  const base = path.basename(work), lane = `${work}.alpha`;
+  t.after(() => { for (const d of [`${work}.worktrees`, lane, `${work}.rules.md`]) fs.rmSync(d, { recursive: true, force: true }); });
+  const vars = (id: string) => until(() => { try { return (JSON.parse(fs.readFileSync(path.join(EventLog.open(corePaths(dir).sessionsDir, id)!.dir, 'flow', 'state.json'), 'utf8')) as { stack: { flow: string; vars: Record<string, string> }[] }).stack[0]; } catch { return null; } });
+  const run = (me: string, args: string[], cwd = work) => cli(dir, me, ['orchestrate', ...args], {}, undefined, cwd);
+
+  // 규칙 없이 — 역할의 flow 로 뜨고 parent·wt 가 들어간다. 폴더는 기본 <repo>.worktrees
+  const a = await run(lid, ['new', 'worker', '--worktree', '-n', 'feat/a', '--', 'no-call']);
+  assert.equal(a.code, 0, a.err);
+  const aid = a.out.trim();
+  assert.match(a.err, new RegExp(`started in ${path.join(`${work}.worktrees`, 'feat-a')} on branch feat/a with flow worker`));
+  assert.deepEqual(await vars(aid), { ...(await vars(aid)), flow: 'worker', vars: { parent: lid, wt: 'true', standing: '' } });
+  assert.equal(meta(dir, aid).agent, undefined);
+  const plain = await run(lid, ['new', 'leader', '--cwd', work, '-n', 'plain', '--', 'no-call']);
+  assert.deepEqual((await vars(plain.out.trim())).vars, { parent: lid, wt: '', standing: '' });
+  for (const bad of [['new', 'worker', '--', 'x'], ['new', 'boss', '-n', 'x', '--', 'x'], ['new', 'worker', '-n', 'x', '--flow', 'w', '--', 'x'], ['merge', 'worker', '--squash', '--', 'm'], ['list']]) assert.equal((await run(lid, bad)).code, 2, bad.join(' '));
+
+  // 규칙 파일 — 본 checkout 의 .slcode/orchestrate/tiered.yaml (repos 의 키 . 은 이 repo)
+  fs.mkdirSync(path.join(work, '.slcode', 'orchestrate'));
+  fs.writeFileSync(path.join(work, '.slcode', 'orchestrate', 'tiered.yaml'), `repos:\n  .:\n    leader:\n      branch: dev/{lane}\n      folder: ../${base}.{lane}\n    worker:\n      names: [feat/*, fix/*]\n    merge-in:\n      main: squash\n      dev/*: squash\n    include: [../${base}.rules.md]\n`);
+  fs.writeFileSync(`${work}.rules.md`, 'lane rules: ask first\n');
+  git(work, 'add', '.slcode'); git(work, 'commit', '-q', '-m', 'rules');
+  const l = await run(lid, ['new', 'leader', '--worktree', '-n', 'dev/alpha', '--', 'no-call']);
+  assert.equal(l.code, 0, l.err);
+  const lead = l.out.trim();
+  assert.equal(meta(dir, lead).worktree!.path, path.join(lane, 'dev-alpha'));
+  assert.deepEqual((await vars(lead)).vars, { parent: lid, wt: 'true', standing: 'true' });
+  assert.deepEqual(meta(dir, lead).agent, { name: 'orchestrate', instructions: `Contents of ${work}.rules.md:\n\nlane rules: ask first` });
+  // 이름이 꼴에 맞지 않으면 띄우지 않는다
+  const n0 = EventLog.list(corePaths(dir).sessionsDir).length;
+  const wip = await run(lid, ['new', 'worker', '--worktree', '-n', 'wip', '--', 'no-call']);
+  assert.equal(wip.code, 1);
+  assert.match(wip.err, /a worker's branch here must be named like feat\/\*, fix\/\* \(.*tiered\.yaml\), not 'wip'/);
+  assert.equal(hasBranch(work, 'wip'), false);
+  assert.equal(EventLog.list(corePaths(dir).sessionsDir).length, n0);
+  // 층 leader 가 띄운 worker 는 leader 옆에, 부모 브랜치는 dev/alpha
+  const b = await run(lead, ['new', 'worker', '--worktree', '-n', 'feat/b', '--', 'no-call'], path.join(lane, 'dev-alpha'));
+  assert.equal(b.code, 0, b.err);
+  const bid = b.out.trim(), wb = path.join(lane, 'feat-b');
+  assert.equal(meta(dir, bid).worktree!.path, wb);
+  assert.equal(git(work, 'config', 'branch.feat/b.slcodeparent'), 'dev/alpha');
+  assert.deepEqual((await vars(bid)).vars, { parent: lead, wt: 'true', standing: '' });
+  // merge — 방식은 규칙의 merge-in: leader 의 기본은 no-ff 지만 main 은 squash 만 받는다
+  fs.writeFileSync(path.join(wb, 'b.txt'), 'b\n'); git(wb, 'add', 'b.txt'); git(wb, 'commit', '-q', '-m', 'b');
+  const mb = await run(bid, ['merge', 'worker', '--', 'feat: b']);
+  assert.equal(mb.code, 0, mb.err);
+  assert.match(mb.out, /^merged feat\/b into dev\/alpha as [0-9a-f]{8} \(squash\)/);
+  assert.equal(fs.readFileSync(path.join(lane, 'dev-alpha', 'b.txt'), 'utf8'), 'b\n');
+  // squash 는 이 브랜치를 고쳐 쓰므로 갈라진 브랜치가 남아 있으면 거절한다 — 방식이 squash 로 골라졌다는 뜻
+  const up = await run(lead, ['merge', 'leader', '--', 'lane work']);
+  assert.equal(up.code, 1);
+  assert.match(up.err, /--squash rewrites dev\/alpha, and branches started from it are still open \(feat\/b\)/);
+});
+
 const WORK_FLOW = `start: work
 nodes:
   work:
@@ -759,7 +833,7 @@ test('team new --worktree x --flow w: 팀원이 자기 worktree 에서 찾은 fl
   assert.match(a.err, new RegExp(`started in ${wt} on branch feat/w with flow w`));
   const first = await until(() => log(dir, kid).find((e) => e.ev.kind === 'turn.start'));
   assert.equal(first.ev.kind === 'turn.start' && first.ev.text,
-    `<slcode-flow-enter:w>\n[work] main · visit 1/10\n이슈를 고친다.\nNext (the flow moves on only when you take one):\n  slcode flow next w:done   → mark\n</slcode-flow-enter:w>\n\nfix it`);
+    `<slcode-flow-enter:w>\n[work] main\n이슈를 고친다.\nNext (the flow moves on only when you take one):\n  slcode flow next w:done   → mark\n</slcode-flow-enter:w>\n\nfix it`);
   // 선을 고르면 스크립트가 팀원의 worktree 에서, flow 폴더도 worktree 의 것으로 돈다. 끝은 팀원에게 메시지로
   assert.match(await until(() => mailTurns(dir, kid, 'flow')[0]?.ev.kind === 'turn.start' && (mailTurns(dir, kid, 'flow')[0].ev as { text: string }).text), /\[mark\] .* → exit 0 in \d+s .*\n\[end\] flow w ended\./);
   assert.equal(fs.readFileSync(path.join(wt, 'marked'), 'utf8'), `${wt} ${path.join(wt, '.slcode', 'flows', 'w')}\n`);
@@ -786,7 +860,7 @@ test('team new --worktree x --flow w: 팀원이 자기 worktree 에서 찾은 fl
   assert.match(d.err, /with flow \.\.\/flows\/w/);
   const dk = d.out.trim();
   const dfirst = await until(() => log(dir, dk).find((e) => e.ev.kind === 'turn.start'));
-  assert.match(dfirst.ev.kind === 'turn.start' ? dfirst.ev.text : '', /^<slcode-flow-enter:w>\n\[work\] main · visit 1\/10\n[\s\S]*\n<\/slcode-flow-enter:w>$/);
+  assert.match(dfirst.ev.kind === 'turn.start' ? dfirst.ev.text : '', /^<slcode-flow-enter:w>\n\[work\] main\n[\s\S]*\n<\/slcode-flow-enter:w>$/);
   const dw = await cli(dir, lid, ['team', 'new', '--agent', 'fixer', '--subagent', '--wait', '--', 'x'], extra, undefined, work);
   assert.equal(dw.code, 2);
   assert.match(dw.err, /--wait does not take a flow \(flow: of agent fixer\)/);

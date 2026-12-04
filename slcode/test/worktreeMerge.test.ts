@@ -98,3 +98,14 @@ test('sync: 부모 브랜치를 merge 해 따라잡는다. 이미 따라잡았�
   git(work, 'branch', '-m', 'main', 'trunk');
   assert.throws(() => syncWorktree(wt), /the parent branch main no longer exists/);
 });
+
+test('이름을 주지 않으면 팀원 이름에서 짓는다 — / 는 브랜치에 남기고 폴더만 - 로 (ticket slcode-orchestrate-rules)', (t) => {
+  const { work } = setup(t);
+  const a = createWorktree(work, undefined, 'feat/Login Fix');
+  assert.equal(a.branch, 'feat/login-fix');
+  assert.equal(a.path, path.join(`${work}.worktrees`, 'feat-login-fix'));
+  assert.equal(git(work, 'config', 'branch.feat/login-fix.slcodeparent'), 'main');
+  // 빈 마디와 마디 앞뒤의 구분 글자는 버린다. 같은 이름이 있으면 번호를 붙인다
+  assert.equal(createWorktree(work, undefined, '/fix//.x-/').branch, 'fix/x');
+  assert.equal(createWorktree(work, undefined, 'feat/login fix').branch, 'feat/login-fix-2');
+});

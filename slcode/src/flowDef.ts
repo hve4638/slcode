@@ -9,7 +9,6 @@ import { parse } from 'yaml';
 import type { FlowEntry } from './protocol.js';
 
 export const FLOW_FILE = 'FLOW.yaml';
-export const DEFAULT_MAX_VISITS = 10;
 
 /** 선의 인자 (ticket slcode-orchestrate-role-switch, 사용자 결정 2026-12-03) — optional 은 `이름?`, choices 는 `{이름: [값, ...]}` (값은 글로 바꿔 둔다) */
 export type FlowArg = { name: string; optional: boolean; choices?: string[] };
@@ -18,14 +17,14 @@ export type FlowExit = { name: string; to: string; args: FlowArg[]; guide?: stri
 export type FlowVarType = 'string' | 'number';
 /** next 는 다음 노드로 가는 선, tool 은 스크립트 노드들을 돌리고 부른 노드로 돌아오는 선 — 꼴은 같다 (ticket slcode-flow-next-tool, 사용자 결정 2026-12-04) */
 export type FlowNode =
-  | { kind: 'agent'; guide: string; maxVisits: number; next: FlowExit[]; tool: FlowExit[] }
+  | { kind: 'agent'; guide: string; next: FlowExit[]; tool: FlowExit[] }
   /** 팀원 노드 (ticket slcode-flow-team-node) — as 는 팀원 정의(.slcode/agents/<as>.md), model 은 team new -m 처럼. tool 은 없다 */
-  | { kind: 'team'; guide: string; maxVisits: number; next: FlowExit[]; as?: string; model?: string }
+  | { kind: 'team'; guide: string; next: FlowExit[]; as?: string; model?: string }
   /** sync 는 동기 노드 — 메인 바로 뒤에 이어지면 select 가 기다린다 (flow.ts, ticket slcode-builtin-orchestrate 사용자 결정 2026-12-01) */
   /** cond 는 조건 노드 — `on: { yes, no }` 로 적고 종료 코드 0 이 예, 그 밖이 아니오. 아니오는 실패가 아니다 (ticket slcode-orchestrate-role-switch 사용자 2026-12-03). ok·fail 에 예·아니오 쪽을 둔다 */
   /** tool 은 tool 이 닿는 노드 — ok·fail 이 없을 수 있고(그 결과에서 tool 이 끝난다) 고리를 이룰 수 있다. 그 밖의 스크립트 노드는 둘 다 있다 */
-  | { kind: 'script'; run: string; maxVisits: number; sync: boolean; cond: boolean; ok?: string; fail?: string; tool: boolean }
-  | { kind: 'end'; maxVisits: number };
+  | { kind: 'script'; run: string; sync: boolean; cond: boolean; ok?: string; fail?: string; tool: boolean }
+  | { kind: 'end' };
 /** hidden 은 세션 지시의 flow 목록에서 뺀다 — 팀원으로 띄울 때 쓰는 flow (prompt.familyPrompt, ticket slcode-builtin-orchestrate 사용자 결정 2026-12-01) */
 /** vars 는 flow 변수 (ticket slcode-orchestrate-role-switch, 사용자 결정 2026-12-02) — 값은 돌고 있는 flow 의 상태에 산다 (flow.ts) */
 export type FlowDef = { description: string; hidden: boolean; vars: Record<string, FlowVarType>; start: string; nodes: Record<string, FlowNode> };
@@ -49,14 +48,8 @@ export function parseFlow(text: string, file: string): FlowDef {
   if (!isObj(doc)) bad('the file must be a mapping with start and nodes');
   const top = doc as Obj;
   const only = (o: Obj, keys: string[], where: string) => { for (const k of Object.keys(o)) if (!keys.includes(k)) bad(`${where}: unknown field '${k}' (${keys.join(', ')})`); };
-  only(top, ['description', 'hidden', 'vars', 'start', 'max-visits', 'nodes'], 'top level');
+  only(top, ['description', 'hidden', 'vars', 'start', 'nodes'], 'top level');
   if (top.hidden !== undefined && top.hidden !== true) bad('top level: hidden must be true (leave it out to list the flow for the agent)');
-  const visits = (v: unknown, where: string): number | undefined => {
-    if (v === undefined) return undefined;
-    if (!Number.isInteger(v) || (v as number) < 1) bad(`${where}: max-visits must be a positive integer`);
-    return v as number;
-  };
-  const flowMax = visits(top['max-visits'], 'top level') ?? DEFAULT_MAX_VISITS;
   const vars: Record<string, FlowVarType> = {};
   if (top.vars !== undefined) {
     if (!isObj(top.vars)) bad('top level: vars must map variable names to string or number');
@@ -88,7 +81,7 @@ export function parseFlow(text: string, file: string): FlowDef {
   if (!isObj(top.nodes) || !Object.keys(top.nodes).length) bad('nodes must be a mapping of node names');
   const start = nodeName(top.start, 'start');
   const nodes: Record<string, FlowNode> = {};
-  /** sync·max-visits 를 적은 스크립트 노드 — tool 의 노드면 거절한다 */
+  /** sync 를 적은 스크립트 노드 — tool 의 노드면 거절한다 */
   const own = new Set<string>();
   for (const [name, raw] of Object.entries(top.nodes as Obj)) {
     const at = `node ${name}`;
@@ -97,12 +90,11 @@ export function parseFlow(text: string, file: string): FlowDef {
     const n = raw as Obj;
     const kinds = (['agent', 'run', 'end'] as const).filter((k) => n[k] !== undefined);
     if (kinds.length !== 1) bad(`${at}: needs exactly one of agent, run, end`);
-    const maxVisits = visits(n['max-visits'], at) ?? flowMax;
     if (kinds[0] === 'agent') {
       if (n.agent !== 'main' && n.agent !== 'team') bad(`${at}: agent must be main or team`);
       const team = n.agent === 'team';
       if (team && n.tool !== undefined) bad(`${at}: tool is only for main nodes; a teammate node takes next only`);
-      only(n, ['agent', 'guide', 'max-visits', 'next', ...(team ? ['as', 'model'] : ['tool'])], at);
+      only(n, ['agent', 'guide', 'next', ...(team ? ['as', 'model'] : ['tool'])], at);
       if (n.as !== undefined && (typeof n.as !== 'string' || !AGENT_NAME.test(n.as))) bad(`${at}: as must be a teammate definition name (.slcode/agents/<name>.md)`);
       /** next·tool 하나 — 이름 → 노드, 또는 { to, args, guide } */
       const exitsOf = (raw: unknown, key: 'next' | 'tool'): FlowExit[] => {
@@ -131,23 +123,23 @@ export function parseFlow(text: string, file: string): FlowDef {
       if (both) bad(`${at}: '${both.name}' is both a next and a tool; give them different names`);
       const guide = n.guide === undefined ? '' : str(n.guide, `${at} guide`);
       nodes[name] = team
-        ? { kind: 'team', guide, maxVisits, next, ...(n.as !== undefined ? { as: n.as as string } : {}), ...(n.model !== undefined ? { model: str(n.model, `${at} model`) } : {}) }
-        : { kind: 'agent', guide, maxVisits, next, tool };
+        ? { kind: 'team', guide, next, ...(n.as !== undefined ? { as: n.as as string } : {}), ...(n.model !== undefined ? { model: str(n.model, `${at} model`) } : {}) }
+        : { kind: 'agent', guide, next, tool };
     } else if (kinds[0] === 'run') {
-      only(n, ['run', 'max-visits', 'sync', 'on'], at);
+      only(n, ['run', 'sync', 'on'], at);
       if (n.sync !== undefined && n.sync !== true) bad(`${at}: sync must be true (leave it out for a node that runs in the background)`);
       // on 의 갈 곳은 tool 의 노드에서만 뺄 수 있다 — 아래에서 tool 이 닿는 노드를 가린 뒤 본다
       if (n.on !== undefined && !isObj(n.on)) bad(`${at}: on must be { ok: <node>, fail: <node> }, or { yes: <node>, no: <node> } for a condition`);
       const on = (n.on ?? {}) as Obj, cond = on.yes !== undefined || on.no !== undefined;
       only(on, cond ? ['yes', 'no'] : ['ok', 'fail'], `${at} on`);
       const [y, f] = cond ? ['yes', 'no'] : ['ok', 'fail'];
-      nodes[name] = { kind: 'script', run: str(n.run, `${at} run`), maxVisits, sync: n.sync === true, cond, tool: false,
+      nodes[name] = { kind: 'script', run: str(n.run, `${at} run`), sync: n.sync === true, cond, tool: false,
         ...(on[y] !== undefined ? { ok: nodeName(on[y], `${at} on.${y}`) } : {}), ...(on[f] !== undefined ? { fail: nodeName(on[f], `${at} on.${f}`) } : {}) };
-      if (n.sync !== undefined || n['max-visits'] !== undefined) own.add(name);
+      if (n.sync !== undefined) own.add(name);
     } else {
-      only(n, ['end'], at); // 닿으면 끝나므로 상한이 뜻이 없다 (사용자 결정 2026-11-29)
+      only(n, ['end'], at);
       if (n.end !== true) bad(`${at}: end must be true`);
-      nodes[name] = { kind: 'end', maxVisits };
+      nodes[name] = { kind: 'end' };
     }
   }
   const has = (to: string, where: string) => { if (!Object.hasOwn(nodes, to)) bad(`${where} points to a missing node '${to}'`); };
@@ -170,7 +162,7 @@ export function parseFlow(text: string, file: string): FlowDef {
         seen.add(to);
         const s = m as Extract<FlowNode, { kind: 'script' }>;
         s.tool = true;
-        if (own.has(to)) bad(`node ${to}: a tool's node takes no sync or max-visits (a tool always waits, and counts its steps per call)`);
+        if (own.has(to)) bad(`node ${to}: a tool's node takes no sync (a tool always waits)`);
         if (s.ok) reach(s.ok, `node ${to} on.${onName(s, true)}`);
         if (s.fail) reach(s.fail, `node ${to} on.${onName(s, false)}`);
       };

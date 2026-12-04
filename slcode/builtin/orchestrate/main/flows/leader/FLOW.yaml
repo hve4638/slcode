@@ -1,5 +1,5 @@
 # leader flow (ticket slcode-builtin-orchestrate, 데모판 사용자 2026-11-30) — orchestrator 가 leader 선으로 띄운 팀원, 또는 `/roleas leader` 를 친 세션.
-# worker 를 띄우고, 끝나면 land 한다. sync·merge·land·abandon 은 worker flow 와 같고 합치는 방식만 no-ff 로 고정한다 —
+# worker 를 띄우고, 끝나면 land 한다. sync·merge·land·abandon 은 worker flow 와 같고 합치는 방식의 기본만 no-ff 다(tiered 규칙의 merge-in 이 앞선다) —
 # leader 브랜치에서 worker 브랜치들이 갈라지므로 이 브랜치를 고쳐 쓰는 squash 는 그 브랜치들을 꼬이게 한다 (ticket slcode-orchestrate-role-switch, 사용자 2026-12-03).
 # worker 는 worker tool 로 띄운다 — 스크립트가 --flow worker 를 붙인다(orchestrator flow 와 같은 까닭, 사용자 2026-12-01).
 description: Lead one piece of work through workers, then land (report to your parent and close this session)
@@ -8,9 +8,11 @@ hidden: true
 # parent 는 merge·land·abandon 의 보고를 받는 곳 — slcode 세션 id·제목 또는 claude:<이름>. orchestrator 가 띄우면 그 세션이 들어 있고,
 # /roleas leader 로 시작하면 비어 있다. 처음 구성은 사용자 그림대로(2026-12-03): valid? → yes 면 lead, no 면 wait(사용자에게 묻는다) → fix → lead.
 # wait 에 skip 은 두지 않는다 — 보고 받을 곳을 정해야 일을 시작한다. wt 는 worktree 팀원이면 true (ticket slcode-orchestrate-role-switch)
+# standing 은 tiered 규칙(.slcode/orchestrate/tiered.yaml)의 층 leader 면 true — 오래 살며 land 하지 않는다 (ticket slcode-orchestrate-rules, 사용자 2026-12-04)
 vars:
   parent: string
   wt: string
+  standing: string
 start: valid
 nodes:
   valid:
@@ -37,11 +39,15 @@ nodes:
       tool; it starts one worker and comes back here. Start workers only through this tool, never with
       `slcode team new` or the Subagent tool. Put everything a worker needs in the instructions; it knows nothing of
       this conversation. By default a worker works in this folder; give dir for another folder, or wt "true" for a
-      new git worktree of this checkout (on a branch named after the worker), not both. A worker tells you by
-      message when it merges or lands. Ask the user about anything only the user can decide.
+      new git worktree of this checkout (on a branch named after the worker, so name it like a branch: feat/x),
+      not both. A worker tells you by message when it merges or lands. The team tool lists your workers: state,
+      flow node, branch and whether it is merged. Ask the user about anything only the user can decide.
+      Do not edit files in this folder yourself: a worker's merge moves the branch checked out here, and it fails when it touches files changed here. Hand changes to a worker.
+      If leader:standing is true, you lead a standing lane: keep handing out work, do not land, and merge into your
+      parent's branch only when the user tells you to.
       If leader:wt is true, this folder is your own git worktree: commit there. Take sync to bring your parent's
-      branch into yours, and merge to hand your commits to it as a merge commit (give a commit message); merge tells
-      leader:parent what was merged, so do not report it yourself. When the
+      branch into yours, and merge to hand your commits to it (give a commit message, and a report of what
+      changed); merge sends leader:parent the result and your report, so do not report it again. When the
       user must judge the result, tell the user how to check it and wait. Take land only after the user tells you to
       land, and after your workers have landed: it merges (worktree only), sends a short summary to leader:parent,
       removes the worktree, and closes this session if it can. Take abandon only after the user agrees to drop the
@@ -49,8 +55,9 @@ nodes:
       says so.
     tool:
       worker: { to: start-worker, args: [name, instructions, dir?, { wt?: ["true"] }], guide: start a worker for one task }
+      team: { to: list-team, guide: 'list your workers: state, flow node, branch and whether it is merged' }
       sync: { to: sync, guide: bring your parent's branch into yours (worktree only) }
-      merge: { to: merge, args: [message?], guide: hand your commits to your parent's branch as a merge commit (worktree only) }
+      merge: { to: merge, args: [message?, report?], guide: hand your commits to your parent's branch (worktree only) }
     next:
       land: { to: land, args: [summary, message?], guide: the user told you to land }
       abandon: { to: abandon, args: [reason, key?], guide: the user agreed to drop the work }
@@ -59,7 +66,7 @@ nodes:
     run: |
       if [ -n "$ARG_dir" ] && [ -n "$ARG_wt" ]; then echo "give dir or wt, not both: a wt teammate works in a new worktree of this checkout" >&2; exit 1; fi
       if [ -n "$ARG_dir" ]; then mkdir -p "$ARG_dir" || exit 1; fi
-      slcode team new --flow worker --var parent="$SLCODE_SESSION_ID" ${ARG_dir:+--cwd "$ARG_dir"} ${ARG_wt:+--worktree --var wt=true} -n "$ARG_name" -- "$ARG_instructions"
+      slcode orchestrate new worker ${ARG_dir:+--cwd "$ARG_dir"} ${ARG_wt:+--worktree} -n "$ARG_name" -- "$ARG_instructions"
   sync:
     run: |
       if [ -z "$VAR_wt" ]; then echo "this teammate does not work in a worktree: nothing to sync"; exit 0; fi
@@ -68,11 +75,13 @@ nodes:
     # worker flow 의 merge 와 같다 (합치는 방식만 no-ff) — 합쳐지면 부모에게 알린다
     run: |
       if [ -z "$VAR_wt" ]; then echo "this teammate does not work in a worktree: nothing to merge"; exit 0; fi
-      out=$(slcode team merge-worktree --self --no-ff -- "$ARG_message") || exit 1
+      out=$(slcode orchestrate merge leader -- "$ARG_message") || exit 1
       printf '%s\n' "$out"
       line=$(printf '%s\n' "$out" | head -n 1)
       case "$line" in merged\ *) ;; *) exit 0 ;; esac
-      if [ -n "${VAR_parent:-}" ]; then slcode mail "$VAR_parent" "$line: $(printf '%s\n' "$ARG_message" | head -n 1)" || echo "merged, but could not tell $VAR_parent" >&2; else echo "no parent set, so nobody was told"; fi
+      msg="$line: $(printf '%s\n' "$ARG_message" | head -n 1)"
+      if [ -n "$ARG_report" ]; then msg=$(printf '%s\n\n%s' "$msg" "$ARG_report"); fi
+      if [ -n "${VAR_parent:-}" ]; then slcode mail "$VAR_parent" "$msg" || echo "merged, but could not tell $VAR_parent" >&2; else echo "no parent set, so nobody was told"; fi
   land:
     # worker flow 의 land 와 같다 (합치는 방식만 no-ff). 보고가 실패하면(그 이름의 세션이 없다 등) lead 로 돌아가 출력이 보인다
     run: |
@@ -81,7 +90,7 @@ nodes:
         kids=$(git config --get-regexp '^branch\..*\.slcodeparent$' | awk -v b="$b" '$2 == b { n = $1; sub(/^branch\./, "", n); sub(/\.slcodeparent$/, "", n); print n }')
         if [ -n "$kids" ]; then echo "branches started from $b are still open: $kids. Land or abandon them first" >&2; exit 1; fi
         if [ -n "$(git status --porcelain)" ]; then git status --short >&2; echo "commit or remove these first: land merges only commits" >&2; exit 1; fi
-        slcode team merge-worktree --self --no-ff -- "$ARG_message" || exit 1
+        slcode orchestrate merge leader -- "$ARG_message" || exit 1
       fi
       if [ -n "${VAR_parent:-}" ]; then slcode mail "$VAR_parent" "landed: $ARG_summary" || exit 1; else echo "no parent set, so no report was sent: $ARG_summary"; fi
       if [ -n "$VAR_wt" ]; then slcode team clean-worktree --self || exit 1; fi
@@ -93,4 +102,7 @@ nodes:
       if [ -n "${VAR_parent:-}" ]; then slcode mail "$VAR_parent" "abandoned: $ARG_reason" || echo "could not tell $VAR_parent" >&2; else echo "no parent set, so nobody was told: $ARG_reason"; fi
       if [ "${SLCODE_SELF_END:-}" = 1 ]; then setsid -f sh -c 'sleep 1; slcode close "$0"' "$SLCODE_SESSION_ID" >/dev/null 2>&1; else echo "this session stays open (the user opened it, or it was started without selfEnd); the user closes it"; fi
     on: { ok: end, fail: lead }
+  list-team:
+    # 이 세션 아래의 팀원·worktree·상태를 한 번에 (ticket slcode-orchestrate-rules, wtree list 와 비슷하게)
+    run: slcode team list
   end: { end: true }

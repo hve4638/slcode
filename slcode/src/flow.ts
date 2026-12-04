@@ -1,6 +1,6 @@
 // flow 실행기 (ticket slcode-flow-core, 조사 ws docs/report/slcode-loop-graph-research.md 안 A, 사용자 결정 2026-11-26~28) — 세션 하나에 flow 스택 하나.
 // 에이전트가 `slcode flow next <flow>:<선>` 을 치면 그 선을 따라 스크립트 노드를 이 core 가 실행하고(판정은 종료 코드만) 다음 에이전트 노드나 끝에서 멈춘다.
-// 가드레일: 스크립트는 next 안에서만, next 한 번에 노드마다 한 번(스크립트끼리의 고리는 flowDef 가 막는다), 방문 상한, 중단된 노드는 다시 돌리지 않는다.
+// 가드레일: 스크립트는 next 안에서만, next 한 번에 노드마다 한 번(스크립트끼리의 고리는 flowDef 가 막는다), 중단된 노드는 다시 돌리지 않는다.
 // 디스크(세션 폴더 flow/ — 형식은 잠정, 사용자 2026-11-28): state.json 과 스크립트 출력 <seq>-<노드>.log. 정의는 start 때 통째로 state.json 에 넣는다.
 // 스택 (ticket slcode-flow-stack, 사용자 결정 2026-11-29): 맨 위가 메인 노드에서 기다릴 때의 start 는 그 위에 쌓는다. next·status·stop 은 맨 위에만.
 // 맨 위가 끝나거나 stop 되면 빼고 바로 아래가 멈춘 메인 노드에서 이어진다. 선은 늘 <flow>:<선> — 바깥 flow 에 대고 친 명령이 맨 위의 같은 이름 선을 타지 않게
@@ -41,7 +41,7 @@ const TOOL_SHOWN_STEPS = 12;
 
 type FlowState = {
   flow: string; file: string; def: FlowDef; node: string; state: FlowView['state'];
-  visits: Record<string, number>; args: Record<string, string>;
+  args: Record<string, string>;
   /** 도는 스크립트 노드 — from 은 이번 next 를 친 노드(중단되면 그리로 돌아간다) */
   running?: { node: string; from: string; seq: number; pid: number; startedAt: number };
   /** 도는 tool — node 는 부른 노드 그대로 (ticket slcode-flow-next-tool) */
@@ -182,7 +182,7 @@ export class Flow {
     const { name, file, def } = typeof arg === 'string' ? this.prepare(arg) : arg;
     const same = this.stack.find((s) => live(s) && s.flow === name);
     if (same) refuse(`flow ${name} is already in progress in this session (at [${same.node}]); a flow cannot be entered on top of itself.`);
-    const st: FlowState = { flow: name, file, def, node: def.start, state: 'waiting', visits: {}, args: {}, startedAt: Date.now(), runs: [], vars: startVars({ name, file, def }, vars) };
+    const st: FlowState = { flow: name, file, def, node: def.start, state: 'waiting', args: {}, startedAt: Date.now(), runs: [], vars: startVars({ name, file, def }, vars) };
     if (top) this.stack.push(st);
     else { fs.rmSync(this.o.dir, { recursive: true, force: true }); this.stack = [st]; this.seq = 0; } // 진행 중인 것이 없으면 비우고 시작
     this.o.log(`flow ${name} started (${file})${top ? ` on top of ${top.flow} at ${top.node}` : ''}`);
@@ -340,17 +340,11 @@ export class Flow {
     if (h) h.resolve({ view: h.view, ...(h.decided !== undefined ? { decided: h.decided } : {}), wait: true });
   }
 
-  /** to 에 들어가 스크립트 노드를 차례로 실행하고 에이전트·팀원 노드·끝·상한에서 멈춘다. from 은 이번 걸음을 시작한 노드, label 은 고른 선.
+  /** to 에 들어가 스크립트 노드를 차례로 실행하고 에이전트·팀원 노드·끝에서 멈춘다. 노드에 들어가는 횟수는 세지 않는다 (ticket slcode-orchestrate-rules, 사용자 결정 2026-12-04 — 방문 한도를 없애고 대신하는 안전장치도 두지 않는다). from 은 이번 걸음을 시작한 노드, label 은 고른 선.
    *  메인에게 할 일이 생기는 곳(에이전트 노드·끝·막힘)에서 멈추면 지나온 길을 메인에게 보낸다. 끝났는데 바깥 flow 가 있으면 빼고 바깥으로 돌아간다 */
   private async advance(st: FlowState, to: string, from: string, label: string): Promise<void> {
     for (let target = to; ;) {
       const n = st.def.nodes[target];
-      if ((st.visits[target] ?? 0) >= n.maxVisits) {
-        st.node = from; st.state = 'blocked';
-        st.notice = `${target} reached its visit limit (${n.maxVisits}), so the flow did not enter it.`;
-        break;
-      }
-      st.visits[target] = (st.visits[target] ?? 0) + 1;
       if (n.kind === 'agent') {
         st.node = target; st.state = 'waiting';
         break;
@@ -525,7 +519,6 @@ export class Flow {
       flow: st.flow, description: st.def.description, file: st.file, node: st.node, kind: n.kind, state: st.state,
       guide: n.kind === 'agent' || n.kind === 'team' ? n.guide : '', ...(st.notice ? { notice: st.notice } : {}),
       next: n.kind === 'agent' || n.kind === 'team' ? n.next.map(exitView) : [], tool: nodeTools(n).map(exitView),
-      visits: { ...st.visits }, maxVisits: Object.fromEntries(Object.entries(st.def.nodes).map(([k, v]) => [k, v.maxVisits])),
       outer: below.map((s) => ({ flow: s.flow, node: s.node })).reverse(),
       ...(r && rn?.kind === 'script' ? { run: { command: rn.run, seq: r.seq, startedAt: r.startedAt, log: this.logFile(r.seq, r.node) } } : {}),
       runs: [...st.runs],
@@ -597,7 +590,7 @@ function viewText(r: { decided?: string; wait?: boolean }, v: FlowView, self?: s
       ? `[${v.node}] teammate ${v.teammate.as ? `${v.teammate.as} ` : ''}(${v.teammate.id}) is working on it and decides with slcode flow next. The result comes to this session as a message, so end your turn and wait. To talk to it: slcode mail ${v.teammate.id} <text>.`
       : `[${v.node}] is starting its teammate. The result comes to this session as a message.`;
   }
-  const out = [`[${v.node}] ${v.kind === 'team' ? 'teammate' : 'main'} · visit ${v.visits[v.node] ?? 0}/${v.maxVisits[v.node]}`];
+  const out = [`[${v.node}] ${v.kind === 'team' ? 'teammate' : 'main'}`];
   if (v.notice) out.push(v.notice);
   if (v.guide) out.push(tagGuide ? `<slcode-guide-message>\n${v.guide}\n</slcode-guide-message>` : v.guide);
   out.push(exitLists(v.flow, v.node, v.next, v.tool));

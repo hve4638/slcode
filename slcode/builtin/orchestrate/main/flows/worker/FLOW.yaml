@@ -1,7 +1,8 @@
 # worker flow (ticket slcode-builtin-orchestrate, 데모판 사용자 2026-11-30) — leader·orchestrator 가 worker 선으로 띄운 팀원, 또는 `/roleas worker` 를 친 세션.
 # 일하는 곳은 띄운 쪽이 정한다 (ticket slcode-orchestrate-role-switch, 사용자 결정 2026-12-03): 부모와 같은 폴더, 지정한 폴더, 또는 새 worktree(wt 변수가 true).
 # worktree 팀원만 sync·merge 가 실제로 일하고 land 가 합친 뒤 worktree 를 지운다. 그 밖의 팀원은 폴더를 지우지 않는다(사용자: "보존 안 함" 은 두지 않는다).
-# 합치는 방식은 역할마다 고정 — worker 는 squash (자식을 띄우지 않아 이 브랜치를 고쳐 써도 꼬일 브랜치가 없다, 사용자 2026-12-03).
+# 합치는 방식의 기본은 역할마다 — worker 는 squash (자식을 띄우지 않아 이 브랜치를 고쳐 써도 꼬일 브랜치가 없다, 사용자 2026-12-03).
+# .slcode/orchestrate/tiered.yaml 의 merge-in 이 부모 브랜치의 방식을 적었으면 그것이 앞선다 (ticket slcode-orchestrate-rules).
 # land·abandon 은 사용자가 허락한 뒤에만 고르게 안내 글로 이른다 — flow 로 막지 않는다 (wtree 오케스트레이션의 worker 지침과 같은 수준, 사용자 2026-12-03).
 # 역할 안내는 노드 guide 에 둔다 — 노드에 닿을 때마다 다시 오므로 긴 대화가 압축되어도 남는다.
 description: Do one task, then land (report to your parent and close this session)
@@ -18,17 +19,20 @@ nodes:
     guide: >-
       You are a worker: you own one task. Your leader (the session that started you) or the user gave it to you.
       Do the work in this folder. Ask the user, not your leader, about anything only the user can decide.
+      If you find a problem outside your task, do not fix it: tell worker:parent with `slcode mail`.
       If worker:wt is true, this folder is your own git worktree: commit your work there. Take sync to bring your
-      leader's branch into yours, and merge to hand your commits to it as one squashed commit (give a commit
-      message); merge tells worker:parent what was merged, so do not report it yourself. When the user must judge the result (a new feature, a design or UX change), tell the user how to
-      check it and wait. Take land only after the user tells you to land: it merges your commits (worktree only),
+      leader's branch into yours: before you merge, and when your leader says its branch moved. Take merge to hand
+      your commits to your leader's branch (give a commit message, and a report: what changed, what the user
+      decided, what you left undone, what should follow); merge sends worker:parent the result and your report, so
+      do not report it again. When the user must judge the result (a new feature, a design or UX change), tell the
+      user how to check it and wait. Take land only after the user tells you to land: it merges your commits (worktree only),
       sends a short summary to worker:parent, removes the worktree, and closes this session if it can. If
       worker:parent is empty, nobody gets the summary; tell the user the work is done. Take abandon only after the
       user agrees to drop the work. If abandon refuses with a key, show the user what would be lost, and pass the
       key only when the user says so.
     tool:
       sync: { to: sync, guide: bring your leader's branch into yours (worktree only) }
-      merge: { to: merge, args: [message?], guide: hand your commits to your leader's branch as one commit (worktree only) }
+      merge: { to: merge, args: [message?, report?], guide: hand your commits to your leader's branch (worktree only) }
     next:
       land: { to: land, args: [summary, message?], guide: the user told you to land }
       abandon: { to: abandon, args: [reason, key?], guide: the user agreed to drop the work }
@@ -37,15 +41,17 @@ nodes:
       if [ -z "$VAR_wt" ]; then echo "this teammate does not work in a worktree: nothing to sync"; exit 0; fi
       slcode team sync-worktree --self
   merge:
-    # 합쳐지면 부모(parent)에게 결과 줄과 커밋 제목을 알린다 — 에이전트가 보고를 잊지 않게 스크립트가 보낸다 (사용자 2026-12-03, wtree 오케스트레이션에서는
+    # 합쳐지면 부모(parent)에게 결과 줄과 커밋 제목, 그 아래에 report 인자(완료 보고 — ticket slcode-orchestrate-rules: 제목 한 줄만 가서 보고를 따로 mail 로 보내야 했다)를 알린다 — 에이전트가 보고를 잊지 않게 스크립트가 보낸다 (사용자 2026-12-03, wtree 오케스트레이션에서는
     # worker 지침이 merge 보고를 시켰다). 합칠 것이 없었으면 알리지 않는다. 이미 합쳤으므로 보고가 실패해도 실패로 치지 않고 글만 남긴다
     run: |
       if [ -z "$VAR_wt" ]; then echo "this teammate does not work in a worktree: nothing to merge"; exit 0; fi
-      out=$(slcode team merge-worktree --self --squash -- "$ARG_message") || exit 1
+      out=$(slcode orchestrate merge worker -- "$ARG_message") || exit 1
       printf '%s\n' "$out"
       line=$(printf '%s\n' "$out" | head -n 1)
       case "$line" in merged\ *) ;; *) exit 0 ;; esac
-      if [ -n "${VAR_parent:-}" ]; then slcode mail "$VAR_parent" "$line: $(printf '%s\n' "$ARG_message" | head -n 1)" || echo "merged, but could not tell $VAR_parent" >&2; else echo "no parent set, so nobody was told"; fi
+      msg="$line: $(printf '%s\n' "$ARG_message" | head -n 1)"
+      if [ -n "$ARG_report" ]; then msg=$(printf '%s\n\n%s' "$msg" "$ARG_report"); fi
+      if [ -n "${VAR_parent:-}" ]; then slcode mail "$VAR_parent" "$msg" || echo "merged, but could not tell $VAR_parent" >&2; else echo "no parent set, so nobody was told"; fi
   land:
     # worktree 면 합치기 전에 막을 것을 먼저 본다 — 합친 뒤 지우기가 거절되면 부모는 이미 합친 것을 받는다.
     # 이 브랜치에서 갈라진 브랜치가 남았거나(지우면 그 브랜치들이 부모를 잃는다) 커밋하지 않은 변경이 있으면 거절.
@@ -57,7 +63,7 @@ nodes:
         kids=$(git config --get-regexp '^branch\..*\.slcodeparent$' | awk -v b="$b" '$2 == b { n = $1; sub(/^branch\./, "", n); sub(/\.slcodeparent$/, "", n); print n }')
         if [ -n "$kids" ]; then echo "branches started from $b are still open: $kids. Land or abandon them first" >&2; exit 1; fi
         if [ -n "$(git status --porcelain)" ]; then git status --short >&2; echo "commit or remove these first: land merges only commits" >&2; exit 1; fi
-        slcode team merge-worktree --self --squash -- "$ARG_message" || exit 1
+        slcode orchestrate merge worker -- "$ARG_message" || exit 1
       fi
       if [ -n "${VAR_parent:-}" ]; then slcode mail "$VAR_parent" "landed: $ARG_summary" || exit 1; else echo "no parent set, so no report was sent: $ARG_summary"; fi
       if [ -n "$VAR_wt" ]; then slcode team clean-worktree --self || exit 1; fi

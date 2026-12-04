@@ -8,14 +8,14 @@ export val folderOf
 fn git(cwd, args) -> Run {
   role: git -C <cwd> 를 돌려 종료 코드·stdout·stderr 를 모은다
 }
-fn nameFrom(hint) -> Text {
-  role: 팀원 이름을 worktree 이름 꼴로 — 소문자, 허용 밖 문자는 -, 앞뒤 - 를 뗀다. 못 지으면 빈 문자열
+export fn nameFrom(hint) -> Text {
+  role: 팀원 이름을 worktree 이름 꼴로 — 소문자, 허용 밖 문자는 -, 앞뒤 - 를 뗀다. / 는 남긴다(/ 로 나눈 마디마다 다듬고 빈 마디는 버린다 — ticket slcode-orchestrate-rules 2026-12-04: 팀원 이름 feat/x 의 브랜치가 feat-x 가 됐다, 도움말은 feat/x 도 된다고 적었다. 브랜치는 feat/x, 폴더만 feat-x). 못 지으면 빈 문자열
 }
 fn copyIncluded(from, to) {
   role: .worktreeinclude 의 패턴에 맞는 추적하지 않는 파일 중 gitignore 된 것만 같은 상대 경로로 복사한다(git ls-files --others --ignored --exclude-from, git check-ignore). 이미 있는 파일은 두고, 파일이 없으면 아무것도 하지 않는다
 }
-export fn createWorktree(cwd, name, hint) -> Worktree {
-  role: cwd 가 속한 checkout 의 HEAD 에서 worktree 를 만들고 .worktreeinclude 파일을 복사한다. 실패 사유는 Error 의 메시지(사람이 읽는 문장)
+export fn createWorktree(cwd, name, hint, into?) -> Worktree {
+  role: cwd 가 속한 checkout 의 HEAD 에서 worktree 를 만들고 .worktreeinclude 파일을 복사한다. into 는 worktree 폴더를 둘 곳 — 주지 않으면 <원래 repo>.worktrees, 주면 그 폴더 아래(ticket slcode-orchestrate-rules: 내장 orchestrate 의 tiered 규칙이 층 폴더를 준다). 준 폴더는 이미 다른 것이 들어 있을 수 있으므로(층 공통 CLAUDE.md 등) 우리가 새로 만들었을 때만 .gitignore 를 넣는다. 실패 사유는 Error 의 메시지(사람이 읽는 문장)
 }
 export fn parentBranch(wt) -> Text? {
   role: 가른 브랜치 — git config branch.<브랜치>.slcodeparent. 없으면 null
@@ -30,6 +30,12 @@ fn confirmationKey(wt) -> Text {
   role: 확인 키 — HEAD·diff·추적하지 않는 파일 이름과 내용의 해시 앞 5자리
 }
 export type Loss
+fn unmergedWhy(wt) -> Text? {
+  role: 브랜치의 커밋 가운데 부모에 반영되지 않은 것이 있으면 그 까닭(영어 한 줄), 없으면 null — 부모 브랜치(slcodeparent)가 있으면 그것과, 사라졌으면 그렇다고, 없으면 만든 checkout(없으면 원래 repo)의 HEAD 와 reflected 로 견준다. 브랜치가 이미 없으면 null. worktreeLoss 와 worktreeStatus 가 같은 기준을 쓴다
+}
+export fn worktreeStatus(wt) -> Text {
+  role: 팀원 목록(cli teamList)에 보이는 worktree 상태 한마디 — removedAt 이 있거나 브랜치가 없으면 `removed`, 브랜치가 가른 커밋(base) 그대로면 `no commits`, 부모에 반영되지 않은 커밋이 있으면 `not merged`, 아니면 `merged`. 폴더에 커밋하지 않은 변경이 있으면 뒤에 `, uncommitted changes` 를 붙인다
+}
 export fn worktreeLoss(wt) -> Loss? {
   role: 지우면 잃는 것 — 사유 목록(사유 하나가 원소 하나: 커밋하지 않은 변경, 부모 브랜치에 반영되지 않은 커밋, 사라진 부모 브랜치)과 확인 키. 없으면 null. 브랜치가 이미 없으면 커밋은 보지 않는다
 }

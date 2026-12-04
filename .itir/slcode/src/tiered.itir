@@ -1,0 +1,32 @@
+import { parse } from 'yaml'
+import { MergeMode, Worktree, parentBranch } from './worktree'
+
+role: 내장 orchestrate 의 3단계 규칙 (ticket slcode-orchestrate-rules, 사용자 결정 2026-12-04) — orchestrator → 층 leader → worker 구조를 적는 파일 `.slcode/orchestrate/tiered.yaml`. 고급 선택 사항이다: 파일이 없거나 그 repo 의 항목이 없으면 orchestrate 는 2단계 범용 구조 그대로 돈다(사용자: "tiered.yaml 은 어디까지나 고급 선택사항이고 없어도 작동은 해야해"). 이름은 사용자가 골랐다 — `.slcode/` 에는 여러 가지가 들어가므로 경로에 orchestrate 가 보여야 하고(orchestrate.yaml·lanes.yaml 은 버렸다), 파일이 다루는 것이 3단계 구조라 tiered. 읽는 곳은 `slcode orchestrate new`·`slcode orchestrate merge` 뿐이고 `slcode team new`·`team merge-worktree` 는 이 파일을 모른다(2단계 범용과 섞지 않는다). 찾는 곳: 팀원을 만드는 checkout 이 속한 repo 의 본 checkout 폴더에서 루트까지 올라가며 처음 만난 파일 하나. 꼴: 맨 위 `repos: {<본 checkout 폴더(파일이 든 .slcode 의 부모 폴더 기준 경로)>: {leader?: {branch: <꼴>, folder: <폴더>}, worker?: {names: [<꼴>]}, merge-in?: {<브랜치 꼴>: squash|no-ff}, include?: [<파일>]}}`. 꼴에서 `*` 는 한 글자 이상, `{이름}` 은 `/` 가 없는 한 글자 이상을 잡아 그 이름의 값으로 둔다(wtree 의 name-allow `dev/{lane}` 과 같다). folder·include 의 `{이름}` 은 잡은 값으로 채운다. leader.branch 는 층 leader 의 브랜치 이름 꼴(하나 — 대괄호 목록 안의 {이름} 은 YAML 이 매핑으로 읽어 깨지므로 목록으로 받지 않는다, YAML 오류에는 따옴표로 감싸라는 말을 붙인다), leader.folder 는 그 leader 의 worktree 와 그 leader 가 띄운 worker 의 worktree 가 나란히 놓이는 폴더(사용자: wtree 의 <repo>.worktrees 하나가 아니라 leader 위치에 따라 <repo>.<lane>/ 로 나눈다 — orchestrator 는 본 repo, leader 는 자기 층 폴더 안, worker 는 leader 옆). worker.names 는 worker 브랜치 이름 꼴. merge-in 은 받는 브랜치마다의 합치는 방식(적은 순서로 처음 맞는 것, 없으면 역할 기본 — worker squash, leader no-ff). include 는 그 repo 에서 뜬 팀원의 지시문에 붙일 지침 파일(층 공통 CLAUDE.md 가 repo 밖 ws 에 있어 팀원에게 실리지 않았다). 다른 repo 를 고르는 인자는 두지 않는다(사용자: 지금의 dir 로 충분하다). 새 worktree 준비(wtree copy)·hook·children 은 없다. 모르는 칸·틀린 값은 `<파일>: <까닭>` 으로 던진다.
+
+export val TIERED_FILE
+export type Role
+type RepoRules
+export type Tiered
+export type TierPlan
+export fn parseTiered(text, file) -> Tiered {
+  role: YAML 글을 검사해 Tiered {file, root(.slcode 의 부모 폴더), repos: {<본 checkout 의 절대 경로>: RepoRules}} 로. RepoRules 는 leader?{branch, folder — folder 가 branch 에 없는 {이름} 을 쓰면 던진다}·worker?{names}·mergeIn([꼴, 방식] 적은 순)·include. 틀리면 `<파일>: <까닭>` 으로 던진다
+}
+export fn findTiered(from) -> Tiered? {
+  role: from 에서 루트까지 올라가며 처음 만난 .slcode/orchestrate/tiered.yaml 을 읽는다. 없으면 null, 틀린 파일은 던진다
+}
+export fn matchName(pattern, name) -> Slots? {
+  role: 이름이 꼴에 맞으면 잡은 값({이름: 값}, 잡을 것이 없으면 {}), 아니면 null
+}
+val matchSlots
+fn fill(template, slots) -> Text? {
+  role: 글의 {이름} 을 잡은 값으로 채운다. 값이 없는 이름이 있으면 null
+}
+fn rulesOf(checkout) -> Found? {
+  role: 그 checkout 이 속한 repo 의 본 checkout(git common dir 의 부모) 에서 findTiered 로 찾은 파일과 그 repo 의 RepoRules. git repo 가 아니거나 파일·항목이 없으면 null
+}
+export fn planTeammate(role, from, branch?) -> TierPlan? {
+  role: `slcode orchestrate new` 가 팀원을 띄우기 전에 묻는다 — from 은 팀원이 일하거나 worktree 를 가르는 checkout, branch 는 새 worktree 의 브랜치 이름(worktree 팀원이 아니면 없다). 규칙이 없으면 null. 층(잡은 값): leader 의 새 worktree 면 branch 를 leader.branch 에 맞춰 보고(leader 칸이 있는데 맞지 않으면 허용 꼴을 보이며 던진다), 그 밖에는 from 에 꺼내진 브랜치를 leader.branch 에 맞춰 본다(맞으면 그 층 안이다). worker 의 새 worktree 는 worker.names 가 있으면 그 가운데 하나에 맞아야 한다(아니면 허용 꼴을 보이며 던진다). root 는 새 worktree 를 둘 폴더 — 층이 있으면 leader.folder 를 채운 것(파일의 root 기준), 없으면 주지 않는다(기본 <repo>.worktrees). standing 은 role 이 leader 이고 층이 있을 때 true(오래 사는 층 leader — flow 지침이 land 하지 않게 이른다). instructions 는 include 파일들의 글(파일마다 `Contents of <경로>:` 머리줄) — 채우지 못한 {이름} 이 있는 항목은 건너뛴다(층 밖의 팀원). {이름} 을 채운 파일이 없어도 건너뛴다(지침 파일이 없는 층 — ws 의 superlite.web). {이름} 이 없는 항목의 파일이 없으면 던진다(오타). 없으면 빈 글
+}
+export fn mergeMode(role, wt) -> MergeMode {
+  role: `slcode orchestrate merge` 의 합치는 방식 — wt 의 부모 브랜치가 그 repo 의 merge-in 꼴에 맞으면 그 방식(처음 맞는 것), 규칙이 없거나 맞는 꼴이 없으면 역할 기본(worker squash, leader no-ff)
+}
