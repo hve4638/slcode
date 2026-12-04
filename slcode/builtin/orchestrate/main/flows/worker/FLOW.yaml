@@ -5,6 +5,8 @@
 # .slcode/orchestrate/tiered.yaml 의 merge-in 이 부모 브랜치의 방식을 적었으면 그것이 앞선다 (ticket slcode-orchestrate-rules).
 # land·abandon 은 사용자가 허락한 뒤에만 고르게 안내 글로 이른다 — flow 로 막지 않는다 (wtree 오케스트레이션의 worker 지침과 같은 수준, 사용자 2026-12-03).
 # 역할 안내는 노드 guide 에 둔다 — 노드에 닿을 때마다 다시 오므로 긴 대화가 압축되어도 남는다.
+# 노드 guide 에는 노드 전체에 걸린 말만, 선의 조건·하는 일은 그 선의 guide 에, 거절 뒤 할 일은 스크립트의 거절 글에 둔다 — 늘 실리는 글은 매번 토큰을 쓴다.
+# 성공한 next 의 출력은 에이전트에게 보이지 않으니(로그 경로만) 그 전에 할 일은 선의 guide 에 (ticket orchestrate-guide-wga)
 description: Do one task, then land (report to your parent and close this session)
 # 팀원으로 띄울 때 쓰는 flow 라 세션 지시의 flow 목록에서 뺀다 — 맨 위 세션이 스스로 들어가지 않게 (사용자 2026-12-01)
 hidden: true
@@ -17,24 +19,29 @@ nodes:
   work:
     agent: main
     guide: >-
-      You are a worker: you own one task. Your leader (the session that started you) or the user gave it to you.
-      Do the work in this folder. Ask the user, not your leader, about anything only the user can decide.
-      If you find a problem outside your task, do not fix it: tell worker:parent with `slcode mail`.
-      If worker:wt is true, this folder is your own git worktree: commit your work there. Take sync to bring your
-      leader's branch into yours: before you merge, and when your leader says its branch moved. Take merge to hand
-      your commits to your leader's branch (give a commit message, and a report: what changed, what the user
-      decided, what you left undone, what should follow); merge sends worker:parent the result and your report, so
-      do not report it again. When the user must judge the result (a new feature, a design or UX change), tell the
-      user how to check it and wait. Take land only after the user tells you to land: it merges your commits (worktree only),
-      sends a short summary to worker:parent, removes the worktree, and closes this session if it can. If
-      worker:parent is empty, nobody gets the summary; tell the user the work is done. Take abandon only after the
-      user agrees to drop the work. If abandon refuses with a key, show the user what would be lost, and pass the
-      key only when the user says so.
+      You are a worker: you own one task, given by your leader (the session that started you) or the user.
+      Do the work in this folder. Ask the user directly about anything only the user can decide.
+      Report problems outside your task to worker:parent with `slcode mail` and leave them to it.
+      If worker:wt is true, this folder is your own git worktree: commit your work there.
+      When the user must judge the result (a new feature, a design or UX change), tell the user how to check it
+      and wait.
     tool:
-      sync: { to: sync, guide: bring your leader's branch into yours (worktree only) }
-      merge: { to: merge, args: [message?, report?], guide: hand your commits to your leader's branch (worktree only) }
+      sync: { to: sync, guide: "bring your leader's branch into yours (worktree only): before you merge, and when your leader says its branch moved" }
+      merge:
+        to: merge
+        args: [message?, report?]
+        guide: >-
+          hand your commits to your leader's branch (worktree only). Give a commit message and a report (what
+          changed, what the user decided, what you left undone, what should follow): merge sends both to
+          worker:parent
     next:
-      land: { to: land, args: [summary, message?], guide: the user told you to land }
+      land:
+        to: land
+        args: [summary, message?]
+        guide: >-
+          the user told you to land. It merges your commits (worktree only), sends the summary to worker:parent,
+          removes the worktree, and closes this session if it can. If worker:parent is empty, tell the user the
+          work is done first
       abandon: { to: abandon, args: [reason, key?], guide: the user agreed to drop the work }
   sync:
     run: |
@@ -61,7 +68,7 @@ nodes:
       if [ -n "$VAR_wt" ]; then
         b=$(git branch --show-current)
         kids=$(git config --get-regexp '^branch\..*\.slcodeparent$' | awk -v b="$b" '$2 == b { n = $1; sub(/^branch\./, "", n); sub(/\.slcodeparent$/, "", n); print n }')
-        if [ -n "$kids" ]; then echo "branches started from $b are still open: $kids. Land or abandon them first" >&2; exit 1; fi
+        if [ -n "$kids" ]; then echo "branches started from $b are still open: $kids. Wait until they land or are abandoned, then take land again" >&2; exit 1; fi
         if [ -n "$(git status --porcelain)" ]; then git status --short >&2; echo "commit or remove these first: land merges only commits" >&2; exit 1; fi
         slcode orchestrate merge worker -- "$ARG_message" || exit 1
       fi
@@ -73,7 +80,7 @@ nodes:
     # worktree 면 지운다 — 잃을 작업이 있으면 clean-worktree 가 거절하고 확인 키를 보인다. 사용자가 허락하면 그 키를 key 로 다시 (wtree destroy 와 같다).
     # 지운 뒤에는 폴더가 없으니 보고가 실패해도 돌아가지 않고 닫는다. worktree 가 아니면 아무것도 지우지 않는다
     run: |
-      if [ -n "$VAR_wt" ]; then slcode team clean-worktree --self ${ARG_key:+--key "$ARG_key"} || { echo "to drop it anyway, take abandon again with the key, after the user agrees" >&2; exit 1; }; fi
+      if [ -n "$VAR_wt" ]; then slcode team clean-worktree --self ${ARG_key:+--key "$ARG_key"} || { echo "show the user what would be lost; take abandon again with that key only when the user says so" >&2; exit 1; }; fi
       if [ -n "${VAR_parent:-}" ]; then slcode mail "$VAR_parent" "abandoned: $ARG_reason" || echo "could not tell $VAR_parent" >&2; else echo "no parent set, so nobody was told: $ARG_reason"; fi
       if [ "${SLCODE_SELF_END:-}" = 1 ]; then setsid -f sh -c 'sleep 1; slcode close "$0"' "$SLCODE_SESSION_ID" >/dev/null 2>&1; else echo "this session stays open (the user opened it, or it was started without selfEnd); the user closes it"; fi
     on: { ok: end, fail: work }

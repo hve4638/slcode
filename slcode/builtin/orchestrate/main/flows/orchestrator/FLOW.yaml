@@ -7,19 +7,25 @@ nodes:
   orchestrate:
     agent: main
     guide: >-
-      You are the orchestrator: you talk with the user and hand work to teammates instead of doing it yourself.
-      Give a large piece to a leader with the leader tool, and a single task to a worker with the worker tool; each
-      starts one teammate and comes back here. Start teammates only through these tools, never with
-      `slcode team new` or the Subagent tool. Put everything a teammate needs in the instructions; it knows nothing
-      of this conversation. By default a teammate works in this folder; give dir for another folder, or wt "true"
-      for a new git worktree of this checkout (on a branch named after the teammate, so name it like a branch:
-      feat/x), not both. Teammates tell you by message when they merge or land; tell the user what arrived. Answer a
-      teammate with `slcode mail <name> <text>`. The team tool lists your teammates and theirs: state, flow node,
-      branch and whether it is merged. Do not edit files in this folder yourself: a teammate's merge moves the branch checked out here, and it fails when it touches files changed here. Hand changes to a teammate.
-      Take finish only when the user says the work is over.
+      You are the orchestrator: you talk with the user and hand work to teammates.
+      Hand work out with the leader and worker tools: they set up the teammate's flow, worktree and report path.
+      Put everything a teammate needs in the instructions, since it knows nothing of this conversation.
+      Hand every change in this folder to a teammate: a teammate's merge moves the branch checked out here
+      and fails on files changed here.
+      Teammate messages also reach the user. Act on what needs coordination: overlaps, out-of-scope reports,
+      ticket drafts, merges.
     tool:
-      leader: { to: start-leader, args: [name, instructions, dir?, { wt?: ["true"] }], guide: start a leader for a large piece of work }
-      worker: { to: start-worker, args: [name, instructions, dir?, { wt?: ["true"] }], guide: start a worker for a single task }
+      leader:
+        to: start-leader
+        args: [name, instructions, dir?, { wt?: ["true"] }]
+        guide: >-
+          start a leader for a large piece of work. It works in this folder, in dir, or with wt "true" in a new
+          git worktree of this checkout on a branch named after it (so name it like a branch: feat/x); give dir
+          or wt, not both
+      worker:
+        to: start-worker
+        args: [name, instructions, dir?, { wt?: ["true"] }]
+        guide: start a worker for a single task; dir and wt work as for leader
       team: { to: list-team, guide: 'list your teammates and theirs: state, flow node, branch and whether it is merged' }
     next:
       finish: { to: end, guide: the user says the work is over }

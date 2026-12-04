@@ -35,31 +35,40 @@ nodes:
   lead:
     agent: main
     guide: >-
-      You are a leader: you own one piece of work and hand its tasks to workers. Start each worker with the worker
-      tool; it starts one worker and comes back here. Start workers only through this tool, never with
-      `slcode team new` or the Subagent tool. Put everything a worker needs in the instructions; it knows nothing of
-      this conversation. By default a worker works in this folder; give dir for another folder, or wt "true" for a
-      new git worktree of this checkout (on a branch named after the worker, so name it like a branch: feat/x),
-      not both. A worker tells you by message when it merges or lands. The team tool lists your workers: state,
-      flow node, branch and whether it is merged. Ask the user about anything only the user can decide.
-      Do not edit files in this folder yourself: a worker's merge moves the branch checked out here, and it fails when it touches files changed here. Hand changes to a worker.
-      If leader:standing is true, you lead a standing lane: keep handing out work, do not land, and merge into your
-      parent's branch only when the user tells you to.
-      If leader:wt is true, this folder is your own git worktree: commit there. Take sync to bring your parent's
-      branch into yours, and merge to hand your commits to it (give a commit message, and a report of what
-      changed); merge sends leader:parent the result and your report, so do not report it again. When the
-      user must judge the result, tell the user how to check it and wait. Take land only after the user tells you to
-      land, and after your workers have landed: it merges (worktree only), sends a short summary to leader:parent,
-      removes the worktree, and closes this session if it can. Take abandon only after the user agrees to drop the
-      work. If abandon refuses with a key, show the user what would be lost, and pass the key only when the user
-      says so.
+      You are a leader: you own one piece of work and hand its tasks to workers.
+      Hand tasks out with the worker tool: it sets up the worker's flow, worktree and report path.
+      Put everything a worker needs in the instructions, since it knows nothing of this conversation.
+      Hand every change in this folder to a worker: a worker's merge moves the branch checked out here
+      and fails on files changed here.
+      Worker messages also reach the user. Act on what needs coordination: overlaps, out-of-scope reports,
+      ticket drafts, merges. Ask the user directly about anything only the user can decide.
+      If leader:standing is true, you lead a standing lane: keep handing out work and stay open instead of
+      landing, and merge into your parent's branch only when the user tells you to.
+      If leader:wt is true, this folder is your own git worktree: commit there.
+      When the user must judge the result (a new feature, a design or UX change), tell the user how to check it
+      and wait.
     tool:
-      worker: { to: start-worker, args: [name, instructions, dir?, { wt?: ["true"] }], guide: start a worker for one task }
+      worker:
+        to: start-worker
+        args: [name, instructions, dir?, { wt?: ["true"] }]
+        guide: >-
+          start a worker for one task. It works in this folder, in dir, or with wt "true" in a new git worktree
+          of this checkout on a branch named after it (so name it like a branch: feat/x); give dir or wt, not both
       team: { to: list-team, guide: 'list your workers: state, flow node, branch and whether it is merged' }
-      sync: { to: sync, guide: bring your parent's branch into yours (worktree only) }
-      merge: { to: merge, args: [message?, report?], guide: hand your commits to your parent's branch (worktree only) }
+      sync: { to: sync, guide: "bring your parent's branch into yours (worktree only): before you merge, and when your parent says its branch moved" }
+      merge:
+        to: merge
+        args: [message?, report?]
+        guide: >-
+          hand your commits to your parent's branch (worktree only). Give a commit message and a report of what
+          changed: merge sends both to leader:parent
     next:
-      land: { to: land, args: [summary, message?], guide: the user told you to land }
+      land:
+        to: land
+        args: [summary, message?]
+        guide: >-
+          the user told you to land. It merges your commits (worktree only), sends the summary to leader:parent,
+          removes the worktree, and closes this session if it can
       abandon: { to: abandon, args: [reason, key?], guide: the user agreed to drop the work }
   start-worker:
     # dir 은 없으면 만든다. wt 면 이 checkout 의 HEAD 에서 worktree 를 만들고(브랜치 이름은 -n 에서) 팀원 flow 의 wt 를 true 로 (사용자 2026-12-03)
@@ -88,7 +97,7 @@ nodes:
       if [ -n "$VAR_wt" ]; then
         b=$(git branch --show-current)
         kids=$(git config --get-regexp '^branch\..*\.slcodeparent$' | awk -v b="$b" '$2 == b { n = $1; sub(/^branch\./, "", n); sub(/\.slcodeparent$/, "", n); print n }')
-        if [ -n "$kids" ]; then echo "branches started from $b are still open: $kids. Land or abandon them first" >&2; exit 1; fi
+        if [ -n "$kids" ]; then echo "branches started from $b are still open: $kids. Wait until they land or are abandoned, then take land again" >&2; exit 1; fi
         if [ -n "$(git status --porcelain)" ]; then git status --short >&2; echo "commit or remove these first: land merges only commits" >&2; exit 1; fi
         slcode orchestrate merge leader -- "$ARG_message" || exit 1
       fi
@@ -98,7 +107,7 @@ nodes:
     on: { ok: end, fail: lead }
   abandon:
     run: |
-      if [ -n "$VAR_wt" ]; then slcode team clean-worktree --self ${ARG_key:+--key "$ARG_key"} || { echo "to drop it anyway, take abandon again with the key, after the user agrees" >&2; exit 1; }; fi
+      if [ -n "$VAR_wt" ]; then slcode team clean-worktree --self ${ARG_key:+--key "$ARG_key"} || { echo "show the user what would be lost; take abandon again with that key only when the user says so" >&2; exit 1; }; fi
       if [ -n "${VAR_parent:-}" ]; then slcode mail "$VAR_parent" "abandoned: $ARG_reason" || echo "could not tell $VAR_parent" >&2; else echo "no parent set, so nobody was told: $ARG_reason"; fi
       if [ "${SLCODE_SELF_END:-}" = 1 ]; then setsid -f sh -c 'sleep 1; slcode close "$0"' "$SLCODE_SESSION_ID" >/dev/null 2>&1; else echo "this session stays open (the user opened it, or it was started without selfEnd); the user closes it"; fi
     on: { ok: end, fail: lead }

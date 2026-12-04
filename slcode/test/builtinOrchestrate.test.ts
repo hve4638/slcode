@@ -287,7 +287,7 @@ test('worktree 팀원의 sync·merge 는 자기 worktree 명령을 부르고, me
     const back = await r.failed();
     assert.equal(back.node, node);
     assert.deepEqual(r.calls(), ['team|clean-worktree|--self|'], name);
-    assert.match(back.text, /take abandon again with the key, after the user agrees/);
+    assert.match(back.text, /show the user what would be lost; take abandon again with that key only when the user says so/);
     await r.f.close();
   }
 });
