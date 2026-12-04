@@ -42,7 +42,7 @@ test('cachedEffect: 켜져 있고 지금 글이 기록할 때와 똑같고 껐�
 });
 
 test('slcodeSection: SLCODE_PROMPT 의 절 하나', () => {
-  assert.match(slcodeSection('slcode display'), /^# slcode display\n[\s\S]*%20\. Use this/);
+  assert.match(slcodeSection('slcode display'), /^# slcode display\n[\s\S]*must be a link[\s\S]*%20\. Backticks/);
   assert.match(slcodeSection('slcode flow'), /^# slcode flow\n/);
   assert.equal(slcodeSection('nope'), '');
   assert.equal(slcodeSection('slcode flows', '# slcode agent: a\nx\n\n# slcode flows\n- w: work\n\n# slcode subagents and teammates\ny'), '# slcode flows\n- w: work');
