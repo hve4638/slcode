@@ -1919,6 +1919,8 @@ export function mountAgentFront(root, transport, opts = {}) {
   const workingKids = () => kids.filter((k) => k.state && k.state !== 'idle' && k.state !== 'exited');
   const goTask = (card) => { closePop(); card.open = true; const run = card.parentElement?.closest('.tool.run'); if (run) run.open = true; card.scrollIntoView({ block: 'center' }); };
   let popOpen = null; // 'fam' | 'run' | null
+  // 세션 목록의 꺼진 세션은 맨 아래 한 줄로 접어 두고, 그 줄을 누르면 펼친다. 목록을 닫으면 다시 접힌다 (ticket session-pill-closed, 사용자 2026-12-05 후보 A)
+  let famMore = false, famMoreJump = false;
   const closePop = () => { if (popOpen) { popOpen = null; paintWk(); } };
   // 목록과 알약 밖을 누르면 닫는다 — 알약 줄의 빈 곳·출력 창도 바깥 (사용자 2026-11-26). 알약은 제 click 으로 여닫는다
   el.addEventListener('pointerdown', (e) => { const k = e.target.closest?.('.pop, .pl'); if (popOpen && k?.parentNode !== wk && !flowBtn.contains(e.target)) closePop(); });
@@ -1967,6 +1969,10 @@ export function mountAgentFront(root, transport, opts = {}) {
     // 혼자(관련 세션이 이 세션 하나)면 세션 알약을 두지 않는다 (사용자 2026-11-26)
     const alone = sessions.length <= 1;
     if (popOpen === 'fam' && alone) popOpen = null;
+    if (popOpen !== 'fam') famMore = false;
+    // 알약 숫자는 지금 세션과 살아 있는 세션만 센다. 살아 있는 것이 지금 세션 하나여도 꺼진 세션이 있으면 알약은 남는다 (ticket session-pill-closed)
+    const others = sessions.filter((s) => s.id !== current), offs = others.filter((s) => !s.live);
+    const liveN = sessions.filter((s) => s.live || s.id === current).length;
     const fv = flowLive();
     if (popOpen === 'flow' && !fv) popOpen = null;
     const toggle = (key) => {
@@ -1975,8 +1981,11 @@ export function mountAgentFront(root, transport, opts = {}) {
       paintWk();
     };
     const pill = (key, cls, ...kids) => h('button', { class: `pl ${cls}${popOpen === key ? ' open' : ''}`, onclick: () => toggle(key) }, ...kids);
-    let pop = null;
-    if (popOpen === 'fam') pop = [famRow(sessions.find((s) => s.id === current) ?? { id: current, title: info?.title, live: true }), ...sessions.filter((s) => s.id !== current).map(famRow)];
+    let pop = null, moreRow = null;
+    if (popOpen === 'fam') {
+      moreRow = offs.length ? h('div', { class: `more${famMore ? ' open' : ''}`, onclick: () => { famMore = !famMore; famMoreJump = famMore; paintWk(); } }, h('span', { class: 'chev' }, '›'), `꺼진 세션 ${offs.length}개`) : null;
+      pop = [famRow(sessions.find((s) => s.id === current) ?? { id: current, title: info?.title, live: true }), ...others.filter((s) => s.live).map(famRow), moreRow, ...(famMore ? offs.map(famRow) : [])];
+    }
     else if (popOpen === 'run') {
       const agents = agentTasks.map(taskRow);
       const back = [...shells.map(shellRow), ...bg.map(bgRow)];
@@ -1986,13 +1995,20 @@ export function mountAgentFront(root, transport, opts = {}) {
     // 열지 못한 꺼진 팀원 화면(refuseSession)은 info 가 없다 — 관련 세션 목록의 parent 로
     const par = info?.parent ?? family?.sessions.find((x) => x.id === (current ?? refused))?.parent;
     const up = par?.kind === 'child' ? sessions.find((x) => x.id === par.id) ?? { id: par.id, title: null } : null;
-    // 출력 창은 떼지 않는다 — 다시 붙이면 스크롤이 맨 위로 간다
+    // 출력 창은 떼지 않는다 — 다시 붙이면 스크롤이 맨 위로 간다. 열린 목록은 다시 그려도 스크롤 자리를 지킨다 (펼친 꺼진 세션을 보는 동안 맨 위로 튀지 않게)
+    const oldPop = wk.querySelector(':scope > .pop'), keepTop = oldPop?._key === popOpen ? oldPop.scrollTop : 0;
     for (const c of [...wk.children]) if (c !== term.el) c.remove();
+    const popEl = pop ? h('div', { class: `pop${popOpen === 'flow' ? ' fpop' : ''}` }, ...pop) : null;
     wk.prepend(...[
       up ? famGo(up, 'pl back', icon('chevron'), h('span', { class: 'nm' }, famName(up))) : null,
-      alone ? null : pill('fam', `${mates.length ? 'busy' : 'calm'} fam-chip`, h('span', { class: 'rd' }), `세션 ${sessions.length} ▾`),
+      alone ? null : pill('fam', `${mates.length ? 'busy' : 'calm'} fam-chip`, h('span', { class: 'rd' }), `세션 ${liveN} ▾`),
       n ? pill('run', 'busy', h('span', { class: 'rd' }), `${n} 실행 중`) : null,
-      pop ? h('div', { class: `pop${popOpen === 'flow' ? ' fpop' : ''}` }, ...pop) : null].filter(Boolean));
+      popEl].filter(Boolean));
+    if (popEl) {
+      popEl._key = popOpen; popEl.scrollTop = keepTop;
+      if (famMoreJump && moreRow) popEl.scrollTop = moreRow.offsetTop - 5; // 막 펼쳤으면 접힌 줄을 목록 위쪽으로 올려 펼친 세션이 보이게
+    }
+    famMoreJump = false;
     if (!term.el.parentNode) wk.append(term.el);
     flowBtn.hidden = !fv;
     flowBtn.className = `ghost flowb${fv?.state === 'running' ? ' busy' : fv?.state === 'blocked' ? ' blk' : ''}${popOpen === 'flow' ? ' open' : ''}`;

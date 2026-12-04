@@ -72,6 +72,8 @@ test('웹 세션 전환: 페이지를 새로 읽지 않고 바뀌고, 숨은 화
   const kid = await spawnCore({ dir, cwd: work, title: 'kid', parent: { id: h.session.id, kind: 'child' } });
   const owner = await connectSession(kid.sock);
   await owner.request('core.own', { pid: process.pid, follows: true });
+  // 꺼진 팀원 — 세션 알약은 세지 않고 목록 맨 아래 한 줄로 접어 둔다 (ticket session-pill-closed)
+  EventLog.create(corePaths(dir).sessionsDir, { id: 'offkid01', vendor: 'claude', cwd: work, title: 'gone', createdAt: 2, permissionMode: 'default', raw: false, parent: { id: h.session.id, kind: 'child' } }).close();
   try {
     // 화면이 보낸 프레임을 연결 주소와 함께 남긴다 — 숨은 화면의 활동 신호를 보려고
     await b.send('Page.addScriptToEvaluateOnNewDocument', { source: `window.__sent = []; { const s = WebSocket.prototype.send; WebSocket.prototype.send = function (d) { window.__sent.push([this.url, String(d)]); return s.call(this, d); }; }` });
@@ -86,6 +88,15 @@ test('웹 세션 전환: 페이지를 새로 읽지 않고 바뀌고, 숨은 화
     await b.ev(`${visible}.querySelector('.fam-chip').click()`);
     await b.until(`document.querySelectorAll('.session-slot').length === 2`, '미리 불러오기');
     await b.until(`[...document.querySelectorAll('.session-slot[inert] .hdr .title')].some((t) => t.textContent === 'kid')`, '자손 화면 준비');
+    const rows = `[...${visible}.querySelectorAll('.wk .pop .r .t')].map((t) => t.textContent)`;
+    assert.equal(await b.ev(`${visible}.querySelector('.fam-chip').textContent`), '세션 2 ▾', '꺼진 세션은 세지 않는다');
+    assert.deepEqual(await b.ev(rows), ['main지금 세션', 'kid']);
+    assert.equal(await b.ev(`${visible}.querySelector('.wk .pop .more').textContent`), '›꺼진 세션 1개');
+    await b.ev(`${visible}.querySelector('.wk .pop .more').click()`);
+    assert.deepEqual(await b.ev(rows), ['main지금 세션', 'kid', 'gone'], '펼치면 꺼진 세션');
+    await b.ev(`${visible}.querySelector('.fam-chip').click()`);
+    await b.ev(`${visible}.querySelector('.fam-chip').click()`);
+    assert.deepEqual(await b.ev(rows), ['main지금 세션', 'kid'], '다시 열면 접혀 있다');
     // 같은 탭 이동 — 같은 문서, 주소가 바뀌고, 입력창에 포커스
     await b.ev(`[...${visible}.querySelectorAll('.wk .pop a.r')].find((a) => a.textContent.includes('kid')).click()`);
     await b.until(titleIs('kid'), '자손 화면');
