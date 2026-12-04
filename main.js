@@ -321,8 +321,16 @@ export function activate(api) {
   /** slcode.new 의 기다림 — key → {resolve, reject}. 같은 보존 카드를 두 창이 열면 started 가 두 번 올 수 있어 처음 것만 */
   const waits = new Map();
 
+  // 임시 진단 (ticket slcode-card-switch-keyboard-focus) — 카드 화면이 보낸 포커스 기록 줄을 이 머신의 ~/.cache/slcode-focus-diag.log 에 붙인다. 설정 focusDiag 가
+  // 꺼져 있으면 적지 않는다. 답은 켜짐 여부 — 카드는 이 답으로 기록을 켜고 끈다. 원인 확정 뒤 지운다
+  async function focusDiag(lines) {
+    if ((await api.settings.get('focusDiag')) !== true || (await api.platform()).os === 'windows') return false;
+    if (Array.isArray(lines) && lines.length) await api.proc.run(`mkdir -p "$HOME/.cache" && printf '%s\\n' ${lines.map(shq).join(' ')} >> "$HOME/.cache/slcode-focus-diag.log"`);
+    return true;
+  }
+
   api.expose('host', {
-    command, list, sidebar, cards, closed, forceClose, want, closedByClient, closeTeammate, adopt, checkUpdate, startPage, startList, startCall, discard,
+    command, list, sidebar, cards, closed, forceClose, want, closedByClient, closeTeammate, adopt, checkUpdate, startPage, startList, startCall, discard, focusDiag,
     started(key, id) { const w = waits.get(key); if (w) { waits.delete(key); w.resolve(id); } },
     failed(key, reason) { const w = waits.get(key); if (w) { waits.delete(key); w.reject(new Error(String(reason))); } },
   });

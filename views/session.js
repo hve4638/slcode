@@ -64,6 +64,50 @@ function translator(ctx) {
   };
 }
 
+// 임시 진단 (ticket slcode-card-switch-keyboard-focus, 사용자 2026-12-04) — 앱(WebView2)에서 Alt+↑/↓ 로 카드를 옮기면 새 카드에 포커스가 가지 않는다.
+// 웹 Chromium 에서는 재현되지 않아, 설정 focusDiag 를 켠 사용자 실기의 기록으로 원인을 확정한다. 켜져 있으면 카드가 보이거나 숨은 뒤 1.5초 동안의 포커스 사건·표본과
+// 숨은 동안 이 문서가 받은 포커스·키(값은 적지 않는다)를 main 이 파일에 적는다. 켜짐은 main 의 답으로 알고 카드가 보이거나 숨을 때마다 다시 묻는다. 원인 확정 뒤 지운다
+const DIAG_MS = 1500, DIAG_SAMPLES = [0, 16, 50, 150, 500, 1000, 1500];
+function focusDiag(host, label, root) {
+  let on = false, until = 0, buf = [], timer = 0, samples = [];
+  const shown = () => root.getClientRects().length > 0;
+  const desc = (t) => {
+    if (!t) return 'null';
+    if (t === window) return 'window';
+    if (t === document.body) return 'body';
+    if (!(t instanceof Element)) return String(t);
+    return t.tagName.toLowerCase() + (typeof t.className === 'string' && t.className ? `.${t.className.split(' ')[0]}` : '');
+  };
+  const ask = (lines) => host('focusDiag', lines).then((v) => { on = v === true; }, () => {});
+  const flush = () => { timer = 0; const lines = buf; buf = []; if (lines.length) void ask(lines); };
+  /** force — 1.5초 밖이어도 적는다 (숨은 카드가 받은 포커스·키) */
+  const note = (what, force = false) => {
+    if (!on || (!force && performance.now() > until)) return;
+    buf.push(`${new Date().toISOString().slice(11, 23)} card=${label()} ${what} | shown=${shown() ? 1 : 0} hasFocus=${document.hasFocus() ? 1 : 0} ae=${desc(document.activeElement)}`);
+    timer ||= setTimeout(flush, 300);
+  };
+  addEventListener('focus', (e) => { if (e.target === window) note('window focus', !shown()); });
+  addEventListener('blur', (e) => { if (e.target === window) note('window blur', !shown()); });
+  document.addEventListener('focusin', (e) => note(`focusin ${desc(e.target)}`, !shown()));
+  document.addEventListener('focusout', (e) => note(`focusout ${desc(e.target)} related=${desc(e.relatedTarget)}`, !shown()));
+  addEventListener('keydown', (e) => {
+    const mods = ['ctrlKey', 'altKey', 'shiftKey', 'metaKey'].filter((k) => e[k]).map((k) => k.slice(0, -3)).join('+');
+    note(`keydown ${mods ? `${mods}+` : ''}${e.key.length === 1 ? 'char' : e.key}`, !shown());
+  }, true);
+  void ask([]);
+  return {
+    note,
+    /** IntersectionObserver 의 보임·숨음 — 1.5초 창을 열고 포커스를 표본으로 적는다 (앞선 보임·숨음의 남은 표본은 지운다) */
+    seen(vis) {
+      void ask([]);
+      until = performance.now() + DIAG_MS;
+      note(vis ? 'show' : 'hide');
+      for (const t of samples) clearTimeout(t);
+      samples = DIAG_SAMPLES.map((ms) => setTimeout(() => note(`${vis ? 'show' : 'hide'}+${ms}`), ms));
+    },
+  };
+}
+
 let cleanup = () => {};
 
 /** @param {HTMLElement} el @param {import('@superlite/plugin').ViewCtx} ctx */
@@ -288,8 +332,13 @@ export function mount(el, ctx) {
         c.inset = new ResizeObserver(report); c.inset.observe(hdr, { box: 'border-box' }); report(); // 알리는 값(offsetHeight)이 padding·border 를 넣은 높이라 그 상자를 본다
       }
       // 카드가 보이게 되면 입력창으로 — 숨은 뒤에 도는 예약은 건너뛴다
-      const focusIn = () => requestAnimationFrame(() => { if (root.getClientRects().length) window.postMessage({ type: 'slcode.focus' }, '*'); });
-      c.io = new IntersectionObserver((es) => { if (es[0].isIntersecting) focusIn(); });
+      const diag = focusDiag(host, () => c.title || c.id || c.key, root);
+      const focusIn = () => requestAnimationFrame(() => {
+        const vis = root.getClientRects().length > 0;
+        diag.note(`focusIn ${vis ? 'post' : 'skip'}`);
+        if (vis) window.postMessage({ type: 'slcode.focus' }, '*');
+      });
+      c.io = new IntersectionObserver((es) => { diag.seen(es[0].isIntersecting); if (es[0].isIntersecting) focusIn(); });
       c.io.observe(root);
     } catch (e) { c.web = null; startFailed(`화면을 그리지 못했습니다: ${e?.message ?? e}`); } // c.web 을 남기면 render 가 문서를 다시 읽어 되풀이한다
   }
