@@ -627,7 +627,7 @@ async function resumeLog(log: EventLog, skip: (keyof Flags)[] = ['title', 'mode'
   let live = false;
   try { (await connectSession(log.sockPath)).close(); live = true; } catch {}
   if (live && flags.stdio) return attachStdio(log); // 살아 있는 세션의 소켓을 stdin/stdout 으로 중계 — superlite 카드가 떠 있는 세션에 붙는 길
-  if (toCard()) openCard(['slcode.resume', '--id', log.meta.id], skip);
+  if (toCard()) openCard(['slcode.resume', ...(byPerson() ? ['--focus'] : []), '--id', log.meta.id], skip);
   if (live) return printWeb(log);
   await serve({ cwd: log.meta.cwd, resume: log.meta.id });
 }
@@ -757,7 +757,8 @@ function openCard(verb: string[], skip: (keyof Flags)[]): void {
   process.stdout.write(r.stdout);
   process.exit(0);
 }
-/** 사람이 이 터미널에서 친 호출인가 — 그때만 slcode.new 에 --focus 를 붙여 새 카드로 넘어간다 (ticket slcode-new-card-no-focus, 사용자 2026-10-25).
+/** 사람이 이 터미널에서 친 호출인가 — 그때만 slcode.new·slcode.resume 에 --focus 를 붙여 새 카드로 넘어간다 (ticket slcode-new-card-no-focus, 사용자 2026-10-25;
+ *  resume 은 ticket slcode-card-replace-adopt, 사용자 2026-12-04).
  *  에이전트가 친 명령은 env 표식으로 거른다: slcode 세션 안(SLCODE_SESSION_ID), Claude Code(CLAUDECODE), Codex(CODEX_THREAD_ID — 0.159 실측, tty 를 켜고
  *  치기도 해서 TTY 만으로는 못 거른다). CLAUDE_* 접두어는 사람 셸에도 있어(.bashrc) 보지 않는다. 표식을 모르는 도구·$(slcode new) 는 stdin·stdout TTY 로 거른다 */
 function byPerson(): boolean {
@@ -779,7 +780,7 @@ function newCard(cwd: string): void {
 async function pickClosed(cwd: string) {
   const rows = await closedSessions(P.sessionsDir, cwd);
   if (!rows.length) { err(`no closed session in ${cwd}`); process.exit(1); }
-  if (toCard()) openCard(['slcode.resume', '--cwd', cwd], ['title', 'mode', 'raw', 'no-inspect', 'no-web', 'dir']);
+  if (toCard()) openCard(['slcode.resume', ...(byPerson() ? ['--focus'] : []), '--cwd', cwd], ['title', 'mode', 'raw', 'no-inspect', 'no-web', 'dir']);
   const pad = (n: number) => String(n).padStart(2, '0');
   const stamp = (t: number) => { const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
   for (const m of rows) console.log(`${m.id}  ${stamp(closedTime(m))}  ${m.title ?? '-'}`);

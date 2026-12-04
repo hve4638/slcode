@@ -20,6 +20,7 @@ const START_NAME = 'Start'; // 시작 화면 카드의 제목
 const FAR = Number.MAX_SAFE_INTEGER; // attach since — 이력은 화면이 그린다, 여기선 pending 만
 // superlite plugin-api 의 오류 코드 — 백엔드 연결이 끊겨 실패한 호출. 기동 실패가 아니라 다시 붙으면 이어 붙는다 (ticket slcode-card-backend-drop-notice)
 const BACKEND_DISCONNECTED = 'BACKEND_DISCONNECTED';
+const HANDOFF_MS = 60_000; // [restart required] 의 숨긴 새 카드가 교체를 확정하기를 기다리는 시간
 const ALIVE_MS = 60_000, ALIVE_SECS = 180; // 동그라미(idle·running) 다시 보내기 주기와 그 알림의 duration — 이 화면이 죽으면 duration 뒤 비활성
 // 이 화면의 표 — 카드 서비스의 stdio 는 같은 폴더를 연 모든 superlite 창에 방송된다. 요청 id 앞에 붙여 다른 창의 응답을 가려낸다
 const WIN = Math.random().toString(36).slice(2, 8);
@@ -77,8 +78,8 @@ export function mount(el, ctx) {
     spawn: !st.id && st.spawn ? st.spawn : null, // slcode.new 의 새 세션 — 세션 id 를 알면 main 에 알리고 state 에서 지운다
     // 동사 없는 `slcode` 의 시작 화면 카드 — 그 폴더 (ticket slcode-session-profile, 사용자 2026-10-30). 고르면 이 카드가 새 세션(spawn)이나 이어서 할 세션(id)이 된다
     start: !st.id && typeof st.start === 'string' ? st.start : null,
-    takeover: !!st.takeover, from: st.from ?? null, // 핸드오프의 새 카드 — 소유권을 가져오고, 붙으면 옛 카드(from)를 옮긴다
-    moved: !!st.moved, // 핸드오프로 옮겨진 카드 — 다시 붙지 않는다
+    takeover: !!st.takeover, from: st.from ?? null, // 핸드오프의 숨긴 새 카드 — 소유권을 가져오고, 붙으면 옛 카드(from)의 자리로 교체를 확정한다
+    handoff: null, // 옛 카드 — 숨긴 새 카드를 기다리는 제한 시간
     seen: !!st.seen, // 사이드바가 눌러 연 새 카드 — 붙으면 "봤다" 신호를 한 번 (ticket slcode-sidebar-orca)
     title: null, state: null, dot: null, conn: null, unsub: null, attached: false, hello: false, lost: false, closing: false,
     web: null, url: null, frame: null, shown: null, port: null, fwd: new Map(), portSeq: 0,
@@ -159,9 +160,9 @@ export function mount(el, ctx) {
 
   /** 동그라미 (ticket slcode-notify-presets) — 세션이 살아 있으면 idle(회색), 도는 동안 running(파랑, 끝남·질문이 오면 yield 로 물러난다).
    *  둘 다 keep·silent 라 상자에 오르지 않고 카드를 봐도 남는다. ALIVE_MS 마다 같은 id 로 다시 보내(again) 이 화면이 죽으면 duration 뒤 비활성.
-   *  세션이 닫히거나 카드가 옮겨지면 이 카드의 알림을 모두 비활성으로 */
+   *  세션이 닫히면 이 카드의 알림을 모두 비활성으로 */
   function dot(again = false) {
-    const k = c.moved || c.state === null || c.state === 'exited' ? null : c.state === 'running' ? 'running' : 'idle';
+    const k = c.state === null || c.state === 'exited' ? null : c.state === 'running' ? 'running' : 'idle';
     if (k === c.dot && !(again && k)) return;
     c.dot = k;
     if (!k) { void ctx.notify.clear(); return; }
@@ -178,7 +179,7 @@ export function mount(el, ctx) {
   function render() {
     c.shown = shownKey();
     // 이 문서에 그린 화면은 지울 수 없다 (mountAgentFront 에 unmount 가 없다). 새 화면 파일을 그릴 때는 문서를 다시 읽는다 — superlite 가 새 문서에 mount 를 다시 부른다.
-    // 안내 문구로 바뀔 때(세션 닫힘·옮겨짐)는 떼어 두기만 한다. 다시 읽으면 닫힌 세션을 되살린다
+    // 안내 문구로 바뀔 때(세션 닫힘)는 떼어 두기만 한다. 다시 읽으면 닫힌 세션을 되살린다
     if (flat.on && c.web) { location.reload(); return; }
     el.innerHTML = '';
     c.io?.disconnect(); c.frame = null;
@@ -209,7 +210,7 @@ export function mount(el, ctx) {
     } else {
       const p = document.createElement('div');
       p.style.cssText = 'margin:auto;font:13px system-ui;opacity:.8';
-      p.textContent = c.moved ? '새 카드로 옮겨졌습니다' : c.error ? `slcode 를 준비하지 못했습니다: ${c.error}` : c.note ?? (c.state === 'exited' ? '세션이 닫혔습니다' : 'slcode 세션을 띄우는 중…');
+      p.textContent = c.error ? `slcode 를 준비하지 못했습니다: ${c.error}` : c.note ?? (c.state === 'exited' ? '세션이 닫혔습니다' : 'slcode 세션을 띄우는 중…');
       if (c.error) { // 받기·기동 실패 — 사유를 보이고 다시 시도 (설정을 고친 뒤 등)
         p.style.cssText += ';max-width:80%;text-align:center;white-space:pre-wrap';
         const b = document.createElement('button');
@@ -358,7 +359,7 @@ export function mount(el, ctx) {
 
   // ---- 기동·연결 (attach-or-start). 선구독 → open(start+connect) → 이미 돌고 있었으면 hello 가 없으니 server.info 로 id
   async function ensure() {
-    if (c.moved || c.start) return;
+    if (c.start) return;
     if (c.conn || c.starting) return c.starting;
     c.starting = (async () => {
       let dropped = false; // 이 시도에서 연 연결이 끊겼다
@@ -408,8 +409,9 @@ export function mount(el, ctx) {
     })();
     return c.starting;
   }
-  /** 기동 실패 — 사유와 [다시 시도] 를 보인다. 다시 붙지 않는다(state exited) */
+  /** 기동 실패 — 사유와 [다시 시도] 를 보인다. 다시 붙지 않는다(state exited). 핸드오프의 숨긴 새 카드면 사유를 옛 카드에 넘기고 교체를 취소한다 */
   function startFailed(reason) {
+    if (c.from) { void ctx.post({ type: 'handoffFailed', key: c.from, reason }); c.from = null; void ctx.cancelReplace(); return; }
     c.state = 'exited'; c.note = null; c.error = reason; dot(); render();
     if (c.spawn) void host('failed', c.key, c.error).catch(() => {});
     void ctx.notify(`slcode: ${c.error}`, { color: 'red' });
@@ -421,7 +423,7 @@ export function mount(el, ctx) {
     return r?.status === 'failed' ? r.reason : otherwise;
   }
   /** 끊긴 카드 다시 붙기 — 이 화면이 떠 있는 동안(배경 세션이어도 카드 세션의 연결로 붙는다) */
-  function resume() { if (c.lost && !c.conn && c.state !== 'exited' && !c.closing && !c.moved) void reattach(); }
+  function resume() { if (c.lost && !c.conn && c.state !== 'exited' && !c.closing) void reattach(); }
   /** 스스로 붙기(화면이 뜰 때·끊긴 뒤) — 일부러 닫은 세션은 다시 띄우지 않는다 (ticket slcode-flow-superlite-robustness, 사용자 2026-12-01). 서비스 명령이
    *  resume 이라 꺼진 세션을 새로 띄우는데, land 한 팀원의 카드가 창 새로고침·새 창·연결 복구 때마다 그 팀원을 되살렸다. session.closed 를 들었을 때와 같게
    *  닫힌 카드로 두고 닫기 요청을 건다. 닫힌 뒤에 누가 열라고 한 세션은 main 이 가려 준다(closedByClient). 물을 수 없으면 지금까지처럼 띄운다 */
@@ -497,35 +499,31 @@ export function mount(el, ctx) {
 
   // ---- serve 교체 (ticket slcode-core-serve-split 2단계, 사용자 확정 2026-10-14·2026-10-19) — 화면의 [업데이트]·[restart required] 가 부른다.
   // serve 의 stdio 를 거치지 않는 것은 그 카드를 띄운 모든 브라우저가 stdio 메시지를 받아 핸드오프가 여러 번 일어나기 때문이다
-  /** [restart required] — 이 카드 바로 다음에 새 카드를 열어(사용자가 보고 있으면 그쪽으로 넘어간다) 새 serve 가 --takeover 로 같은 세션을 이어받게 한다.
-   *  새 카드가 붙으면 renderer 를 거쳐 이 카드를 moveOut 으로 정리한다. 새 카드가 뜨지 못하면 새 카드에 사유가 보이고 이 카드는 그대로다 (사용자 2026-10-19) */
+  /** [restart required] — 이 카드를 대상으로 숨긴 새 카드를 연다(superlite staged 교체, ticket slcode-card-replace-adopt). 새 카드의 serve 가 --takeover 로
+   *  같은 세션의 소유권을 가져오면 새 카드가 교체를 확정해 이 카드 자리에 들어오고 이 카드는 닫힌다 — 이 카드의 serve 는 이미 소유자가 아니라 세션을 닫지 않는다.
+   *  새 카드가 뜨지 못하면 새 카드가 사유를 보내고 스스로 취소한다. HANDOFF_MS 안에 확정되지 않으면 이 카드가 취소한다. 어느 쪽이든 이 카드는 그대로 (사용자 2026-12-04) */
   async function handoff() {
     if (!c.id || !ctx.tabId) throw new Error('세션이 아직 준비되지 않았습니다');
+    if (c.handoff) throw new Error('새 카드를 띄우는 중입니다');
     const key = newKey();
-    await ctx.views.open(VIEW, { key, id: c.id, takeover: true, from: c.key }, { as: 'card', key, title: c.title || DEFAULT_NAME, preserve: true, opener: ctx.tabId, focus: true });
+    await ctx.views.open(VIEW, { key, id: c.id, takeover: true, from: c.key }, { as: 'card', key, title: c.title || DEFAULT_NAME, preserve: true, replace: ctx.tabId, staged: true });
+    c.handoff = setTimeout(() => { void ctx.cancelStaged(); handoffFailed(`새 카드가 ${HANDOFF_MS / 1000}초 안에 뜨지 않았습니다`); }, HANDOFF_MS);
     return { ok: true };
   }
-  /** 핸드오프의 새 카드에 serve 가 붙었다(소유권을 가져왔다) — 옛 카드를 옮겨진 카드로(이 창의 renderer 가 전한다), state 의 takeover 는 지운다 */
+  /** 숨긴 새 카드가 뜨지 못했다 — 이 카드가 계속 세션을 보인다. 새 카드가 남긴 세션 기록(known)을 이 카드로 되돌린다 */
+  function handoffFailed(reason) {
+    clearTimeout(c.handoff); c.handoff = null;
+    remember();
+    void ctx.notify(`slcode: 새 판으로 바꾸지 못했습니다: ${reason}`, { color: 'red' });
+  }
+  /** 핸드오프의 새 카드에 serve 가 붙었다(소유권을 가져왔다) — 교체를 확정하고 state 의 takeover·from 은 지운다. 대상(옛 카드)이 그 사이 사라졌으면 superlite 가 이 카드를 거둔다 */
   function handedOver() {
-    c.takeover = false; // 다시 띄울 때는 보통 resume — 그 사이 소유권이 다른 카드로 갔을 수 있다. 기동에 실패한 동안은 남긴다 — [다시 시도] 가 takeover 없이 붙으면 옛 카드를 정리할 때 옛 serve 가 세션을 닫는다
+    c.takeover = false; // 다시 띄울 때는 보통 resume — 그 사이 소유권이 다른 카드로 갔을 수 있다
     if (!c.from) return;
-    void ctx.post({ type: 'moveOut', from: c.from });
     c.from = null;
+    void ctx.commitReplace().catch(() => {});
     c.savedId = c.id; void ctx.setState({ key: c.key, id: c.id });
   }
-  /** 옮겨진 카드 — 서비스를 멈추고(소유권이 새 카드로 가서 세션은 산다) 안내를 보인 뒤 닫기 요청([D], 사용자가 확인한다).
-   *  state·shared 에 남겨 새로고침·다른 브라우저에서도 다시 붙지 않는다 */
-  async function moveOut() {
-    if (c.moved) return;
-    c.moved = true; c.url = null; c.web = null;
-    detach(); render(); dot();
-    void ctx.setState({ key: c.key, id: c.id, moved: true });
-    void ctx.shared?.set('moved', true).catch(() => {});
-    await ctx.services.stop(SVC, { owner }).catch(() => {});
-    if (ctx.tabId) void ctx.verbs.run('card.close', [ctx.tabId]).catch(() => {});
-  }
-  // 다른 브라우저에서 옮겨졌다 (moveOut 의 shared) — 이 창의 연결도 끊고 안내만
-  const unshared = ctx.shared?.on((k, v) => { if (k === 'moved' && v && !c.moved) { c.moved = true; c.url = null; c.web = null; detach(); render(); dot(); } });
 
   // renderer 가 보낸 것 (renderer.js 머리말)
   ctx.onMessage((m) => {
@@ -539,7 +537,7 @@ export function mount(el, ctx) {
         return;
       case 'closing': if (m.id === c.id) c.closing = !!m.on; return;
       case 'closed': if (m.id === c.id) { c.state = 'exited'; c.url = null; c.web = null; dot(); render(); } return;
-      case 'moveOut': if (m.key === c.key) void moveOut(); return;
+      case 'handoffFailed': if (m.key === c.key && c.handoff) handoffFailed(m.reason); return;
       case 'seen': if (m.key === c.key) { if (c.attached) seenNow(); else c.seen = true; } return; // 아직 붙기 전(숨긴 deck 을 다시 연 카드)이면 붙은 뒤에
     }
   });
@@ -585,10 +583,10 @@ export function mount(el, ctx) {
     dispatch(d, (o) => e.source.postMessage(o, '*'));
   };
   window.addEventListener('message', onFrame);
-  cleanup = () => { window.removeEventListener('message', onFrame); unshared?.(); c.io?.disconnect(); clearInterval(alive); detach(); };
+  cleanup = () => { window.removeEventListener('message', onFrame); clearTimeout(c.handoff); c.io?.disconnect(); clearInterval(alive); detach(); };
 
   render(); applyTitle(); dot();
-  if (!c.pick && !c.moved && !c.start) void reattach();
+  if (!c.pick && !c.start) void reattach();
 }
 
 /** 화면이 다시 로드되기 전 — 연결은 창이 닫지만 구독·관찰자도 거둔다 */

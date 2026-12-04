@@ -359,12 +359,14 @@ export function activate(api) {
   });
   // 셸 동사 — `slcode resume`·`continue` (ticket slcode-resume-like-new). --id 면 그 세션의 카드를 활성화하고 없으면 요청자 deck 에
   // resume 카드로. --id 가 없으면 그 폴더의 꺼진 세션을 고르는 카드. 기동을 기다리지 않는다. --parent 는 team new 가 넘기는 리더 세션 — 카드를 리더 카드 아래에 묶는다
+  // --focus 는 slcode.new 와 같다 — 사람이 친 resume 이 붙인다 (ticket slcode-card-replace-adopt, 사용자 2026-12-04)
   api.verbs.handle('slcode.resume', async (a, ctx) => {
     const w = await windowFor(ctx.tmux);
     // --parent(team new) 는 adopt 와 같은 표로 고른다 — 카드 없는 팀원을 창이 먼저 열었으면 또 열지 않고, 여기서 열었으면 창이 30초 동안 또 열지 않는다
     if (a.id && a.parent && !adopt(a.id)) return a.id;
-    if (a.id) { await w.call(CARDS, 'open', { id: a.id, tmux: ctx.tmux, ...(a.parent ? { parent: a.parent } : {}) }); return a.id; }
-    await w.call(CARDS, 'open', { pick: a.cwd ?? ctx.cwd, tmux: ctx.tmux });
+    const focus = a.focus ? { focus: true } : {};
+    if (a.id) { await w.call(CARDS, 'open', { id: a.id, tmux: ctx.tmux, ...focus, ...(a.parent ? { parent: a.parent } : {}) }); return a.id; }
+    await w.call(CARDS, 'open', { pick: a.cwd ?? ctx.cwd, tmux: ctx.tmux, ...focus });
   });
 
   // 플러그인 동사 — 다른 플러그인(orchestration)이 api.verbs.run('slcode.team', argv, ctx) 로 부른다 (ticket slcode-team-plugin-verb, 사용자 2026-11-11).

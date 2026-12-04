@@ -1,10 +1,10 @@
 // slcode 플러그인 renderer (새 방식 apiVersion 2, ticket slcode-plugin-v2) — 창마다 보이지 않는 sandbox iframe 하나에서 돈다.
 // 팔레트 명령, 액티비티바 "slcode" 사이드바와 살아 있는 세션 수 배지, 카드 열기·닫기 요청(main 의 셸 동사·다른 플러그인의 close 가 cards 인터페이스로 부른다).
 // 카드 화면·사이드바와는 메모리를 함께 쓰지 않는다 — 화면이 post 로 보낸 {type} 을 받고 views.post 로 돌려준다:
-//   카드 → tab(이 창의 탭 id 를 알림)·known(세션 id 를 알았다 — 기록)·count(목록 다시 세기)·moveOut(핸드오프 — 옛 카드를 옮겨진 카드로)
+//   카드 → tab(이 창의 탭 id 를 알림)·known(세션 id 를 알았다 — 기록)·count(목록 다시 세기)·handoffFailed(핸드오프의 숨긴 새 카드가 뜨지 못함 — 옛 카드에 사유를)
 //   사이드바 → refresh·open(id 또는 spawn {cwd}, 둘 다 없으면 시작 화면)·forceClose·goTo(다른 superlite 세션 탭의 카드로 {id, root})
 //   카드 → goto(같은 가족의 세션 카드로 {id})
-//   카드로 → revive(닫힌 세션의 카드를 다시 띄움)·close(세션 종료)·closing·closed·moveOut·seen(사이드바가 눌러 앞에 보였다), 사이드바로 → rows
+//   카드로 → revive(닫힌 세션의 카드를 다시 띄움)·close(세션 종료)·closing·closed·handoffFailed·seen(사이드바가 눌러 앞에 보였다), 사이드바로 → rows
 
 const VIEW = 'session';
 const SIDEBAR = 'sessions';
@@ -184,7 +184,7 @@ export function activate(api) {
       case 'goTo': void goTo(m.id, m.root).catch(fail); return;
       // 카드 화면의 관련 세션 링크 (ticket slcode-web-session-url) — 사용자가 누른 동작이라 다른 superlite 세션 탭의 카드면 그 탭으로 옮긴다(reveal). 카드가 없으면 누른 카드 옆에
       case 'goto': void openFromSidebar(m.id, 4, { opener: from.tabId, reveal: true }).catch(fail); return;
-      case 'moveOut': void api.views.post({ type: 'moveOut', key: m.from }); return;
+      case 'handoffFailed': void api.views.post({ type: 'handoffFailed', key: m.key, reason: m.reason }); return;
     }
   });
   // 카드 제거 — 코어가 owned 서비스를 끝낸다. 끝나는 세션은 프로세스가 내려가야(SIGTERM 3초 뒤 SIGKILL) 목록에서 빠진다 — 그 뒤에 다시 센다

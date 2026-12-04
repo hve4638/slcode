@@ -167,6 +167,12 @@ test('superlite 안: resume·continue 는 slcode.resume 동사로 카드 — con
   assert.equal((await run(dir, ['continue'], { cwd: work, env: shim.env })).code, 0);
   assert.equal((await run(dir, ['resume'], { cwd: work, env: shim.env })).code, 0);
   assert.deepEqual(shim.calls(), ['slcode.resume --id old11111', 'slcode.resume --id new22222', `slcode.resume --cwd ${work}`]);
+  // 사람이 터미널에서 친 resume·continue 는 slcode.new 처럼 --focus (ticket slcode-card-replace-adopt, 사용자 2026-12-04)
+  const tty = fakeShim('ok');
+  assert.equal((await runTty(dir, ['resume', 'old11111'], { env: tty.env })).code, 0);
+  assert.equal((await runTty(dir, ['resume'], { cwd: work, env: tty.env })).code, 0);
+  assert.equal((await runTty(dir, ['resume', 'old11111'], { env: { ...tty.env, CLAUDECODE: '1' } })).code, 0);
+  assert.deepEqual(tty.calls(), ['slcode.resume --focus --id old11111', `slcode.resume --focus --cwd ${work}`, 'slcode.resume --id old11111']);
   // 꺼진 세션이 없는 폴더 — continue 는 새 세션 카드, id 없는 resume 은 카드 없이 끝난다
   const empty = fs.realpathSync(tmp('slcode-work-'));
   const s2 = fakeShim('ok');

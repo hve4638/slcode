@@ -199,7 +199,9 @@ test('slcode.resume 동사: --id 는 그 세션 카드를 요청자 창에 열�
     assert.equal(await verbs['slcode.resume']({ id: 'sess-2', parent: 'lead-1' }, { cwd: '/home', tmux: '$3' }), 'sess-2');
     assert.equal(await verbs['slcode.resume']({ cwd: '/w s' }, { cwd: '/home', tmux: null }), undefined);
     assert.equal(await verbs['slcode.resume']({}, { cwd: '/home/me', tmux: '$3' }), undefined);
+    assert.equal(await verbs['slcode.resume']({ id: 'sess-3', focus: true }, { cwd: '/home', tmux: '$3' }), 'sess-3');
   });
+  assert.ok(calls.includes('call w$3 slcode/cards.open {"id":"sess-3","tmux":"$3","focus":true}'), '사람이 친 resume(--focus)은 renderer 에 focus 로');
   assert.ok(calls.includes('call w$3 slcode/cards.open {"id":"sess-1","tmux":"$3"}'));
   assert.ok(calls.includes('call w$3 slcode/cards.open {"id":"sess-2","tmux":"$3","parent":"lead-1"}'), 'team new 가 넘긴 리더');
   assert.ok(calls.includes('call wmain slcode/cards.open {"pick":"/w s","tmux":null}'), 'tmux 없는 요청자는 이 머신의 메인 창');
@@ -389,7 +391,9 @@ function fakeEl(tag = 'div'): any {
 const textOf = (el: any): string => [el.textContent, ...el.children.map(textOf)].join(' ');
 async function mountCard(state: unknown, hostImpl: (method: string, ...a: unknown[]) => unknown = async () => 'cmd', opt: { gone: unknown } = { gone: null }) {
   const opens: any[] = [], notes: string[] = [], failed: unknown[][] = [], sent: unknown[][] = [], reqs: any[] = [], verbs: unknown[][] = [];
+  const posts: any[] = [], replace: unknown[][] = [], states: unknown[] = []; // renderer 에 보낸 것, views.open·교체 확정·취소, setState
   let onMsg: (m: unknown) => void = () => {};
+  let fromRenderer: (m: unknown) => void = () => {};
   const g = globalThis as any;
   const saved = { document: g.document, window: g.window };
   g.document = { createElement: fakeEl };
@@ -397,7 +401,9 @@ async function mountCard(state: unknown, hostImpl: (method: string, ...a: unknow
   const el = fakeEl();
   const ctx = {
     state, card: 'card-1', tabId: 't1', storage: { get: async () => ({}), set: async () => {} },
-    post: async () => {}, onMessage: () => () => {}, setTitle: async () => {}, setState: async () => {},
+    post: async (m: unknown) => { posts.push(m); }, onMessage: (cb: typeof fromRenderer) => { fromRenderer = cb; return () => {}; }, setTitle: async () => {}, setState: async (v: unknown) => { states.push(v); },
+    views: { open: async (...a: unknown[]) => { replace.push(['open', ...a]); } },
+    commitReplace: async () => { replace.push(['commit']); }, cancelReplace: async () => { replace.push(['cancel']); }, cancelStaged: async () => { replace.push(['cancelStaged']); },
     // 알림 (ticket slcode-notify-presets) — notes 는 상자에 오를 글만, sent 는 동그라미(preset)·clear 까지 모두
     notify: Object.assign(async (m: string, o?: { preset?: string }) => { sent.push(['notify', m, o]); if (!o?.preset) notes.push(m); }, { clear: async (id?: string) => { sent.push(['clear', id]); } }),
     // closedByClient — 일부러 닫힌 세션인가 (ticket slcode-flow-superlite-robustness). 시험이 opt.gone 을 바꾼다
@@ -411,7 +417,7 @@ async function mountCard(state: unknown, hostImpl: (method: string, ...a: unknow
   };
   (cardMod.default ?? cardMod).mount(el, ctx);
   await tick();
-  return { el, opens, notes, sent, failed, reqs, verbs, opt, msg: (m: unknown) => onMsg(m), exit: async (e: string | null = '서비스 종료') => { for (const cb of opens.at(-1).closers) cb(e); await tick(); }, restore: async () => { (cardMod.default ?? cardMod).unmount(); await tick(); g.document = saved.document; g.window = saved.window; } };
+  return { el, opens, notes, sent, failed, reqs, verbs, opt, posts, replace, states, ctx, renderer: (m: unknown) => fromRenderer(m), msg: (m: unknown) => onMsg(m), exit: async (e: string | null = '서비스 종료') => { for (const cb of opens.at(-1).closers) cb(e); await tick(); }, restore: async () => { (cardMod.default ?? cardMod).unmount(); await tick(); g.document = saved.document; g.window = saved.window; } };
 }
 
 test('카드: {fatal} 을 내고 끝나면 다시 띄우지 않고 그 오류와 다시 시도를 보인다, slcode.new 동사에도 실패로 알린다', async () => {
@@ -430,24 +436,37 @@ test('카드: {fatal} 을 내고 끝나면 다시 띄우지 않고 그 오류와
   } finally { await c.restore(); }
 });
 
-test('카드: 핸드오프의 새 카드가 기동에 실패하면 [다시 시도] 도 --takeover 로 띄운다. 붙은 뒤의 다시 붙기는 takeover 없이 (ticket slcode-update-no-session-old-dir)', async () => {
+// [restart required] (ticket slcode-card-replace-adopt, 사용자 2026-12-04) — 옛 카드가 자기를 대상으로 숨긴 새 카드를 열고, 새 카드는 소유권을 가져온 뒤 교체를 확정한다
+test('카드 핸드오프: 새 카드는 --takeover 로 띄워 hello 뒤 교체를 확정한다', async () => {
   const asked: { takeover?: boolean }[] = [];
-  const c = await mountCard({ key: 'k', id: 's1', takeover: true, from: 'old' }, async (m, a) => { if (m === 'command') asked.push(a as { takeover?: boolean }); return 'cmd'; });
-  const find = (el: any): any => (el.textContent === '다시 시도' ? el : el.children.map(find).find(Boolean));
+  const neu = await mountCard({ key: 'new', id: 's1', takeover: true, from: 'old' }, async (m, a) => { if (m === 'command') asked.push(a as { takeover?: boolean }); return 'cmd'; });
   try {
     assert.equal(asked.at(-1)?.takeover, true);
-    c.msg({ fatal: 'no session s1' });
-    await c.exit();
-    find(c.el).onclick();
+    assert.deepEqual(neu.replace, [], '붙기 전에는 확정하지 않는다');
+    neu.msg({ url: null, id: 's1', sock: '/s' });
     await tick();
-    assert.equal(c.opens.length, 2);
-    assert.equal(asked.at(-1)?.takeover, true, '아직 소유권을 가져오지 못했다 — 없이 붙으면 옛 카드를 정리할 때 옛 serve 가 세션을 닫는다');
-    c.msg({ url: null, id: 's1', sock: '/s' });
-    await c.exit();
-    await new Promise((r) => setTimeout(r, 1100));
-    assert.equal(c.opens.length, 3);
-    assert.equal(asked.at(-1)?.takeover, false, '붙은 뒤에는 그 사이 소유권이 다른 카드로 갔을 수 있다');
-  } finally { await c.restore(); }
+    assert.deepEqual(neu.replace, [['commit']]);
+    assert.deepEqual(neu.states.at(-1), { key: 'new', id: 's1' }, 'state 의 takeover·from 을 지운다');
+    neu.msg({ url: null, id: 's1', sock: '/s' });
+    await tick();
+    assert.deepEqual(neu.replace, [['commit']], '한 번만');
+  } finally { await neu.restore(); }
+});
+
+test('카드 핸드오프: 새 카드가 뜨지 못하면 사유를 옛 카드에 보내고 교체를 취소한다 — 옛 카드는 빨간 알림', async () => {
+  const neu = await mountCard({ key: 'new', id: 's1', takeover: true, from: 'old' });
+  try {
+    neu.msg({ fatal: 'no session s1' });
+    await neu.exit();
+    assert.deepEqual(neu.replace, [['cancel']]);
+    assert.deepEqual(neu.posts.filter((m) => m.type === 'handoffFailed'), [{ type: 'handoffFailed', key: 'old', reason: 'no session s1' }]);
+    assert.deepEqual(neu.notes, [], '숨긴 카드는 스스로 알리지 않는다');
+  } finally { await neu.restore(); }
+  const old = await mountCard({ key: 'old', id: 's1' });
+  try {
+    old.renderer({ type: 'handoffFailed', key: 'old', reason: 'x' });
+    assert.deepEqual(old.notes, [], '기다리는 핸드오프가 없으면 무시');
+  } finally { await old.restore(); }
 });
 
 test('카드: {fatal} 없이 끝나면 한 번 더 띄워 보고, 또 끝나면 --version 의 stderr 를 보인다', async () => {

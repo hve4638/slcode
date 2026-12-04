@@ -61,7 +61,8 @@
       "args": [
         { "name": "id", "kind": "option", "help": "session id" },
         { "name": "cwd", "kind": "option", "value": "dir", "help": "folder whose closed sessions to pick from (default: this shell's cwd)" },
-        { "name": "parent", "kind": "option", "help": "with --id: the leader session that started it; its card goes under the leader's card" }
+        { "name": "parent", "kind": "option", "help": "with --id: the leader session that started it; its card goes under the leader's card" },
+        { "name": "focus", "kind": "flag", "help": "show the card if you are looking at this terminal right then (default: attach it quietly; slcode resume passes it when a person types it)" }
       ]
     }
   ],
