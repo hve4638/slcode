@@ -1,6 +1,6 @@
 {
   "id": "slcode",
-  "version": "0.11.2",
+  "version": "0.12.0",
   "apiVersion": 2,
   "main": "main.js",
   "renderer": "renderer.js",
@@ -75,7 +75,7 @@
       { "key": "focusDiag", "type": "boolean", "label": "Focus diagnostics", "description": "임시 진단. 켜면 카드를 옮길 때 포커스가 어디로 가는지 세션 머신의 ~/.cache/slcode-focus-diag.log 에 적는다 (친 글자의 값은 적지 않는다)", "default": false }
     ]
   },
-  "binary": { "repo": "hve4638/slcode", "version": "^0.11.2" },
+  "binary": { "repo": "hve4638/slcode", "version": "^0.12.0" },
   "bin": { "slcode": "bin/linux-x64/bin/slcode" },
   "services": [
     { "id": "session", "command": "slcode new --stdio --no-web", "unit": "card", "lifetime": "owned", "channel": "stdio", "web": true }
