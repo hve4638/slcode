@@ -24,7 +24,7 @@ export fn slcodeSection(title, text) -> Text {
   role: '# <title>' 절 하나 — text 를 주지 않으면 SLCODE_PROMPT 에서. core 는 slcode 절 항목의 글을 SLCODE_PROMPT 에서 찾고, 없으면 팀 지시(familyPrompt)에서 찾는다(slcode.flows·slcode.team) — 항목 하나는 절 하나만 뺀다
 }
 export fn pieces(cap) -> UnitPiece[] {
-  role: 받은 글을 문단으로 — system 은 'system', 도구는 'tool:<이름>'(설명 문단과 인자마다 '<인자>: <설명>'), 첫 메시지에 붙은 글은 'context'
+  role: 받은 글을 문단으로 — system 은 'system', 도구는 'tool:<이름>'(설명 문단과 인자마다 '<인자>: <설명>'), 첫 메시지에 붙은 글은 'context'. system 의 과금 표지 블록(x-anthropic-billing-header, cch·cc_prompt_id 가 요청마다 다르다)은 빼서 켜고 끈 차이·합계·지문에 들어가지 않는다 (ticket unit-preview-volatile-header)
 }
 export fn effect(on, off) {
   role: 켠 쪽과 끈 쪽 문단을 견줘(같은 곳·같은 글끼리 짝을 지운다) 한쪽에만 있는 문단을 순서대로

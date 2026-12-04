@@ -107,10 +107,11 @@ export function slcodeSection(title: string, text = SLCODE_PROMPT): string {
 }
 
 const paras = (where: string, text: string): UnitPiece[] => text.split(/\n{2,}/).map((t) => t.trim()).filter(Boolean).map((t) => ({ where, text: t }));
-/** 받은 글을 문단으로 — where 는 system, tool:<이름>(설명 문단과 인자 설명), context(첫 메시지에 붙은 글) */
+/** 받은 글을 문단으로 — where 는 system, tool:<이름>(설명 문단과 인자 설명), context(첫 메시지에 붙은 글).
+ *  system 의 과금 표지 블록은 뺀다: cch·cc_prompt_id 가 요청마다 달라 늘 바뀐 것으로 보이고, 지문도 늘 달라 해시 기록이 맞지 않았다 (ticket unit-preview-volatile-header) */
 export function pieces(cap: SystemCapture): UnitPiece[] {
   return [
-    ...cap.system.flatMap((t) => paras('system', t)),
+    ...cap.system.filter((t) => !t.startsWith('x-anthropic-billing-header:')).flatMap((t) => paras('system', t)),
     ...cap.tools.flatMap((t) => [...paras(`tool:${t.name}`, t.description), ...t.params.map(([k, d]) => ({ where: `tool:${t.name}`, text: `${k}: ${d}` }))]),
     ...cap.context.flatMap((t) => paras('context', t)),
   ];

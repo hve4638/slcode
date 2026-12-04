@@ -19,6 +19,9 @@ test('pieces·effect·join: 문단으로 나눠 한쪽에만 있는 것을 찾�
   assert.deepEqual(join(e.off), [{ where: 'context', text: 'extra' }]);
   // 같은 글이 두 번이면 수만큼 짝을 지운다
   assert.deepEqual(effect(pieces({ system: ['X\n\nX'], tools: [], context: [] }), pieces({ system: ['X'], tools: [], context: [] })).on, [{ where: 'system', text: 'X' }]);
+  // 과금 표지는 요청마다 cch·cc_prompt_id 가 달라 견주지 않는다
+  const bill = (cch: string) => `x-anthropic-billing-header: cc_version=2.1.322.aaf; cc_entrypoint=sdk-ts; cch=${cch}; cc_prompt_id=${cch}-id; cc_turn_origin=sdk;`;
+  assert.deepEqual(effect(pieces({ system: [bill('aaaaa'), 'A\n\nB'], tools: [], context: [] }), pieces({ system: [bill('bbbbb'), 'A'], tools: [], context: [] })), { on: [{ where: 'system', text: 'B' }], off: [] });
 });
 
 test('cachedEffect: 켜져 있고 지금 글이 기록할 때와 똑같고 껐을 때만의 글이 없을 때만 기록으로 찾는다, 기록에는 원문이 없다', () => {
