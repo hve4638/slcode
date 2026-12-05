@@ -80,6 +80,13 @@ export async function familySessions(sessionsDir: string, id: string, up = false
   }));
 }
 
+/** dual chat 의 짝 (ticket slcode-dual-chat) — 짝 쪽(meta.parent kind 'pair')이면 그 메인, 메인 쪽이면 가장 늦게 만든 짝. 없으면 null */
+export function pairOf(metas: SessionMeta[], id: string): string | null {
+  const me = metas.find((m) => m.id === id);
+  if (me?.parent?.kind === 'pair') return me.parent.id;
+  return metas.filter((m) => m.parent?.kind === 'pair' && m.parent.id === id).sort((a, b) => b.createdAt - a.createdAt)[0]?.id ?? null;
+}
+
 /** 시작 화면으로 돌아가며 버릴 수 있는 세션인가 — 시작 화면에서 연 새 세션이고 첫 메시지 전. 아니면 사유 (ticket slcode-session-profile) */
 export function undiscardable(sessionsDir: string, id: string): string | null {
   const log = EventLog.open(sessionsDir, id);

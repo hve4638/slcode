@@ -17,7 +17,7 @@ import { EventLog } from './eventLog.js';
 import { corePaths, readOrCreateToken } from './paths.js';
 import { readSettings } from './settings.js';
 import type { EntryHandle } from './entry.js';
-import { reachable, closedSessions, closedTime, discardSession, isLoopback, lastExit, sockAlive } from './live.js';
+import { reachable, closedSessions, closedTime, discardSession, isLoopback, lastExit, pairOf, sockAlive } from './live.js';
 // 무거운 모듈(SDK·serve 를 끌어오는 것)은 쓰는 동사에서 import 한다 — 시작 화면 카드는 요청마다 `slcode start-call` 을 띄워, 정적 import 면 요청 하나에 0.25초가 들었다 (ticket slcode-provider-panel-slow)
 import type { PromptMethod } from './promptMethods.js';
 import { CLAUDE_EFFORTS, sessionEnv, sessionParams } from './base.js';
@@ -100,6 +100,7 @@ const HELP = `usage: slcode [옵션] | slcode <동사> ...   (<s>·<to> 는 세�
                                  보낸 이는 --from, 없으면 지금 세션, 세션 밖이면 unknown. --re 는 그 메시지의 답장으로.
                                  받는 세션이 일하는 중이어도 바로 넣는다 (Claude 는 다음 도구 호출 사이에). --lazy 면 받는 세션이 일을 마친 뒤에.
                                  팀원 세션 안에서 <to> 가 leader 면 리더 세션 (SLCODE_PARENT_ID). 같은 이름이 여럿이면 자기 팀(리더·팀원)의 것
+                                 세션 안에서 <to>·<s> 가 pair 면 dual chat 의 짝 (mail·ask·last·log 등)
   mail claude:<name> <text> [--from <s>]
                                  Claude Code 세션에 보낸다 (<name> 은 Claude Code 의 세션 이름). 세션 안에서, 또는 --from 으로 보내는 slcode 세션을 정해서.
                                  slcode 세션은 Claude Code 의 세션 목록에 slcode-<제목> 으로 보이고 SendMessage 로 받는다
@@ -304,12 +305,18 @@ const num = (v: string | undefined, name: string) => { if (v === undefined) retu
 /** <s>·<to>: 세션 id 그대로, 아니면 유일한 제목. 여럿이면 후보를 나열하고 실패. 모르는 값은 그대로 (메시지의 받는 이는 mail.findLive 가 켜진 세션에서 찾는다) */
 function resolve(s: string | undefined): string {
   if (!s) usage(`${cmd}: session required`);
+  s = pairAlias(s);
   const all = EventLog.list(P.sessionsDir);
   if (all.some((m) => m.id === s)) return s;
   const hits = all.filter((m) => m.title === s);
   if (hits.length === 1) return hits[0].id;
   if (hits.length > 1) { err(`ambiguous title "${s}": ${hits.map((m) => `${m.id} (${m.cwd})`).join(', ')}`); process.exit(2); }
   return s;
+}
+/** dual chat 의 짝 주소 (ticket slcode-dual-chat) — 세션 안에서 'pair' 는 그 세션의 짝(짝 쪽이면 메인). 짝이 없거나 세션 밖이면 그대로 */
+function pairAlias(s: string): string {
+  const me = process.env.SLCODE_SESSION_ID;
+  return s === 'pair' && me ? pairOf(EventLog.list(P.sessionsDir), me) ?? s : s;
 }
 /** check·ask·reply 는 세션 안에서만 — 벤더 자식 env 의 SLCODE_SESSION_ID */
 function inSession(): string {
@@ -1183,6 +1190,7 @@ try {
     case 'mail': {
       if (!rest[1]) usage('mail <to> <text> [--from X] [--re <id>]');
       if ((rest[0] === 'leader' || rest[0] === 'parent') && process.env.SLCODE_PARENT_ID) rest[0] = process.env.SLCODE_PARENT_ID; // link 팀원의 리더 (ticket slcode-team-agent)
+      rest[0] = pairAlias(rest[0]);
       const me = process.env.SLCODE_SESSION_ID;
       // Claude Code 세션 (ticket slcode-claude-peer-relay) — 보내는 slcode 세션의 core 가 보낸다 (보류·거절 통보가 그 세션으로 돌아온다)
       if (rest[0].startsWith(CLAUDE_PREFIX)) {
@@ -1201,7 +1209,7 @@ try {
     case 'ask': {
       const sid = inSession(); if (!rest[1]) usage('ask <to> <text>');
       const { client } = await liveClient(sid);
-      try { const r = await client.request('session.ask', { id: sid, to: rest[0], text: rest.slice(1).join(' '), ...(flags.timeout ? { timeoutMs: Number(flags.timeout) * 1000 } : {}) }); console.log(r.text); }
+      try { const r = await client.request('session.ask', { id: sid, to: pairAlias(rest[0]), text: rest.slice(1).join(' '), ...(flags.timeout ? { timeoutMs: Number(flags.timeout) * 1000 } : {}) }); console.log(r.text); }
       finally { client.close(); }
       break;
     }

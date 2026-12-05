@@ -21,7 +21,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { BUILD, BUILTIN_DIR, connectSession, connectSock, diskBuild, PKG, VERSION, type RpcClient } from './client.js';
 import { corePaths, readOrCreateToken } from './paths.js';
-import { closedSessions, familySessions, isLoopback, spawnCore } from './live.js';
+import { closedSessions, familySessions, isLoopback, pairOf, spawnCore } from './live.js';
 import { readSettings, watchSettings, writeSettings } from './settings.js';
 import { CoreError, ERR, FILES, type SessionInfo, type SettingsKind, type SettingsPatch, type UpdateCheck, type Vendor } from './protocol.js';
 import { inspectBlocked } from './inspect.js';
@@ -41,7 +41,9 @@ const TYPES: Record<string, string> = {
 /** 화면 연결(웹·stdio)에서는 부를 수 없는 제어 메서드 — 소유권·웹 주소 등록(토큰이 붙은 url 을 돌려준다)·core 교체는 serve 의 제어 연결만 */
 const CONTROL_ONLY = new Set(['core.own', 'serve.register', 'core.retire']);
 /** serve 가 답하는 메서드 (ServeMethods) — core 로 넘기지 않는다 */
-const SERVE_METHODS = new Set(['settings.get', 'settings.set', 'serve.info', 'serve.sessions', 'update.run', 'serve.restart', 'start.back', 'inspect.usage', 'inspect.clean', 'web.files', 'file.get', 'file.list', 'file.resolve', 'serve.fork', 'serve.export', 'serve.exportName', 'file.complete', ...PROVIDER_METHODS]);
+/** dual chat 짝의 모델 (ticket slcode-dual-chat) — agy 목록에 없으면 어댑터가 알리고 벤더 기본으로 돈다 */
+const PAIR_MODEL = 'gemini-4-neon';
+const SERVE_METHODS = new Set(['settings.get', 'settings.set', 'serve.info', 'serve.sessions', 'update.run', 'serve.restart', 'start.back', 'inspect.usage', 'inspect.clean', 'web.files', 'file.get', 'file.list', 'file.resolve', 'serve.fork', 'serve.pair', 'serve.export', 'serve.exportName', 'file.complete', ...PROVIDER_METHODS]);
 /** 프레임의 요청·응답 id — 앞머리만 본다 (첨부가 실린 큰 프레임을 해석하지 않게). 화면·core 는 id 를 맨 앞에 쓴다 ({id, method, params}·{id, result}). 아니면 null */
 const idOf = (line: string): string | null => /^\{"id":(-?\d+|"(?:[^"\\]|\\.)*")[,}]/.exec(line)?.[1] ?? null;
 /** 인증 전 줄 세워 둘 수 있는 요청 수 — 인증 안 된 원격 클라이언트가 serve 메모리를 키우지 못하게 */
@@ -435,6 +437,24 @@ export async function serveSession(opts: ServeOptions): Promise<ServeHandle> {
           // 웹은 켜진 가족 세션으로만 간다 — 복제본 core 를 띄워 이 serve 가 소유한다(이 웹을 닫으면 함께 닫힌다). 카드는 화면이 플러그인에 그 카드를 열어 달라고 한다
           if (kind === 'web') await ownFork((await spawnCore({ dir: P.dir, cwd: fork.meta.cwd, resume: fork.meta.id })).sock, fork.meta.id);
           return { id: fork.meta.id };
+        }
+        case 'serve.pair': { // dual chat 의 짝 (ticket slcode-dual-chat) — 있으면 그것(꺼져 있으면 다시 띄운다), 없으면 같은 폴더의 Neon 세션을 새로 만든다
+          const id = String((m.params as { id?: unknown } | undefined)?.id ?? '');
+          const fam = await familySessions(P.sessionsDir, sid, kind === 'superlite');
+          if (!fam.some((s) => s.id === id)) throw new CoreError(ERR.badRequest, `session ${id} is not reachable from this screen`);
+          const metas = EventLog.list(P.sessionsDir);
+          const me = metas.find((x) => x.id === id)!;
+          if (me.parent?.kind === 'pair') throw new CoreError(ERR.badRequest, `session ${id} is itself a pair`);
+          // 웹을 닫으면 짝도 닫힌다 — 복제본처럼 이 serve 가 소유한다. 카드는 화면이 플러그인에 그 카드를 열어 달라고 하고, 그 카드가 소유를 가져간다
+          const have = pairOf(metas, id);
+          if (have) {
+            if (!fam.find((s) => s.id === have)?.live) await ownFork((await spawnCore({ dir: P.dir, cwd: me.cwd, resume: have })).sock, have);
+            return { id: have };
+          }
+          const pair = await spawnCore({ dir: P.dir, cwd: me.cwd, vendor: 'antigravity', model: PAIR_MODEL, effort: 'low', title: `${me.title ?? id} · Neon`, parent: { id, kind: 'pair' } });
+          await ownFork(pair.sock, pair.id);
+          log(`paired ${id} with ${pair.id}`);
+          return { id: pair.id };
         }
         case 'serve.export': case 'serve.exportName': { // 세션 내보내기 모달 (ticket slcode-session-bundle, 사용자 2026-11-27) — 이 화면이 갈 수 있는 세션만
           const p = m.params as { id?: unknown; dir?: unknown; name?: unknown } | undefined;

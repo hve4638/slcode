@@ -63,7 +63,7 @@ html, body { margin: 0; height: 100%; background: var(--acf-bg); }
 #root { position: relative; height: 100%; container-type: inline-size; } /* 좁은 화면 기준은 창이 아니라 이 컨테이너 폭 — superlite 카드 안에서는 카드 폭 (ticket agent-plugin-card) */
 
 /* 헤더 한 줄 + 본문, 사이드바는 열었을 때만 오른쪽 칸 (사용자 2026-10-13) */
-.session-slot { position: absolute; inset: 0; } /* 웹의 세션 화면 하나. 숨겨도 레이아웃을 유지해 스크롤이 그대로다 (index.html, ticket slcode-web-session-url) */
+.session-slot { position: absolute; inset: 0; container-type: inline-size; } /* 컨테이너 — dual chat 의 좁은 칸도 제 폭으로 좁은 화면 규칙을 받는다 */ /* 웹의 세션 화면 하나. 숨겨도 레이아웃을 유지해 스크롤이 그대로다 (index.html, ticket slcode-web-session-url) */
 .session-slot[inert] { visibility: hidden; }
 .acf { font: 15px/1.55 var(--acf-sans); color: var(--acf-fg); background: var(--acf-bg); height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); min-height: 320px; }
 .acf.side-open { grid-template-columns: minmax(0, 1fr) 300px; }
@@ -115,10 +115,10 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .hdr button.upd:disabled { cursor: default; opacity: .7; }
 .acf .hdr button.upd.hot { border-color: var(--acf-accent); color: var(--acf-accent); }
 .acf .hdr button.side-tg svg, .acf .hdr button.gear svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.acf .pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--acf-line); color: var(--acf-muted); white-space: nowrap; }
+.acf .pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 2px 0; border-radius: 999px; color: var(--acf-muted); white-space: nowrap; } /* 테두리 없는 점 + 글 — 누를 수 있는 것만 테두리를 갖는다 (ticket slcode-dual-chat 머리 줄 합의안, 사용자 2026-12-05) */
 .acf .pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .acf .pill.running { color: var(--acf-accent); }
-.acf .pill.requires_action { color: var(--acf-warn); }
+.acf .pill.requires_action { color: var(--acf-bg); background: var(--acf-warn); padding: 2px 9px; } /* 사람이 봐야 하는 상태만 바탕을 채운다 */
 .acf .pill.idle { color: var(--acf-ok); }
 .acf .pill.exited, .acf .pill.disconnected { color: var(--acf-err); }
 .acf .pill.starting, .acf .pill.stored { color: var(--acf-muted); }
@@ -2006,3 +2006,67 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
   .acf .rawpane .rparams > div { grid-template-columns: 1fr; gap: 2px; }
 }
 .acf .hdr button.insp.rawtg.on { color: var(--acf-accent); border-color: color-mix(in srgb, var(--acf-accent) 45%, var(--acf-line)); background: color-mix(in srgb, var(--acf-accent) 10%, transparent); }
+
+/* ---- dual chat (ticket slcode-dual-chat, 사용자 2026-12-05) — 웹 화면 틀(dual.js)이 #root 에 배치 클래스를 단다. 나란히·겹친 창, 한 칸 집중 */
+#root.dual { overflow: clip; } /* 겹친 창을 화면 밖으로 치우거나 키워 넘쳐도 페이지에 스크롤바가 생기지 않게. hidden 이 아니라 clip — hidden 은 밖에 걸친 입력창에 초점이 가면 #root 를 스크롤해 화면 전체가 밀린다 */
+#root.dual > .session-slot { overflow: hidden; box-sizing: border-box; } /* 칸 안 내용이 넘쳐도 페이지에 가로 스크롤바가 생기지 않게. 테두리를 폭 안에 — 밖이면 짝 칸이 1px 왼쪽으로 겹쳐 경계선 강조 띠가 선 기준으로 좌우 2px·4px 로 어긋났다 */
+#root.dual-split > .dual-main { right: var(--dual-w); }
+#root.dual-split > .dual-pair { left: auto; width: var(--dual-w); border-left: 1px solid var(--acf-line); }
+#root > .dual-bar { display: none; position: absolute; top: 0; bottom: 0; right: var(--dual-w); width: 7px; margin-right: -4px; cursor: col-resize; z-index: 6; }
+#root.dual-split:not(.dual-focus-main):not(.dual-focus-pair) > .dual-bar { display: block; } /* 누르면 배치 창, 끌면 폭 */
+#root > .dual-bar:hover { background: color-mix(in srgb, var(--acf-accent) 30%, transparent); }
+#root.dual-float > .dual-pair { inset: auto 20px 20px auto; width: min(440px, calc(100% - 40px)); height: min(640px, calc(100% - 40px)); border: 1px solid var(--acf-line); border-radius: 14px; overflow: hidden; z-index: 8; box-shadow: 0 12px 40px var(--acf-shadow), 0 2px 8px var(--acf-shadow); resize: both; }
+#root.dual-moving, #root.dual-moving * { cursor: default !important; user-select: none; } /* 겹친 창을 끄는 동안 커서가 지나가는 글·단추를 따라 바뀌지 않게 */
+#root.dual-focus-pair > .dual-main, #root.dual-focus-main > .dual-pair { visibility: hidden; }
+/* 숨긴 겹친 창 — 그 자리에 머리 줄만 (사용자 2026-12-06). 끌어 키운 인라인 높이도 덮는다 */
+#root.dual-mini > .dual-pair { height: auto !important; resize: none; }
+#root.dual-mini > .dual-pair > .acf { height: auto; min-height: 0; }
+#root.dual-mini > .dual-pair > .acf > :not(.hdr) { display: none; }
+#root.dual-mini > .dual-pair .hdr { border-bottom: 0; }
+#root.dual-focus-main > .dual-main { right: 0; }
+#root.dual-focus-pair > .dual-pair { inset: 0 !important; width: auto !important; height: auto !important; border: 0; border-radius: 0; box-shadow: none; resize: none; }
+.acf .hdr .dual-left, .acf .hdr .dual-right { display: contents; }
+/* 두 칸의 머리 (Fable·Astra 합의안, 사용자 2026-12-05) — 업데이트·설정은 한 번만: 나란히면 짝 칸(창 오른쪽 위), 짝 칸이 좁거나(dual.js SLIM_W) 겹친 창이면 메인 칸, 집중 중이면 보이는 칸.
+   짝 칸은 이름 대신 'Neon', 집중 중에는 탭이 이름 자리. 두 칸일 때 오른쪽 순서는 [집중] [사이드바] | [업데이트] [설정] */
+#root.dual-split:not(.dual-slim):not(.dual-focus-main) > .dual-main .hdr :is(.upd, .gear), #root:is(.dual-float, .dual-slim):not(.dual-focus-pair) > .dual-pair .hdr :is(.upd, .gear) { display: none; }
+#root.dual > .dual-pair .hdr .name-row, #root.dual-focus-main > .dual-main .hdr .name-row { display: none; }
+#root.dual > .session-slot .hdr .side-tg { order: 2; }
+#root.dual > .session-slot .hdr .upd { order: 4; margin-left: 8px; }
+#root.dual > .session-slot .hdr .gear { order: 5; }
+.acf .hdr .dual-name { font-weight: 600; font-size: 16px; white-space: nowrap; }
+.acf .hdr .dual-tabs { display: inline-flex; gap: 2px; flex: none; }
+.acf .hdr .dual-tabs button { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border: 1px solid var(--acf-line); border-radius: 7px; background: transparent; color: var(--acf-muted); font: 12.5px var(--acf-sans); cursor: pointer; white-space: nowrap; }
+.acf .hdr .dual-tabs button.cur { color: var(--acf-fg); background: var(--acf-soft); font-weight: 600; }
+.acf .hdr .dual-tabs .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--acf-accent); }
+.acf .hdr .dual-tabs .dot.requires_action { background: var(--acf-warn); }
+.acf .hdr button.dual-open { flex: none; height: 26px; padding: 0 10px; border: 1px solid var(--acf-line); border-radius: 7px; background: transparent; color: var(--acf-muted); font: 12px var(--acf-sans); white-space: nowrap; cursor: pointer; }
+.acf .hdr button.dual-open:hover { color: var(--acf-accent); border-color: color-mix(in srgb, var(--acf-accent) 45%, var(--acf-line)); }
+.acf .hdr .dual-right > button.ico { width: 30px; height: 30px; flex: none; padding: 0; border: 0; background: transparent; color: var(--acf-muted); border-radius: 8px; display: grid; place-items: center; cursor: pointer; }
+.acf .hdr .dual-right > button.ico:hover { background: var(--acf-soft); color: var(--acf-fg); }
+.acf .hdr .dual-right > button.ico > svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+/* 겹친 창 머리의 배치 단추 — 아이콘이 지금 배치를 그린다 (사용자 2026-12-06) */
+.acf .hdr .dual-right > button.dual-layout { width: auto; padding: 0 4px 0 7px; display: inline-flex; align-items: center; gap: 1px; }
+.acf .hdr .dual-right > button.dual-layout small { font-size: 10px; }
+.dual-menu { position: fixed; inset: auto; margin: 0; padding: 4px; display: flex; align-items: center; gap: 2px; background: var(--acf-panel); color: var(--acf-fg); border: 1px solid var(--acf-line); border-radius: 9px; box-shadow: 0 6px 20px var(--acf-shadow); font: 13px var(--acf-sans); }
+.dual-menu:not(:popover-open) { display: none; } /* 위의 display 가 브라우저의 닫힌 팝오버 숨김(display: none)을 덮어써 닫혀도 남았다 */
+.dual-menu button { width: 32px; height: 30px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--acf-muted); cursor: pointer; }
+.dual-menu button:hover { background: var(--acf-soft); color: var(--acf-fg); }
+.dual-menu button.cur { background: color-mix(in srgb, var(--acf-accent) 18%, transparent); color: var(--acf-accent); }
+.dual-menu svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; }
+.dual-menu svg .fill, .acf .hdr .dual-right > button.ico svg .fill { fill: currentColor; stroke: none; opacity: .55; }
+/* 인용 — 입력 상자 안 글 위의 카드(보내기 전), 보낸 말풍선 위의 인용 줄, 고른 글 위의 막대 */
+.acf .quotes { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.acf .quotes:empty { display: none; }
+.acf .qcard { position: relative; width: 230px; max-width: 100%; border: 1px solid var(--acf-line); background: var(--acf-soft); border-radius: 9px; padding: 5px 24px 6px 11px; font-size: 12px; line-height: 1.45; overflow: hidden; }
+.acf .qcard::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: color-mix(in srgb, var(--acf-accent) 55%, transparent); }
+.acf .qcard .src { display: block; font-size: 11px; color: var(--acf-muted); }
+.acf .qcard .qbody { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; word-break: break-word; }
+.acf .qcard .x { position: absolute; right: 3px; top: 3px; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--acf-muted); cursor: pointer; display: grid; place-items: center; }
+.acf .qcard .x:hover { background: var(--acf-line); color: var(--acf-fg); }
+.acf .qcard .x svg.gi { width: 12px; height: 12px; }
+.acf .bubble .qsent { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; }
+.acf .bubble .qline { padding: 1px 0 1px 10px; border-left: 3px solid color-mix(in srgb, var(--acf-accent) 45%, transparent); color: var(--acf-muted); font-size: 13px; }
+.acf .selbar { position: fixed; z-index: 40; display: flex; gap: 2px; padding: 3px; background: var(--acf-panel); border: 1px solid var(--acf-line); border-radius: 9px; box-shadow: 0 4px 14px var(--acf-shadow); }
+.acf .selbar[hidden] { display: none; }
+.acf .selbar button { border: 0; background: transparent; color: var(--acf-fg); font: 13px var(--acf-sans); padding: 4px 10px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+.acf .selbar button:hover { background: var(--acf-soft); color: var(--acf-accent); }

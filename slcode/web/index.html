@@ -17,6 +17,7 @@
 // ?token= 은 localStorage 로 옮기고 URL 에서 지운다 (루프백 밖으로 열었을 때만 붙는다).
 import { WsTransport } from './rpc.js';
 import { mountAgentFront } from './app.js';
+import { dualLayout } from './dual.js';
 import { setFileToken } from './markdown.js';
 
 const q = new URLSearchParams(location.search);
@@ -44,11 +45,15 @@ function mount(id) {
   el.className = 'session-slot'; el.inert = true;
   root.append(el);
   const transport = new WsTransport(wsFor(id), token);
-  const slot = { el, title: null, front: null };
+  const slot = { el, title: null, front: null, info: null, state: null };
   if (id) slots.set(id, slot);
   slot.front = mountAgentFront(el, transport, {
     sessionId: id ?? undefined, navigate, preload,
+    dual: { quote: (from, text) => void dual.quote(from, text), open: (id) => dual.open(id), exit: (id) => dual.exit(id) }, ownsKeys: () => dual.ownsKeys(slot),
+    onState: (state) => { slot.state = state; dual.sync(); }, // 집중 중 가려진 칸의 탭 점
     onAttach: (sid, info) => {
+      slot.info = info;
+      dual.sync();
       slot.title = info.title || `slcode · ${sid}`;
       if (slot === visible) document.title = slot.title;
       if (id) return;
@@ -65,6 +70,7 @@ function reveal(slot) {
   slot.el.inert = false;
   visible = slot;
   document.title = slot.title ?? 'slcode'; // 열 수 없는 세션은 attach 하지 않아 제목이 없다
+  dual.sync();
 }
 function show(id) {
   const slot = slots.get(id) ?? mount(id);
@@ -77,6 +83,9 @@ function navigate(id) {
   history.pushState(null, '', urlOf(id));
   show(id);
 }
+// dual chat (ticket slcode-dual-chat) — 보이는 화면 옆에 짝 화면을 함께. 화면 상태는 이 브라우저에 기억한다
+const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
+const dual = dualLayout({ root, slots, mount, navigate, store, visible: () => visible });
 function preload(ids) { for (const id of ids.filter((x) => !slots.has(x)).slice(0, PRELOAD_MAX)) mount(id); }
 addEventListener('popstate', () => { const id = idInPath(); if (id) show(id); });
 reveal(mount(idInPath()));

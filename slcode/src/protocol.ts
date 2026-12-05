@@ -66,8 +66,8 @@ export type SessionInfo = {
   inspect?: boolean;
   /** 시작 화면(동사 없는 slcode)에서 연 새 세션 — 첫 메시지 전엔 대화 화면에서 시작 화면으로 돌아갈 수 있다(그 빈 세션은 지운다, ticket slcode-session-profile) */
   fromStart?: boolean;
-  /** 이 세션을 낳은 세션 (SessionMeta.parent) — child 는 link 팀원 (ticket slcode-team-agent), fork 는 복제 */
-  parent?: { id: string; kind: 'child' | 'fork'; seq?: number };
+  /** 이 세션을 낳은 세션 (SessionMeta.parent) — child 는 link 팀원 (ticket slcode-team-agent), fork 는 복제, pair 는 dual chat 의 짝 (ticket slcode-dual-chat) */
+  parent?: { id: string; kind: 'child' | 'fork' | 'pair'; seq?: number };
   /** `slcode team new` 로 띄운 팀원의 관여 옵션 (ticket slcode-team-agent) — meta 에 남는다. 끊으면(cut) 입력 제어·출력 수신·질문 수신이 꺼진다 */
   team?: TeamOptions;
   /** 이 세션은 팀원을 만들지 못한다 — 설정의 "새 세션 팀원" 을 끄고 열었거나 noTeam 팀원 */
@@ -482,10 +482,14 @@ export type ServeMethods = {
    *  inspectBlocked 는 inspect 의 내부 플래그가 듣지 않는다고 기록된 SDK 버전 (없으면 null) — 설정 창이 새 세션 inspect 를 막고 사유를 보인다 */
   'serve.info': { params: Record<string, never>; result: { version: string; build: number; pid: number; update: UpdateCheck | null; inspectBlocked?: string | null } };
   /** 이 화면에서 갈 수 있는 세션 (ticket slcode-web-session-url). 웹은 그 serve 의 메인 세션과 자손, 카드는 그 세션이 속한 가족 전체. main 은 그 맨 앞 */
-  'serve.sessions': { params: Record<string, never>; result: { main: string; sessions: { id: string; title: string | null; vendor: Vendor; parent: { id: string; kind: 'child' | 'fork'; seq?: number } | null; live: boolean }[] } };
+  'serve.sessions': { params: Record<string, never>; result: { main: string; sessions: { id: string; title: string | null; vendor: Vendor; parent: { id: string; kind: 'child' | 'fork' | 'pair'; seq?: number } | null; live: boolean }[] } };
   /** 세션 복제 (ticket slcode-session-fork) — id 의 기록을 seq(그 턴의 turn.end)까지, 없으면 마지막으로 끝난 턴까지 복제한 새 세션. 진행 중인 턴은 넣지 않는다.
    *  웹 입구는 그 core 를 띄워 이 serve 가 소유한다(가족 메뉴로 간다). 카드는 저장만 하고 화면이 플러그인에 그 카드를 열어 달라고 한다 */
   'serve.fork': { params: { id: string; seq?: number }; result: { id: string } };
+  /** dual chat 의 짝 (ticket slcode-dual-chat, 사용자 2026-12-05) — id 의 짝(Neon 세션, meta.parent {id, kind 'pair'})을 돌려준다. 없으면 같은 폴더에 새로 만든다
+   *  (Antigravity, 모델 gemini-4-neon, effort low — 없는 모델이면 벤더 기본). 꺼져 있으면 다시 띄운다. 웹·카드 모두 그 core 를 이 serve 가 소유한다(웹을 닫으면 함께 닫힌다).
+   *  카드는 화면이 플러그인에 그 카드를 열어 달라고 한다. id 가 짝 쪽이면 bad_request */
+  'serve.pair': { params: { id: string }; result: { id: string } };
   /** 세션 내보내기 모달 (ticket slcode-session-bundle) — id 의 세션 파일을 serve 머신의 dir/name 에 쓴다. 있는 파일은 덮어쓰지 않는다 */
   'serve.export': { params: { id: string; dir: string; name: string }; result: { path: string } };
   /** 모달의 기본값 — dir(없으면 세션 폴더)과 그 폴더에 없는 '<세션 이름 또는 id>[-N].slsession' */

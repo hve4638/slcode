@@ -12,7 +12,9 @@ import { sendMail } from '../src/mail.ts';
 import { corePaths, cwdSlug } from '../src/paths.ts';
 import { EventLog } from '../src/eventLog.ts';
 import { pidAlive } from '../src/lock.ts';
-import { familySessions, spawnCore } from '../src/live.ts';
+import { familySessions, pairOf, spawnCore } from '../src/live.ts';
+import { familyPrompt } from '../src/prompt.ts';
+import { fileURLToPath } from 'node:url';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 function isolated() { process.env.SLCODE_GRACE_SECS = '1'; return fs.mkdtempSync(path.join(os.tmpdir(), 'slcode-serve-')); }
@@ -535,6 +537,48 @@ test('가족: 부모 다음에 자식, 메인 위의 부모는 빼고, 지워진
   assert.deepEqual(await ids('none'), []);
   assert.deepEqual((await ids('x')).sort(), ['x', 'y'], '고리에서 멈춘다');
   assert.ok((await familySessions(sessionsDir, 'a')).every((s) => !s.live));
+});
+
+test('dual chat 짝 찾기(pairOf): 메인이면 가장 최근 짝, 짝이면 그 메인, 자식·복제본은 짝이 아니다 (ticket slcode-dual-chat)', () => {
+  const m = (id: string, createdAt: number, parent?: { id: string; kind: 'child' | 'fork' | 'pair' }) => ({ id, vendor: 'claude' as const, cwd: '/w', title: null, vendorSessionId: null, createdAt, permissionMode: null, raw: false, ...(parent ? { parent } : {}) });
+  const metas = [m('a', 1), m('p1', 2, { id: 'a', kind: 'pair' }), m('p2', 3, { id: 'a', kind: 'pair' }), m('c', 4, { id: 'a', kind: 'child' }), m('b', 5), m('f', 6, { id: 'b', kind: 'fork' })];
+  assert.equal(pairOf(metas, 'a'), 'p2', '가장 최근에 만든 짝');
+  assert.equal(pairOf(metas, 'p1'), 'a');
+  assert.equal(pairOf(metas, 'b'), null, '복제본은 짝이 아니다');
+  assert.equal(pairOf(metas, 'c'), null);
+  assert.equal(pairOf(metas, 'none'), null);
+});
+
+test('dual chat 프롬프트: 짝 세션에만 # slcode pair 절 — pair 주소로 메인을 읽고 부른다 (ticket slcode-dual-chat)', () => {
+  const p = familyPrompt({ team: false, leader: null, options: null, tools: false, pair: 'abcd1234' });
+  assert.match(p, /# slcode pair\nThis session is the pair of slcode session abcd1234/);
+  assert.match(p, /slcode last pair/); assert.match(p, /slcode mail pair/);
+  assert.doesNotMatch(familyPrompt({ team: false, leader: null, options: null, tools: false }), /slcode pair/);
+});
+
+test('serve.pair: 같은 폴더에 antigravity Neon 짝을 만들고(meta.parent kind pair) 다시 부르면 같은 짝, 짝에서 부르면 거절, 웹을 닫으면 짝도 닫힌다 (가짜 agy, ticket slcode-dual-chat)', { timeout: 60000 }, async () => {
+  const dir = isolated();
+  process.env.SLCODE_GRACE_SECS = '30';
+  process.env.SLCODE_AGY_BIN = `${process.execPath} ${path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'fake-agy.mjs')}`;
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'slcode-work-'));
+  const h = await serveSession({ dir, cwd: work, title: 'main' });
+  const main = h.session.id;
+  const auth = { method: 'core.auth', params: { token: '' } };
+  const [, first, again, bad] = await wsCalls(h.url!, [auth, { method: 'serve.pair', params: { id: main } }, { method: 'serve.pair', params: { id: main } }, { method: 'serve.pair', params: { id: 'zzzz' } }]);
+  const pid = first.result.id as string;
+  assert.ok(pid && pid !== main);
+  assert.equal(again.result.id, pid, '있는 짝을 준다');
+  assert.ok(bad.error, '가족 밖 id 는 거절');
+  const [, self] = await wsCalls(h.url!, [auth, { method: 'serve.pair', params: { id: pid } }]);
+  assert.match(self.error.message, /itself a pair/);
+  const meta = EventLog.list(corePaths(dir).sessionsDir).find((x) => x.id === pid)!;
+  assert.deepEqual(meta.parent, { id: main, kind: 'pair' });
+  assert.equal(meta.vendor, 'antigravity'); assert.equal(meta.model, 'gemini-4-neon'); assert.equal(meta.cwd, work);
+  assert.equal(meta.title, 'main · Neon');
+  const corePid = meta.pid!;
+  assert.ok(corePid && pidAlive(corePid));
+  await h.close('test');
+  assert.ok(await waitGone(corePid), '웹(serve)을 닫으면 짝 core 도 닫힌다');
 });
 
 test('세션 주소: /ws?id= 는 켜진 자손에만 붙고, 관계 없는 세션·없는 id·꺼진 자손은 메인 소켓에 붙어 그 세션을 열지 않는다', async () => {

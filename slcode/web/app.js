@@ -16,7 +16,7 @@ import { translateButton } from './translate.js';
 import { providersPanel } from './providers.js';
 import { failLabel, toolIcon, toolLabel, toolName, toolView } from './tools.js';
 
-const STATE_LABEL = { starting: '시작 중', idle: '대기', running: '실행 중', requires_action: '응답 필요', exited: '종료', disconnected: '연결 끊김' };
+export const STATE_LABEL = { starting: '시작 중', idle: '대기', running: '실행 중', requires_action: '응답 필요', exited: '종료', disconnected: '연결 끊김' };
 const h = (tag, attrs = {}, ...children) => {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) { if (k === 'class') el.className = v; else if (k.startsWith('on')) el[k] = v; else if (v !== null && v !== undefined) el.setAttribute(k, v); }
@@ -44,6 +44,8 @@ export function mountAgentFront(root, transport, opts = {}) {
   const el = h('div', { class: 'acf' });
   // 웹은 한 문서에 세션 화면을 여러 개 두고 안 보는 화면을 inert 로 숨긴다 (index.html, ticket slcode-web-session-url). document 에 건 처리는 숨은 화면이면 넘긴다
   const behind = () => !!root.closest('[inert]');
+  // 문서에 건 키(Esc 중단, 아무 데서나 친 글자)를 이 화면이 받는가 — 웹의 dual chat 은 두 화면이 함께 보여 마지막으로 누른 쪽만 받는다 (opts.ownsKeys, ticket slcode-dual-chat)
+  const ownsKeys = () => !behind() && (!opts.ownsKeys || opts.ownsKeys());
   // 헤더 왼쪽은 세션 이름 — 없으면 SLCode, 더블클릭·옆 연필로 고친다(session.rename). superlite 카드 제목도 이 이름을 따른다.
   // id 는 오른쪽 '세션' 칸(올리면 복사 버튼, 사용자 2026-10-09), 경로는 작성창 위 폴더의 복사 버튼 (사용자 2026-10-07, 자리는 2026-10-13)
   const DEFAULT_NAME = 'SLCode';
@@ -144,6 +146,22 @@ export function mountAgentFront(root, transport, opts = {}) {
     }
     canSend();
   }
+  // 인용 (ticket slcode-dual-chat, 사용자 2026-12-05) — 고른 글·답을 입력 상자 안 글 위에 첨부처럼 카드로 쌓았다가, 보낼 때 '> ' 인용 줄로 정리해 본문 앞에 붙인다.
+  // 따로 가는 맥락은 없다 — 사용자 메시지 텍스트 하나. from 은 카드 머리의 출처 표시(짝 칸에서 온 인용), 없으면 이 대화에서 고른 것
+  const quoteRow = h('div', { class: 'quotes' });
+  const pendingQuotes = [];
+  function addQuote(text, from = null) {
+    text = String(text ?? '').trim();
+    if (!text) return;
+    const q = { text };
+    pendingQuotes.push(q);
+    const card = h('div', { class: 'qcard', title: text }, from ? h('span', { class: 'src' }, from) : null, h('span', { class: 'qbody' }, text),
+      h('button', { class: 'x', title: '인용 빼기', 'aria-label': '인용 빼기', onclick: () => { pendingQuotes.splice(pendingQuotes.indexOf(q), 1); card.remove(); canSend(); } }, glyph('x')));
+    quoteRow.append(card);
+    canSend();
+    if (!input.disabled) input.focus({ preventScroll: true });
+  }
+  const withQuotes = (text) => [...pendingQuotes.map((q) => q.text.split('\n').map((l) => (l ? `> ${l}` : '>')).join('\n')), text].filter(Boolean).join('\n\n');
   function addChip(att) {
     pendingFiles.push(att);
     const chip = h('span', { class: 'chip' }, att.mediaType.startsWith('image/') ? h('img', { src: att.dataUrl }) : null, att.name, h('a', { onclick: () => { pendingFiles.splice(pendingFiles.indexOf(att), 1); chip.remove(); canSend(); } }, glyph('x')));
@@ -379,10 +397,14 @@ export function mountAgentFront(root, transport, opts = {}) {
   }
   // /fork 는 화면이 처리한다 (복제, ticket slcode-session-fork) — 벤더에 같은 이름이 있으면 가린다
   const FORK_CMD = { name: 'fork', description: '이 세션을 복제해 새 세션으로 엽니다 (끝난 턴까지, 같은 폴더)' };
+  // /dualchat 도 화면이 처리한다 (ticket slcode-dual-chat, 사용자 2026-12-05) — 짝(Neon) 세션을 만들거나 다시 열어 옆에 띄운다. 짝 쪽 세션에는 없다
+  const DUAL_CMD = { name: 'dualchat', description: '짝(Neon) 세션을 만들어 옆에 엽니다' };
+  // 짝 칸의 /exit (사용자 2026-12-06) — dual chat 에서 나간다. 짝 칸을 닫고 세션은 남긴다(메인 머리의 'Neon 열기' 로 다시 연다). 짝 칸에는 닫기 단추가 없다
+  const EXIT_CMD = { name: 'exit', description: 'dual chat 에서 나갑니다 (짝 칸을 닫고 세션은 남깁니다)' };
   // Antigravity 는 /fork 가 없고(복제 미지원), agy 자체 명령에 agy 꼬리표를 단다 — 쳐서 보내면 agy 가 처리한다 (ticket slcode-antigravity-vendor, 사용자 2026-11-29 C안)
   async function loadCommands() {
-    const agy = (info?.vendor ?? ready?.vendor) === 'antigravity', fork = agy ? [] : [FORK_CMD];
-    try { commands = [...fork, ...(await rpc('session.commands', { id: current })).filter((c) => c.name !== 'fork' || agy).map((c) => (agy && c.kind !== 'command' ? { ...c, tag: 'agy' } : c))]; } catch { commands = fork; }
+    const agy = (info?.vendor ?? ready?.vendor) === 'antigravity', own = [...(agy ? [] : [FORK_CMD]), ...(info?.parent?.kind !== 'pair' ? [DUAL_CMD] : opts.dual ? [EXIT_CMD] : [])];
+    try { commands = [...own, ...(await rpc('session.commands', { id: current })).filter((c) => !own.some((o) => o.name === c.name)).map((c) => (agy && c.kind !== 'command' ? { ...c, tag: 'agy' } : c))]; } catch { commands = own; }
     paintSlashAll();
   }
   /** 글 맨 앞 낱말이 아는 명령이면 그 길이 — 전체 이름이거나 짧은 이름이 한 명령에만 맞을 때 (ticket slcode-slash-command-highlight) */
@@ -394,6 +416,20 @@ export function mountAgentFront(root, transport, opts = {}) {
   const paintSlash = (span, text) => { const n = slashLen(text); span.replaceChildren(...(n ? [h('span', { class: 'slash' }, text.slice(0, n))] : []), text.slice(n)); return span; };
   /** 말풍선 글 — 맨 앞 명령을 칠한다. 명령 목록이 늦게 오면(세션을 열 때 기록이 먼저 그려진다) paintSlashAll 이 다시 칠한다 */
   const said = (text) => paintSlash(h('span', { class: 'said' }), text);
+  /** 앞머리의 '> ' 인용 묶음(빈 줄로 나뉜다)은 말풍선 위에 인용 줄로, 나머지는 said (ticket slcode-dual-chat) */
+  function saidQuoted(text) {
+    const lines = text.split('\n'), qs = [];
+    let cur = null, i = 0;
+    for (; i < lines.length; i++) {
+      if (/^>( |$)/.test(lines[i])) { (cur ??= []).push(lines[i].replace(/^> ?/, '')); continue; }
+      if (lines[i] === '' && cur) { qs.push(cur.join('\n')); cur = null; continue; }
+      break;
+    }
+    if (cur) qs.push(cur.join('\n'));
+    if (!qs.length) return said(text);
+    const rest = lines.slice(i).join('\n');
+    return [h('div', { class: 'qsent' }, qs.map((q) => h('div', { class: 'qline' }, q))), rest ? said(rest) : null];
+  }
   // textarea 끝의 빈 줄도 한 줄을 차지하게 '\n' 을 하나 더 붙인다
   // 명령이 있으면 글 전체를 층이 그리고 textarea 글자는 숨긴다 — 두 겹으로 그리면 파란 글자 밑에 원래 글자가 비쳐 굵어 보였다 (사용자 2026-12-04)
   const paintInputHl = () => { paintSlash(inputHl, `${input.value}\n`); input.classList.toggle('hl', !!inputHl.firstChild?.classList); inputHl.scrollTop = input.scrollTop; };
@@ -437,7 +473,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   // flow 단추 — 입력창 안 '자동 승인' 옆에 글자만 (ticket slcode-composer-pill-row, 사용자 2026-12-04 후보 G: 입력창 위 알약이 너무 많았다). 채우는 쪽은 paintWk, 목록은 알약 줄 위에 열린다.
   // 입력창 안이라 승인 카드가 입력창 자리에 뜨면 함께 숨는다 (알약 줄은 남는다)
   const flowBtn = h('button', { class: 'ghost flowb', hidden: '' });
-  const box = h('div', { class: 'box' }, inputHint, chips, h('div', { class: 'field' }, input, inputHl), h('div', { class: 'row' }, addBtn, modeBtn, modeMenu, flowBtn, h('span', { class: 'gap' }), modelBtn, modelMenu, stopBtn, sendBtn), slashMenu, filePick, lockOver);
+  const box = h('div', { class: 'box' }, inputHint, quoteRow, chips, h('div', { class: 'field' }, input, inputHl), h('div', { class: 'row' }, addBtn, modeBtn, modeMenu, flowBtn, h('span', { class: 'gap' }), modelBtn, modelMenu, stopBtn, sendBtn), slashMenu, filePick, lockOver);
   const composer = h('div', { class: 'composer' }, box, stat);
   const side = h('aside', { class: 'side' });
   const dock = h('div', { class: 'dock' });
@@ -522,11 +558,13 @@ export function mountAgentFront(root, transport, opts = {}) {
   // 입력창 쪽(팀원 승인·승인 카드·입력창)은 피드 아래 칸이 아니라 피드 바닥 위에 겹쳐 놓는다 — 대화가 알약 줄 뒤를 지나 입력 상자 뒤로 들어가 사라진다 (ticket slcode-feed-fade-under-composer, 사용자 2026-11-26: 흐림 없이).
   // 겹친 높이(--below)만큼 피드 아래 여백을 두어 맨 아래의 글이 가리지 않게 하고, 스크롤바 폭(--sbw)만큼 비켜 스크롤바는 끝까지 보인다.
   // 배경색은 입력 상자(승인 카드가 떠 있으면 그 카드) 윗변에서 모서리 반지름만큼 내려온 높이(--solid)부터 — 글이 잘리는 선이 상자 뒤에 숨는다
+  // dual chat 의 머리 자리 (ticket slcode-dual-chat) — 웹은 화면 틀(index.html 의 dual.js)이 채운다. 카드에는 없다(짝은 /dualchat 으로 옆 카드에)
+  const dualLeft = h('span', { class: 'dual-left' }), dualRight = h('span', { class: 'dual-right' });
   const below = h('div', { class: 'below' }, kidAsks, queueTray, wk, dock, composer);
   const center = h('div', { class: 'main' }, feed, below);
   center.addEventListener('pointerdown', () => el.classList.remove('peek'));
   el.append(
-    h('header', { class: 'hdr' }, nameRow, pill, inspWrap, rawReqBtn, bootEl, exportNote, h('span', { class: 'gap' }), updBtn, gearBtn, sideBtn),
+    h('header', { class: 'hdr' }, nameRow, dualLeft, pill, inspWrap, rawReqBtn, bootEl, exportNote, h('span', { class: 'gap' }), dualRight, updBtn, gearBtn, sideBtn),
     center,
     side,
     settingsUi.el, prvDlg,
@@ -702,7 +740,7 @@ export function mountAgentFront(root, transport, opts = {}) {
     if (d && opts.translator) d._sum.append(translateButton({ text: sc.thinkBuf, body: d._t, translate: opts.translator.translate, keep: keepAt, before: () => { d.open = true; } }));
     sc.thinkEl = null; sc.thinkBuf = '';
   }
-  function endText(sc = main) { endThink(sc); if (sc.textEl) { sc.textEl.classList.remove('streaming'); sc.textEl.append(sc.textEl._acts = sc.acts = acts(iconBtn('copy', '복사', copyOf(sc.textBuf)), rawBtn())); } sc.textEl = null; sc.textBuf = ''; }
+  function endText(sc = main) { endThink(sc); if (sc.textEl) { sc.textEl.classList.remove('streaming'); sc.textEl.append(sc.textEl._acts = sc.acts = acts(iconBtn('copy', '복사', copyOf(sc.textBuf)), rawBtn(), ...quoteBtns(sc.textBuf))); } sc.textEl = null; sc.textBuf = ''; }
   // 원문 보기 (ticket slcode-response-raw-toggle, 사용자 2026-11-10) — 어느 응답의 버튼이든 이 채팅(화면 하나 = 세션 하나)의 모든 응답을 함께 바꾼다.
   // 켜 둔 동안 새로 오는 응답도 원문으로 그린다. 글꼴은 그대로 두고 마크다운만 그리지 않는다. 다시 그리면(새로 고침·이어받기) 꺼진다
   let rawMode = false;
@@ -847,6 +885,8 @@ export function mountAgentFront(root, transport, opts = {}) {
    * SOFTWARE.
    */
   const ICONS = {
+    quote: '<path d="M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z"/><path d="M5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z"/>', // lucide quote — 채팅에 인용 (ticket slcode-dual-chat)
+    quoteDual: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/><path d="m8 9 3 3-3 3"/>', // lucide panel-right + 화살 — dualchat에 인용 (짝 칸으로)
     pencil: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
     copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>',
     raw: '<path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/>', // lucide code — 원문 보기 (ticket slcode-response-raw-toggle)
@@ -920,6 +960,8 @@ export function mountAgentFront(root, transport, opts = {}) {
   inspBtn.prepend(icon('inspect'));
   const iconBtn = (name, title, onclick) => h('button', { class: 'ico', title, 'aria-label': title, onclick }, icon(name));
   const acts = (...btns) => h('div', { class: 'acts' }, ...btns);
+  // 인용 단추 (ticket slcode-dual-chat) — 이 대화의 입력창에, 짝이 있는 화면(웹의 dual chat)이면 짝의 입력창에도
+  const quoteBtns = (text) => [iconBtn('quote', '채팅에 인용', () => addQuote(text)), opts.dual ? iconBtn('quoteDual', 'dualchat에 인용', () => opts.dual.quote(current, text)) : null];
   // 도구 줄 (ticket slcode-tool-card-polish, 사용자 2026-11-25) — 도구 아이콘(실행 중 깜박)·화면 이름·인자 한 줄, 실패면 줄 오른쪽 끝에 빨간 'exit N'·'실패'. 다른 MCP 는 흐린 '서버 · ' 뒤에 도구.
   // 펼치면 아는 도구는 정돈된 입력(tools.js toolView), 오른쪽 위 단추로 JSON 원문(입력·결과 라벨)과 오간다. 모르는 도구는 JSON 그대로. input 이 없으면(task 카드) 입력 칸이 없다
   function toolCard(name, arg, input, ic = toolIcon(name)) {
@@ -960,7 +1002,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   // 보낼 게 없거나(빈 입력·첨부 없음) 세션이 끝났으면 보내기 버튼을 비활성처럼 (사용자 2026-09-27)
   // 실행 중엔 보내기 자리에 중단 (사용자 2026-10-09) — 입력이나 첨부가 생기면 다시 보내기, 작업 중에도 보낼 수 있으므로
   const canSend = () => {
-    const empty = !input.value.trim() && !pendingFiles.length;
+    const empty = !input.value.trim() && !pendingFiles.length && !pendingQuotes.length;
     sendBtn.disabled = !current || input.disabled || empty;
     const stop = busyNow && empty;
     stopBtn.style.display = stop ? '' : 'none'; sendBtn.style.display = stop ? 'none' : '';
@@ -1461,7 +1503,7 @@ export function mountAgentFront(root, transport, opts = {}) {
         if (ev.origin === 'mail') { main.turnEl = push(mailCard(ev.text, e.seq)); break; }
         outlineAdd(e.seq, ev, main.turnEl = push(h('div', { class: 'user' }, h('div', { class: 'bubble' }, originTag(ev.origin),
           ev.attachments?.length ? h('div', { class: 'chips' }, ...ev.attachments.map((a) => { const local = sentFiles.get(a.name); return h('span', { class: 'chip' }, local ? h('img', { src: local }) : null, a.name); })) : null,
-          ev.text ? said(ev.text) : null), rewindBtn(e.seq, ev.text))));
+          ev.text ? saidQuoted(ev.text) : null), rewindBtn(e.seq, ev.text))));
         break;
       case 'text.delta': {
         const sc = scopeOf(ev.parent);
@@ -1930,7 +1972,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   /** 벤더 로고 + 상태 점(work·pend·idle·off, 없으면 점 없음) */
   const vic = (vendor, st) => h('span', { class: 'vi' }, logo(vendor), st ? h('span', { class: `bd ${st}` }) : null);
   const popRow = (tag, attrs, icn, title, sub, ...acts) => h(tag, { ...attrs, class: `r${attrs.class ? ` ${attrs.class}` : ''}` }, h('span', { class: 'ic' }, icn), h('span', { class: 't' }, title), h('span', { class: 's' }, sub), acts.length ? h('span', { class: 'act' }, ...acts) : null);
-  const KIND = { child: '팀원', fork: '복제' };
+  const KIND = { child: '팀원', fork: '복제', pair: '짝' };
   const KID_STATE = { running: ['work', '작업 중'], requires_action: ['pend', '승인 대기'], starting: ['work', '시작 중'], idle: ['idle', '대기'] };
   function famRow(s) {
     const me = s.id === current, kid = kids.find((k) => k.id === s.id);
@@ -2595,10 +2637,12 @@ export function mountAgentFront(root, transport, opts = {}) {
   function send() {
     // 보내면 명령 메뉴를 닫는다 — Enter 든 전송 버튼이든 (ticket slcode-slash-menu-stays-open)
     if (slashMenu.matches(':popover-open')) slashMenu.hidePopover();
-    const t = resolveSlash(input.value.trim()); if ((!t && !pendingFiles.length) || !current) return;
+    const typed = resolveSlash(input.value.trim()), t = pendingQuotes.length ? withQuotes(typed) : typed; if ((!t && !pendingFiles.length) || !current) return;
     if (t === '/fork' && !pendingFiles.length) { input.value = ''; input.style.height = ''; paintInputHl(); canSend(); hist.reset(); saveDraft(true); void fork(null); return; }
+    if (t === '/exit' && !pendingFiles.length && info?.parent?.kind === 'pair' && opts.dual) { input.value = ''; input.style.height = ''; paintInputHl(); canSend(); hist.reset(); saveDraft(true); opts.dual.exit(current); return; }
+    if (t === '/dualchat' && !pendingFiles.length && info?.parent?.kind !== 'pair') { input.value = ''; input.style.height = ''; paintInputHl(); canSend(); hist.reset(); saveDraft(true); void dualchat(); return; }
     const attachments = pendingFiles.splice(0).map(({ dataUrl, ...a }) => { if (a.mediaType.startsWith('image/')) sentFiles.set(a.name, dataUrl); return a; });
-    chips.innerHTML = '';
+    chips.innerHTML = ''; pendingQuotes.length = 0; quoteRow.replaceChildren();
     input.value = ''; input.style.height = ''; paintInputHl(); canSend(); argRes = null; argSeq++; hist.reset();
     rpc('session.send', { id: current, text: t, ...(attachments.length ? { attachments } : {}) }).catch((e) => push(h('div', { class: 'meta err' }, e.message)));
     saveDraft(true);
@@ -2733,7 +2777,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   const liveCard = () => (composer.hidden ? dock.querySelector('.card.live') : null);
   document.addEventListener('keydown', (e) => {
     const card = liveCard();
-    if (behind() || e.defaultPrevented || e.isComposing || !card || dock.contains(e.target) || typingIn(e.target) || el.querySelector('.menu:popover-open')) return;
+    if (!ownsKeys() || e.defaultPrevented || e.isComposing || !card || dock.contains(e.target) || typingIn(e.target) || el.querySelector('.menu:popover-open')) return;
     if (['Shift', 'Control', 'Alt', 'Meta', 'Tab'].includes(e.key) || ((e.ctrlKey || e.metaKey) && !e.getModifierState('AltGraph'))) return; // 복사 등 단축키는 그대로
     if ((e.key === 'Enter' || e.key === ' ') && e.target.closest?.('a, button, summary, [tabindex]')) return; // 누른 버튼·접기의 Enter 는 그 자리에서
     card.focus({ preventScroll: true });
@@ -2742,7 +2786,7 @@ export function mountAgentFront(root, transport, opts = {}) {
     if (fwd.defaultPrevented) e.preventDefault(); // 글자는 막지 않는다 — 카드가 직접 입력으로 포커스를 옮겨 그 자리에 들어간다
   });
   document.addEventListener('keydown', (e) => {
-    if (behind() || e.defaultPrevented || e.isComposing || typingIn(e.target) || !canTake()) return;
+    if (!ownsKeys() || e.defaultPrevented || e.isComposing || typingIn(e.target) || !canTake()) return;
     if (e.key === 'Escape') { onEscape(); return; }
     const mod = e.ctrlKey || e.metaKey || e.altKey;
     const char = e.key.length === 1 && e.key !== ' ' && (!mod || e.getModifierState('AltGraph'));
@@ -2761,9 +2805,44 @@ export function mountAgentFront(root, transport, opts = {}) {
     input.classList.add('parked');
   });
   for (const t of ['keydown', 'input', 'mousedown', 'blur']) input.addEventListener(t, () => input.classList.remove('parked'));
+  // 고른 글의 인용 막대 (ticket slcode-dual-chat, 사용자 2026-12-05) — 대화에서 글을 끌어 고르면 그 위에 '채팅에 인용'·'dualchat에 인용'.
+  // side-chat(보류)의 '채팅에 추가'·'사이드 채팅에 묻기' 도 이 막대에 붙일 자리다
+  const selText = () => { const s = getSelection(); return s && !s.isCollapsed && feed.contains(s.anchorNode) ? s.toString().trim() : ''; };
+  const takeSel = (fn) => () => { const text = selText(); getSelection().removeAllRanges(); selBar.hidden = true; if (text) fn(text); };
+  const selBar = h('div', { class: 'selbar', hidden: '' },
+    h('button', { onmousedown: (e) => e.preventDefault(), onclick: takeSel((text) => addQuote(text)) }, '채팅에 인용'),
+    opts.dual ? h('button', { onmousedown: (e) => e.preventDefault(), onclick: takeSel((text) => opts.dual.quote(current, text)) }, 'dualchat에 인용') : null);
+  el.append(selBar);
+  const paintSelBar = () => {
+    const r = selText() && getSelection().getRangeAt(0).getBoundingClientRect();
+    selBar.hidden = !r;
+    if (!r) return;
+    // fixed 의 기준이 창이 아닐 수 있다(세션 칸은 컨테이너라 그 칸이 기준) — 0,0 에 놓아 기준 자리를 잰 뒤 뺀다
+    selBar.style.left = selBar.style.top = '0px';
+    const o = selBar.getBoundingClientRect();
+    selBar.style.left = `${Math.max(8, Math.min(innerWidth - selBar.offsetWidth - 8, r.left + r.width / 2 - selBar.offsetWidth / 2)) - o.left}px`;
+    selBar.style.top = `${Math.max(8, r.top - selBar.offsetHeight - 6) - o.top}px`;
+  };
+  feed.addEventListener('mouseup', () => setTimeout(paintSelBar));
+  document.addEventListener('selectionchange', () => { if (!selBar.hidden && !selText()) selBar.hidden = true; });
+  feed.addEventListener('scroll', () => { selBar.hidden = true; }, { passive: true });
+  // /dualchat (ticket slcode-dual-chat) — 웹은 화면 틀이 옆 칸에 연다. 카드 하나는 세션 하나에만 붙으므로 카드는 짝을 옆 카드로 연다(복제와 같은 slcode.goto)
+  let pairing = false;
+  async function dualchat() {
+    if (opts.dual) { opts.dual.open(current); return; }
+    if (pairing || !current) return;
+    pairing = true;
+    try { const { id } = await rpc('serve.pair', { id: current }); if (viaHost) hostPost({ type: 'slcode.goto', target: id }); else location.assign(`s/${encodeURIComponent(id)}`); }
+    catch (e) { push(h('div', { class: 'meta err' }, `짝을 열지 못했습니다: ${e.message}`)); }
+    finally { pairing = false; }
+  }
   renderSide();
   return {
-    rpc, get sessionId() { return current; },
+    rpc, get sessionId() { return current; }, get info() { return info; },
+    /** dual chat (ticket slcode-dual-chat) — 머리의 자리(화면 틀이 채운다), 인용 카드 넣기, 짝 세션 열기(serve.pair) */
+    dualSlots: { left: dualLeft, right: dualRight },
+    quote: addQuote,
+    pair: () => rpc('serve.pair', { id: current }).then((r) => r.id),
     /** 숨겨 둔 화면이 다시 보인다 — 사이드바는 열림 기억을 따르고, 목록을 새로 받고(숨은 동안은 받지 않는다), 입력창으로 */
     shown() {
       el.classList.toggle('side-open', store.get(SIDE_KEY) === 'open');
