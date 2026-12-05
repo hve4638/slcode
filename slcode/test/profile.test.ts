@@ -12,6 +12,7 @@ import { addProfile, claudeLoad, getProfile, listProfiles, loadSpec, removeProfi
 import { profileMethod, type ProfileMethod } from '../src/profileMethods.ts';
 import { unitOptions } from '../src/units.ts';
 import { EventLog } from '../src/eventLog.ts';
+import { TEAM_PRESETS } from '../src/protocol.ts';
 import { corePaths } from '../src/paths.ts';
 
 const tmp = (p: string) => fs.mkdtempSync(path.join(os.tmpdir(), `slcode-pf-${p}-`));
@@ -208,6 +209,8 @@ test('시작 화면(동사 없는 slcode): 카드용 html 은 css·모듈을 넣
   const work = fs.realpathSync(tmp('work')), other = fs.realpathSync(tmp('other'));
   const stored = (id: string, cwd: string, closedAt: number) => EventLog.create(corePaths(dir).sessionsDir, { id, vendor: 'codex', cwd, title: id, vendorSessionId: null, createdAt: 1, permissionMode: null, raw: false, closedAt }).close();
   stored('old11111', work, 100); stored('new22222', work, 300); stored('far33333', other, 200);
+  // 서브에이전트는 시작 화면 목록에 오르지 않는다 (ticket session-exit-resume-new)
+  EventLog.create(corePaths(dir).sessionsDir, { id: 'sub44444', vendor: 'codex', cwd: work, title: 'sub', vendorSessionId: null, createdAt: 1, permissionMode: null, raw: false, closedAt: 400, parent: { id: 'new22222', kind: 'child' }, team: { ...TEAM_PRESETS.subagent } }).close();
   const card = (await run(dir, ['start-page', work])).stdout;
   assert.match(card, /<html lang="ko" data-start="card" data-cwd="[^"]+"/);
   assert.ok(!card.includes('./start.js') && !card.includes('./style.css') && card.includes('slcode.start.'), '주소 없이 돈다');
@@ -231,11 +234,12 @@ test('시작 화면(동사 없는 slcode): 카드용 html 은 css·모듈을 넣
   assert.deepEqual((await (await api('list', {})).json()).here.map((m: { id: string; live: boolean }) => [m.id, m.live]), [['new22222', false], ['old11111', false]]);
   assert.equal((await api('go', { resume: 'far33333' })).status, 400, '다른 폴더의 세션은 이 화면에서 열지 않는다');
   assert.equal((await api('go', {})).status, 400);
-  assert.equal(EventLog.list(corePaths(dir).sessionsDir).length, 3, '고르기 전엔 새 세션이 없다');
+  assert.equal((await api('go', { resume: 'sub44444' })).status, 400, '서브에이전트는 이 화면에서 열지 않는다');
+  assert.equal(EventLog.list(corePaths(dir).sessionsDir).length, 4, '고르기 전엔 새 세션이 없다');
   assert.equal((await api('go', { new: true })).status, 200);
   // 고른 뒤 새로 고친 화면은 세션 화면이다 — 진입 프로세스가 serve 가 뜰 때까지 연결을 쥐고 있다가 넘긴다
   assert.doesNotMatch(await (await fetch(url)).text(), /data-start=/);
-  const meta = EventLog.list(corePaths(dir).sessionsDir).find((m) => !['old11111', 'new22222', 'far33333'].includes(m.id))!;
+  const meta = EventLog.list(corePaths(dir).sessionsDir).find((m) => !['old11111', 'new22222', 'far33333', 'sub44444'].includes(m.id))!;
   assert.deepEqual([meta.cwd, meta.fromStart, meta.profile], [work, true, undefined]);
   // 시작 화면으로 — 대화 화면의 start.back. 빈 세션은 지우고 같은 주소에 시작 화면이 다시 열린다. 카드용 discard 는 시작 화면에서 연 세션만
   assert.match((await run(dir, ['discard', 'old11111'])).stderr, /only a session opened from the start screen/);

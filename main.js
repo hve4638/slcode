@@ -74,9 +74,10 @@ export function satisfies(version, cond) {
 }
 export const assetName = (version, platform) => `slcode-${version}-${platform}.zip`;
 /** id 없는 resume 카드의 목록 — `slcode list --all` 행에서 그 폴더의 꺼진 세션을 꺼진 순서(최근 먼저)로. 꺼진 시각은 slcode
- *  serve.closedTime 과 같은 셈 (closedAt 과 updatedAt 중 늦은 쪽 — 옛 세션·옛 바이너리는 closedAt 이 없다) */
+ *  serve.closedTime 과 같은 셈 (closedAt 과 updatedAt 중 늦은 쪽 — 옛 세션·옛 바이너리는 closedAt 이 없다).
+ *  서브에이전트(리더가 입력을 쥔 팀원, team.inputControl)는 뺀다 — slcode closedSessions 와 같은 기준 (ticket session-exit-resume-new) */
 export const closedTime = (s) => Math.max(s.closedAt ?? 0, s.updatedAt);
-export const closedRows = (rows, cwd) => rows.filter((s) => !s.live && s.cwd === cwd).sort((a, b) => closedTime(b) - closedTime(a));
+export const closedRows = (rows, cwd) => rows.filter((s) => !s.live && s.cwd === cwd && !s.team?.inputControl).sort((a, b) => closedTime(b) - closedTime(a));
 /** GitHub Releases API(GET /repos/:repo/releases) 응답에서 조건에 맞는 최신 release 의 그 플랫폼 자산 → {version, url} | {error} */
 export function pickRelease(releases, cond, platform) {
   let best = null, noAsset = null;

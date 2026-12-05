@@ -24,7 +24,7 @@ export type StartList = { cwd: string; here: StartSession[]; all: StartSession[]
 /** 화면이 그리는 것 — 그 폴더의 세션(here)과 모든 세션(all), 마지막 활동 순(최근 먼저) */
 export async function startList(dir: string, cwd: string): Promise<StartList> {
   const sessionsDir = corePaths(dir).sessionsDir;
-  const metas = EventLog.list(sessionsDir);
+  const metas = EventLog.list(sessionsDir).filter((m) => !m.team?.inputControl); // 서브에이전트(리더가 입력을 쥔 팀원)는 뺀다 — resume 목록(live.closedSessions)과 같은 기준 (ticket session-exit-resume-new)
   const rows = await Promise.all(metas.map(async (m): Promise<StartSession> => {
     const log = new EventLog(sessionsDir, m);
     const live = await sockAlive(log.sockPath);

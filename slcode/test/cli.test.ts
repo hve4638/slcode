@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
-import { EventLog } from '../src/eventLog.ts';
+import { EventLog, type SessionMeta } from '../src/eventLog.ts';
+import { TEAM_PRESETS } from '../src/protocol.ts';
 import { corePaths } from '../src/paths.ts';
 
 const CLI = path.resolve(import.meta.dirname, '..', 'src', 'cli.ts');
@@ -260,12 +261,17 @@ test('SLCODE_ISOLATE=1 이면 --stdio 가 물려받은 SUPERLITE_SERVICE_WEB 을
   own.child.stdin!.end(); assert.equal(await own.exit, 0);
 });
 
-test('resume·continue (superlite 밖): 살아 있는 세션은 웹 주소, continue 는 살아 있는 세션을 빼고 최근 꺼진 세션, id 없는 resume 은 꺼진 순서 목록', async (t) => {
+test('resume·continue (superlite 밖): 살아 있는 세션은 웹 주소, continue 는 살아 있는 세션·서브에이전트를 빼고 최근 꺼진 세션, id 없는 resume 은 꺼진 순서 목록(서브에이전트를 빼고 팀원·fork 는 남긴다)', async (t) => {
   const dir = tmp('slcode-cli-');
   const work = fs.realpathSync(tmp('slcode-work-'));
   fakeStored(dir, 'aaaa0001', 'alpha', work); EventLog.open(corePaths(dir).sessionsDir, 'aaaa0001')!.updateMeta({ closedAt: 300 });
   fakeStored(dir, 'bbbb0002', null, work); // 옛 세션 — closedAt 없이 updatedAt 9
   fakeStored(dir, 'cccc0003', 'other', '/elsewhere');
+  // 리더와 함께 꺼지며 리더보다 늦게 꺼진 서브에이전트 — continue·목록 맨 위에 와 그것이 열렸다 (ticket session-exit-resume-new). 사용자가 대화하는 팀원(worker)·fork 는 남는다
+  const stored = (id: string, title: string, meta: Partial<SessionMeta>) => { fakeStored(dir, id, title, work); EventLog.open(corePaths(dir).sessionsDir, id)!.updateMeta(meta); };
+  stored('dddd0004', 'sub', { closedAt: 400, parent: { id: 'aaaa0001', kind: 'child' }, team: { ...TEAM_PRESETS.subagent } });
+  stored('eeee0005', 'fork', { closedAt: 200, parent: { id: 'aaaa0001', kind: 'fork', seq: 3 } });
+  stored('ffff0006', 'worker', { closedAt: 250, parent: { id: 'aaaa0001', kind: 'child' }, team: { ...TEAM_PRESETS.teammate } });
   const a = start(dir, ['new', work, '--title', 'web1']); // 가장 최근 세션이지만 살아 있다
   t.after(() => { if (a.child.exitCode === null) a.child.kill('SIGINT'); });
   const url = await a.out;
@@ -277,12 +283,13 @@ test('resume·continue (superlite 밖): 살아 있는 세션은 웹 주소, cont
   const ls = await run(dir, ['resume'], {}, work);
   assert.equal(ls.code, 0, ls.stderr);
   const rows = ls.stdout.trim().split('\n');
-  assert.equal(rows.length, 2); assert.match(rows[0], /^aaaa0001  \d{4}-\d\d-\d\d \d\d:\d\d  alpha$/); assert.match(rows[1], /^bbbb0002  .*  -$/);
+  assert.equal(rows.length, 4, ls.stdout); assert.match(rows[0], /^aaaa0001  \d{4}-\d\d-\d\d \d\d:\d\d  alpha$/); assert.match(rows[1], /^ffff0006  .*  worker$/); assert.match(rows[2], /^eeee0005  .*  fork$/); assert.match(rows[3], /^bbbb0002  .*  -$/);
+  assert.deepEqual(JSON.parse((await run(dir, ['list', '--all', '--json'])).stdout).find((r: any) => r.id === 'dddd0004').team, TEAM_PRESETS.subagent, 'list 행에 team — 카드 목록이 서브에이전트를 뺀다');
   assert.match(ls.stderr, /resume one with: slcode resume <id>/);
   const none = await run(dir, ['resume'], {}, fs.realpathSync(tmp('slcode-work-')));
   assert.equal(none.code, 1); assert.match(none.stderr, /no closed session in /);
   assert.equal((await run(dir, ['resume', '--stdio'])).code, 2, 'resume --stdio 는 세션이 있어야 한다');
-  // continue — 살아 있는 web1 을 빼고 최근 꺼진 aaaa0001
+  // continue — 살아 있는 web1 과 더 늦게 꺼진 서브에이전트 dddd0004 를 빼고 최근 꺼진 aaaa0001
   const c = start(dir, ['continue', work, '--no-web']);
   assert.match(await c.out, /aaaa0001/);
   c.child.kill('SIGINT'); assert.equal(await c.exit, 0);

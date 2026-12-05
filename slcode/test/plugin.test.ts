@@ -77,6 +77,18 @@ test('platformOf: api.platform 의 Rust 표기 → zip 플랫폼', () => {
   assert.throws(() => platformOf({ os: 'windows', arch: 'aarch64' }), /지원하지 않는 플랫폼입니다: windows\/aarch64/);
   assert.throws(() => platformOf({ os: 'macos', arch: 'aarch64' }), /지원하지 않는 플랫폼/);
 });
+test('closedRows: id 없는 resume 카드 목록 — 그 폴더의 꺼진 세션을 꺼진 순서로, 서브에이전트(team.inputControl)는 빼고 팀원·fork 는 남긴다 (ticket session-exit-resume-new)', () => {
+  const rows = [
+    { id: 'lead', cwd: '/w', live: false, closedAt: 300, updatedAt: 9, parent: null },
+    { id: 'sub', cwd: '/w', live: false, closedAt: 400, updatedAt: 9, parent: { id: 'lead', kind: 'child' }, team: { inputControl: true, endWithLeader: true } }, // 리더보다 늦게 꺼졌다
+    { id: 'worker', cwd: '/w', live: false, closedAt: 250, updatedAt: 9, parent: { id: 'lead', kind: 'child' }, team: { inputControl: false, endWithLeader: false } },
+    { id: 'fork', cwd: '/w', live: false, closedAt: 200, updatedAt: 9, parent: { id: 'lead', kind: 'fork', seq: 3 } },
+    { id: 'old', cwd: '/w', live: false, updatedAt: 100 },
+    { id: 'on', cwd: '/w', live: true, updatedAt: 999 },
+    { id: 'far', cwd: '/x', live: false, closedAt: 500, updatedAt: 9 },
+  ];
+  assert.deepEqual(plugin.closedRows(rows, '/w').map((r: { id: string }) => r.id), ['lead', 'worker', 'fork', 'old']);
+});
 
 
 // ---- 새 방식 main — 가짜 MainApi(folder·platform·proc·window)·fetch(GitHub). 카드 화면이 부르는 host 인터페이스와 셸 동사를 직접 부른다

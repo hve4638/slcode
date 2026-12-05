@@ -15,7 +15,7 @@ type StartSession
 type StartList
 type StartChoice
 export fn startList(dir, cwd) -> StartList {
-  role: 모든 세션(EventLog.list)을 살아 있는지(sockAlive)와 마지막 활동(at — 꺼진 세션은 closedTime, 떠 있는 세션은 활동 기록의 stateSince 와 updatedAt 중 늦은 것)으로 — all 은 최근 먼저, here 는 그중 그 폴더의 것
+  role: 서브에이전트(meta.team.inputControl)를 뺀 모든 세션(EventLog.list — closedSessions 와 같은 기준, ticket session-exit-resume-new)을 살아 있는지(sockAlive)와 마지막 활동(at — 꺼진 세션은 closedTime, 떠 있는 세션은 활동 기록의 stateSince 와 updatedAt 중 늦은 것)으로 — all 은 최근 먼저, here 는 그중 그 폴더의 것
 }
 export fn startPageHtml(dir, kind, cwd, inline) -> String {
   role: start.html 에 withPageAttrs(테마·버전·입구)와 data-start(web|card)·data-cwd 를 넣는다. inline 이면 style.css·plugins.js·prompt.js·profiles.js·start.js 를 넣어 주소 없이 돈다 (카드 iframe srcdoc — 상대 경로가 풀릴 주소가 없다). plugins.js 는 export 를 떼고 globalThis.slcodePlugins 로 건넨다 — start.js 가 import 대신 그것을 쓴다 inline 이면 providers.js 도 넣는다(globalThis.slcodeProviders).

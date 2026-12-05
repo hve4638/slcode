@@ -55,7 +55,9 @@ export function lastExit(dir: string): string | null {
 /** 그 cwd 의 꺼진 세션 — 꺼진 순서(최근 먼저). 소켓이 살아 있는 세션은 뺀다 (continue·id 없는 resume). 슬러그가 같은 다른 폴더(/a-b·/a/b)는 cwd 로 거른다 */
 export async function closedSessions(sessionsDir: string, cwd: string): Promise<SessionMeta[]> {
   const out: SessionMeta[] = [];
-  for (const m of EventLog.list(sessionsDir, cwd)) if (m.cwd === cwd && !(await sockAlive(new EventLog(sessionsDir, m).sockPath))) out.push(m);
+  // 서브에이전트(리더가 입력을 쥔 팀원, meta.team.inputControl)는 뺀다 — 리더와 함께 꺼지며 리더보다 늦게 꺼져 continue·목록 맨 위가 그 세션이었다.
+  // 사용자가 직접 대화하는 팀원(worker·leader)·detached·fork 는 남긴다 (ticket session-exit-resume-new, 사용자 2026-12-05)
+  for (const m of EventLog.list(sessionsDir, cwd)) if (m.cwd === cwd && !m.team?.inputControl && !(await sockAlive(new EventLog(sessionsDir, m).sockPath))) out.push(m);
   return out.sort((a, b) => closedTime(b) - closedTime(a));
 }
 
