@@ -492,6 +492,45 @@ test('Flow: core 가 스크립트를 돌리다 죽었으면 다시 돌리지 않
   assert.equal(g.status().flows[0].name, 'ship');
 });
 
+test('Flow: 읽을 수 없는 state.json(다른 꼴 번호·옛 꼴·깨진 JSON)은 그 flow 를 blocked 로 보이고 leave 만 받는다 — 죽지 않고, leave 뒤 다시 enter 한다 (ticket flow-old-state-crash)', async () => {
+  const { session, make } = project();
+  await make().enter('ship');
+  const file = path.join(session, 'flow', 'state.json');
+  // 0.11 이 쓴 꼴 — 꼴 번호가 없고, 에이전트 노드에 next·tool 대신 exits, runs 대신 visits
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.equal(saved.format, 1);
+  delete saved.format;
+  const st = saved.stack[0];
+  for (const n of Object.values(st.def.nodes) as Record<string, unknown>[]) if (n.kind === 'agent') { n.exits = n.next; delete n.next; delete n.tool; }
+  delete st.runs; st.visits = { work: 1 };
+  const old = JSON.stringify(saved);
+  fs.writeFileSync(file, old);
+
+  const f = make();
+  const v = f.status().view!;
+  assert.equal(v.flow, 'ship'); assert.equal(v.node, 'unreadable'); assert.equal(v.state, 'blocked');
+  assert.match(v.notice!, /^this slcode cannot read the saved state of flow ship \(.*state\.json\); another slcode version wrote it, or it is damaged\. Leave it with slcode flow leave, then enter the flow again with slcode flow enter ship; it starts from the beginning\.$/);
+  assert.match(whereText(v), /^You are in flow ship at \[unreadable\]\.\n\[unreadable\] blocked: this slcode cannot read .* Tell the user; only slcode flow leave ends this flow\.$/);
+  await assert.rejects(f.next('ship', 'commit', { message: 'a' }), refused(/blocked at \[unreadable\]: this slcode cannot read/));
+  await assert.rejects(f.tool('ship', 'x'), refused(/blocked at \[unreadable\]/));
+  await assert.rejects(f.enter('ship'), refused(/^flow ship is blocked at \[unreadable\]/));
+  assert.equal(fs.readFileSync(file, 'utf8'), old, 'leave 전에는 디스크를 건드리지 않는다 — 다시 떠도 같은 자리');
+
+  const left = await f.leave();
+  assert.equal(left.view!.state, 'stopped');
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).format, 1, 'leave 가 읽을 수 있는 꼴로 쓴다');
+  assert.equal((await f.enter('ship')).view.node, 'work', '다시 들어간다');
+
+  // 깨진 JSON — 이름을 모른다
+  fs.writeFileSync(file, '{ not json');
+  const g = make();
+  assert.equal(g.status().view!.flow, 'unknown'); assert.equal(g.status().view!.state, 'blocked');
+  assert.equal((await g.leave()).view!.state, 'stopped');
+  // 다른 꼴 번호
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(old), format: 99 }));
+  assert.equal(make().status().view!.node, 'unreadable');
+});
+
 test('Flow: stop 은 도는 스크립트 그룹을 끄고 그 뒤 노드로 넘어가지 않으며 메시지도 보내지 않는다. 시작 노드가 스크립트면 start 는 곧 돌아오고 이어 실행한다', { timeout: 20000 }, async () => {
   const def = `start: wait
 nodes:

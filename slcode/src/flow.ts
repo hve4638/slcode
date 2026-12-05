@@ -26,6 +26,8 @@ import { CoreError, ERR, type FlowCall, type FlowEntry, type FlowRun, type FlowT
 
 /** 세션 폴더 안의 flow 폴더 */
 export const FLOW_DIR = 'flow';
+/** state.json 의 꼴 번호 — FlowState·FlowDef 의 꼴을 바꾸면 올린다. 다른 번호는 읽지 않는다 (ticket flow-old-state-crash) */
+const STATE_FORMAT = 1;
 /** 실패한 스크립트의 출력에서 보이는 끝 줄 수 */
 const TAIL_LINES = 40;
 /** stop 의 SIGTERM 뒤 SIGKILL 까지 */
@@ -57,7 +59,7 @@ type FlowState = {
   runs: FlowRun[];
 };
 /** state.json — 쌓인 flow 들(바깥 → 맨 위). seq 는 출력 파일 번호, 쌓인 flow 들이 같이 쓴다 (ticket slcode-flow-stack) */
-type Saved = { seq: number; stack: FlowState[] };
+type Saved = { format: number; seq: number; stack: FlowState[] };
 export type ExitArgs = { flow: string; exit: string; args: Record<string, string> };
 /** wait 면 이어 가는 결과가 메시지로 온다. decided 는 고른 선. trail 이면 동기 노드만 지나 멈췄다 — 메시지 대신 지나온 길, back 은 끝나서 이어진 바깥 flow */
 type Result = { view: FlowView; decided?: string; wait?: boolean; trail?: FlowTrail; back?: FlowView };
@@ -113,8 +115,15 @@ export class Flow {
     /** 동기 노드·tool 을 기다리는 상한 — 시험만 바꾼다 */
     syncWaitMs?: number; toolWaitMs?: number; toolStepLimit?: number;
   }) {
-    // 옛 꼴(FlowState 하나)은 읽지 않는다 — 0.x (사용자 2026-11-20)
-    try { const s = JSON.parse(fs.readFileSync(this.stateFile, 'utf8')) as Saved; if (Array.isArray(s.stack)) { this.stack = s.stack; this.seq = s.seq; } } catch { /* 없다 */ }
+    // 옛 꼴은 이어 쓰지 않는다 — 0.x (사용자 2026-11-20). 읽을 수 없으면 그 flow 를 blocked 로 보이고 leave 때 버린다 (ticket flow-old-state-crash, 사용자 결정 2026-12-05)
+    let text: string | null = null;
+    try { text = fs.readFileSync(this.stateFile, 'utf8'); } catch { /* 없다 */ }
+    if (text !== null) {
+      let s: Partial<Saved> | null = null;
+      try { s = JSON.parse(text) as Partial<Saved>; } catch { /* 깨졌다 */ }
+      if (s?.format === STATE_FORMAT && Array.isArray(s.stack)) { this.stack = s.stack; this.seq = s.seq ?? 0; }
+      else this.stack = [this.unreadable(s)];
+    }
     const st = this.top, r = st?.running;
     if (st && st.state === 'running' && r) {
       // core 가 스크립트를 돌리다 죽었다 — 다시 돌리지 않는다 (쓰기가 두 번 일어나지 않게)
@@ -126,12 +135,24 @@ export class Flow {
     }
   }
 
+  /** 읽을 수 없는 상태 대신 스택에 두는 자리 — 끝 노드 하나뿐인 정의라 view·거절·leave 가 그대로 돈다. 디스크에는 leave 때 쓴다 */
+  private unreadable(s: Partial<Saved> | null): FlowState {
+    const old = Array.isArray(s?.stack) ? (s.stack.at(-1) as Partial<FlowState> | undefined) : undefined;
+    const name = typeof old?.flow === 'string' ? old.flow : 'unknown', node = 'unreadable';
+    this.o.log(`flow state ${this.stateFile} cannot be read (format ${String(s?.format)}) — flow ${name} is blocked until it is left`);
+    return {
+      flow: name, file: typeof old?.file === 'string' ? old.file : '', node, state: 'blocked', args: {}, startedAt: Date.now(), vars: {}, runs: [],
+      def: { description: '', hidden: false, vars: {}, start: node, nodes: { [node]: { kind: 'end' } } },
+      notice: `this slcode cannot read the saved state of flow ${name} (${this.stateFile}); another slcode version wrote it, or it is damaged. Leave it with slcode flow leave, then enter the flow again with slcode flow enter ${name}; it starts from the beginning.`,
+    };
+  }
+
   private get top(): FlowState | null { return this.stack.at(-1) ?? null; }
   private get stateFile() { return path.join(this.o.dir, 'state.json'); }
   private logFile(seq: number, node: string) { return path.join(this.o.dir, `${String(seq).padStart(4, '0')}-${node}.log`); }
   private write() {
     fs.mkdirSync(this.o.dir, { recursive: true });
-    fs.writeFileSync(`${this.stateFile}.tmp`, JSON.stringify({ seq: this.seq, stack: this.stack } satisfies Saved));
+    fs.writeFileSync(`${this.stateFile}.tmp`, JSON.stringify({ format: STATE_FORMAT, seq: this.seq, stack: this.stack } satisfies Saved));
     fs.renameSync(`${this.stateFile}.tmp`, this.stateFile);
   }
   /** 상태가 바뀌는 곳은 모두 이리로 — 화면 방송도 여기 한 곳에서 (ticket slcode-flow-status-line) */
