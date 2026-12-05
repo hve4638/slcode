@@ -33,7 +33,7 @@ export function sockAlive(p: string): Promise<boolean> {
 export const closedTime = (m: SessionMeta) => Math.max(m.closedAt ?? 0, m.updatedAt ?? m.createdAt);
 /** 꺼진 세션의 마지막 종료 사유 (ticket slcode-flow-superlite-robustness) — events.jsonl 끝에서 거슬러 올라가 처음 만나는 session.exit 의 reason.
  *  그보다 뒤에 session.opened 가 있으면(다시 띄운 뒤 종료 기록 없이 죽었다) null, 끝 16KB 안에 둘 다 없어도 null.
- *  `slcode list --json` 의 exit — superlite 카드가 일부러 닫은 세션(closed by client)을 스스로 다시 띄우지 않으려고 본다 */
+ *  `slcode list --json` 의 exit — superlite 카드가 일부러 끝난 세션(closed by client·answered·decided)을 스스로 다시 띄우지 않으려고 본다 */
 export function lastExit(dir: string): string | null {
   let text: string;
   try {

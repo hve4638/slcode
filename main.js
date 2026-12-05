@@ -207,17 +207,17 @@ export function activate(api) {
     }
     return { now, rows: rows.map((r) => ({ ...r, git: gitCache.get(r.cwd)?.info ?? null })) };
   }
-  /** 카드가 스스로 다시 붙기 전에 묻는다 (ticket slcode-flow-superlite-robustness, 사용자 2026-12-01) — 그 세션이 일부러 닫혔으면(꺼져 있고 마지막 종료가
-   *  closed by client: land 한 팀원의 slcode close, 리더가 닫은 팀원, 사용자의 닫기) {title}, 아니면 null. 카드는 그런 세션을 다시 띄우지 않고 닫힌 카드로 보인다 —
-   *  창을 새로 고치거나 다시 열 때 land 한 팀원이 되살아났다. 닫힌 뒤에 누가 그 카드를 열라고 했으면(want — `slcode resume <id>`, 사이드바) 띄운다.
+  /** 카드가 스스로 다시 붙기 전에 묻는다 (ticket slcode-flow-superlite-robustness, 사용자 2026-12-01) — 그 세션이 꺼져 있으면 {title, exit(마지막 종료 사유, 모르면 null)},
+   *  켜져 있거나 없으면 null. 카드는 일부러 끝난 사유(session.js ENDED)면 다시 띄우지 않고 닫힌 카드로 보인다 — 창을 새로 고치거나 다시 열 때 land 한 팀원,
+   *  답하고 닫힌 서브에이전트가 되살아났다. 닫힌 뒤에 누가 그 카드를 열라고 했으면(want — `slcode resume <id>`, 사이드바) null 이라 띄운다.
    *  새로고침 때 카드가 한꺼번에 물으므로 목록은 1초 동안 함께 쓴다 */
   let allRows = null;
   const wantedAt = new Map(); // 세션 id → 카드를 열라고 한 시각 (이 머신의 시계 — closedAt 과 견준다)
   function want(id) { wantedAt.set(id, Date.now()); }
-  async function closedByClient(id) {
+  async function lastExit(id) {
     allRows ??= list(true).finally(() => setTimeout(() => { allRows = null; }, 1000));
     const row = (await allRows).find((s) => s.id === id);
-    return row && !row.live && row.exit === 'closed by client' && !(wantedAt.get(id) > (row.closedAt ?? 0)) ? { title: row.title } : null;
+    return row && !row.live && !(wantedAt.get(id) > (row.closedAt ?? 0)) ? { title: row.title, exit: row.exit ?? null } : null;
   }
   /** 팀원 카드를 사용자가 제거했다 (같은 ticket) — 팀원 세션은 리더 core 의 자식이고 카드의 서비스는 중계뿐이라 카드가 사라져도 세션이 돌았다. 부모가 있는
    *  살아 있는 세션이면 닫는다(사이드바 강제 종료와 같은 close --force). 부모 없는 세션은 서비스가 소유자라 superlite 가 끝내거나, 보기만 하는 카드라 그대로 둔다 */
@@ -331,7 +331,7 @@ export function activate(api) {
   }
 
   api.expose('host', {
-    command, list, sidebar, cards, closed, forceClose, want, closedByClient, closeTeammate, adopt, checkUpdate, startPage, startList, startCall, discard, focusDiag,
+    command, list, sidebar, cards, closed, forceClose, want, lastExit, closeTeammate, adopt, checkUpdate, startPage, startList, startCall, discard, focusDiag,
     started(key, id) { const w = waits.get(key); if (w) { waits.delete(key); w.resolve(id); } },
     failed(key, reason) { const w = waits.get(key); if (w) { waits.delete(key); w.reject(new Error(String(reason))); } },
   });

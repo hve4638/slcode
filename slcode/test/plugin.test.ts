@@ -418,8 +418,8 @@ async function mountCard(state: unknown, hostImpl: (method: string, ...a: unknow
     commitReplace: async () => { replace.push(['commit']); }, cancelReplace: async () => { replace.push(['cancel']); }, cancelStaged: async () => { replace.push(['cancelStaged']); },
     // 알림 (ticket slcode-notify-presets) — notes 는 상자에 오를 글만, sent 는 동그라미(preset)·clear 까지 모두
     notify: Object.assign(async (m: string, o?: { preset?: string }) => { sent.push(['notify', m, o]); if (!o?.preset) notes.push(m); }, { clear: async (id?: string) => { sent.push(['clear', id]); } }),
-    // closedByClient — 일부러 닫힌 세션인가 (ticket slcode-flow-superlite-robustness). 시험이 opt.gone 을 바꾼다
-    main: { call: async (_: string, method: string, ...a: unknown[]) => { if (method === 'failed') failed.push(a); if (method === 'closedByClient') return opt.gone; return hostImpl(method, ...a); } },
+    // lastExit — 꺼진 세션의 마지막 종료 (ticket slcode-flow-superlite-robustness·answered-subagent-revive). 시험이 opt.gone 을 바꾼다
+    main: { call: async (_: string, method: string, ...a: unknown[]) => { if (method === 'failed') failed.push(a); if (method === 'lastExit') return opt.gone; return hostImpl(method, ...a); } },
     verbs: { run: async (...a: unknown[]) => { verbs.push(a); } },
     services: {
       onMessage: (_: string, cb: typeof onMsg) => { onMsg = cb; return () => {}; },
@@ -519,7 +519,7 @@ test('카드: 붙기 전에 사라져 open 이 거절하면 실제 사유를, --
     (cardMod.default ?? cardMod).mount(el, {
       state: { key: 'k', id: 'sess-1' }, card: 'c', tabId: 't', storage: { get: async () => ({}), set: async () => {} },
       post: async () => {}, onMessage: () => () => {}, setTitle: async () => {}, setState: async () => {}, notify: Object.assign(async () => {}, { clear: async () => {} }),
-      main: { call: async (_: string, m: string) => (m === 'checkUpdate' ? check : m === 'closedByClient' ? null : 'cmd') },
+      main: { call: async (_: string, m: string) => (m === 'checkUpdate' ? check : m === 'lastExit' ? null : 'cmd') },
       services: { onMessage: () => () => {}, send: async () => {}, open: async () => { throw new Error('실행 중이 아니다: slcode/session'); } },
     });
     await tick();
@@ -593,7 +593,7 @@ test('카드: hello 를 본 서비스가 끝나면 지금처럼 다시 붙는다
 
 // ---- 일부러 닫은 세션은 카드가 스스로 다시 띄우지 않는다 (ticket slcode-flow-superlite-robustness, 사용자 2026-12-01) — land 한 팀원이 새로고침·새 창·연결 복구 때 되살아났다
 test('카드: 일부러 닫힌 세션이면 뜰 때 서비스를 띄우지 않고 닫힌 카드와 닫기 요청을 보인다', async () => {
-  const c = await mountCard({ key: 'k', id: 'sess-1' }, undefined, { gone: { title: 'w1' } });
+  const c = await mountCard({ key: 'k', id: 'sess-1' }, undefined, { gone: { title: 'w1', exit: 'closed by client' } });
   try {
     assert.equal(c.opens.length, 0, '띄우지 않는다');
     assert.match(textOf(c.el), /세션이 닫혔습니다/);
@@ -605,14 +605,36 @@ test('카드: 끊긴 동안 일부러 닫힌 세션은 다시 붙지 않고 닫�
   try {
     c.msg({ url: null, id: 'sess-1', sock: '/s' });
     await tick();
-    c.opt.gone = { title: 'w1' };
+    c.opt.gone = { title: 'w1', exit: 'closed by client' };
     await c.exit();
     await new Promise((r) => setTimeout(r, 1100));
     assert.equal(c.opens.length, 1, '다시 띄우지 않는다');
     assert.deepEqual(c.verbs, [['card.close', ['t1']]]);
   } finally { await c.restore(); }
 });
-test('main closedByClient: 꺼져 있고 마지막 종료가 closed by client 일 때만 {title} — 닫힌 뒤 누가 열라고 했으면(want) null', async () => {
+// 답하고 닫힌 서브에이전트(answered)·판정을 내고 닫힌 flow 팀원(decided)도 일부러 끝났다 — superlite 재시작 때 카드가 다시 붙으며 되살아나 idle 로 남았다 (ticket answered-subagent-revive)
+test('카드: 마지막 종료가 answered·decided 면 closed by client 처럼 띄우지 않고 닫기 요청, 그 밖의 종료(owner gone·signal·벤더 죽음·모름)는 지금처럼 띄운다', async () => {
+  for (const [exit, revive] of [['answered', false], ['decided', false], ['owner gone', true], ['signal', true], ['vendor process ended', true], [null, true]] as const) {
+    const c = await mountCard({ key: 'k', id: 'sess-1' }, undefined, { gone: { title: 'w1', exit } });
+    try {
+      assert.equal(c.opens.length, revive ? 1 : 0, `${exit}: ${revive ? '띄운다' : '띄우지 않는다'}`);
+      assert.deepEqual(c.verbs, revive ? [] : [['card.close', ['t1']]], `${exit}: 닫기 요청`);
+    } finally { await c.restore(); }
+  }
+});
+test('카드: 세션이 일부러 끝나면(session.closed 의 closed by client·answered·decided) 닫기 요청을 걸고, 벤더가 죽은 것은 남긴다', async () => {
+  for (const [reason, close] of [['closed by client', true], ['answered', true], ['decided', true], ['vendor process ended', false], ['owner gone', false]] as const) {
+    const c = await mountCard({ key: 'k', id: 'sess-1' });
+    try {
+      c.msg({ url: null, id: 'sess-1', sock: '/s' });
+      await tick();
+      c.msg({ event: 'session.closed', params: { reason } });
+      await tick();
+      assert.deepEqual(c.verbs, close ? [['card.close', ['t1']]] : [], reason);
+    } finally { await c.restore(); }
+  }
+});
+test('main lastExit: 꺼진 세션이면 {title, exit} — 켜져 있거나 없는 세션, 닫힌 뒤 누가 열라고 했으면(want) null', async () => {
   const all = JSON.stringify([
     { id: 'gone', title: 'w1', live: false, exit: 'closed by client', closedAt: Date.now() - 1000 },
     { id: 'live', title: 'w2', live: true },
@@ -621,10 +643,11 @@ test('main closedByClient: 꺼져 있고 마지막 종료가 closed by client �
   ]);
   await withMain({ 'plugin.json': PLUGIN_JSON }, { settings: { bin: '/opt/slcode' }, run: (c) => (c.includes(' list --json --all') ? { code: 0, stdout: all, stderr: '' } : undefined) }, async ({ exposed, calls }) => {
     const h = exposed.host;
-    assert.deepEqual(await Promise.all(['gone', 'live', 'died', 'old', 'none'].map((id) => h.closedByClient(id))), [{ title: 'w1' }, null, null, null, null]);
+    assert.deepEqual(await Promise.all(['gone', 'live', 'died', 'old', 'none'].map((id) => h.lastExit(id))),
+      [{ title: 'w1', exit: 'closed by client' }, null, { title: 'w3', exit: 'vendor process ended' }, { title: 'w4', exit: null }, null]);
     assert.equal(calls.filter((c) => c.includes(' list --json --all')).length, 1, '한꺼번에 물으면 목록은 한 번');
     h.want('gone');
-    assert.equal(await h.closedByClient('gone'), null, '닫힌 뒤에 열라고 했다');
+    assert.equal(await h.lastExit('gone'), null, '닫힌 뒤에 열라고 했다');
   });
 });
 test('main closeTeammate: 부모가 있는 살아 있는 세션만 close --force — 부모 없는 세션·꺼진 세션은 두고, adopt 는 같은 팀원을 30초에 한 번만 (slcode.resume --parent 도 같은 표)', async () => {

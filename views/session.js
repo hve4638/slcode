@@ -18,6 +18,10 @@ const DEFAULT_NAME = 'SLCode'; // 이름 없는 세션의 카드 제목 (slcode 
 const PICK_NAME = 'Resume'; // 고르기 전 resume 카드의 제목
 const START_NAME = 'Start'; // 시작 화면 카드의 제목
 const FAR = Number.MAX_SAFE_INTEGER; // attach since — 이력은 화면이 그린다, 여기선 pending 만
+// 일부러 끝난 세션의 종료 사유 — 카드는 닫기 요청을 걸고 스스로 다시 띄우지 않는다. closed by client: land 한 팀원의 slcode close·리더가 닫은 팀원·사용자의 닫기,
+// answered: 답하고 닫힌 서브에이전트(endWithAnswer), decided: 판정을 내고 닫힌 flow 팀원. 벤더가 죽은 것·소유자 유예 만료(owner gone)·signal 은 되살린다
+// (ticket answered-subagent-revive — 답하고 닫힌 서브에이전트가 superlite 재시작 때 카드가 다시 붙으며 되살아나 idle 로 남았다)
+const ENDED = new Set(['closed by client', 'answered', 'decided']);
 // superlite plugin-api 의 오류 코드 — 백엔드 연결이 끊겨 실패한 호출. 기동 실패가 아니라 다시 붙으면 이어 붙는다 (ticket slcode-card-backend-drop-notice)
 const BACKEND_DISCONNECTED = 'BACKEND_DISCONNECTED';
 const HANDOFF_MS = 60_000; // [restart required] 의 숨긴 새 카드가 교체를 확정하기를 기다리는 시간
@@ -179,9 +183,9 @@ export function mount(el, ctx) {
     if (event === 'session.changed') { c.state = p.state; c.title = p.title; applyTitle(); dot(); return; }
     if (event === 'session.closed') {
       c.state = 'exited'; dot(); countLive();
-      // 카드 밖에서 닫혔다(land 한 팀원의 slcode close, 리더가 닫은 팀원) — "연결 끊김" 으로 남기지 않고 닫기 요청([D], 사용자가 확인한다).
+      // 일부러 끝났다(ENDED — land 한 팀원의 slcode close, 리더가 닫은 팀원, 답하고 닫힌 서브에이전트) — "연결 끊김" 으로 남기지 않고 닫기 요청([D], 사용자가 확인한다).
       // 벤더가 죽은 것은 남겨 본다. 카드에서 닫는 길(closing)은 그쪽이 이미 건다 (ticket slcode-builtin-orchestrate, 사용자 2026-12-01)
-      if (p?.reason === 'closed by client' && !c.closing && ctx.tabId) void ctx.verbs.run('card.close', [ctx.tabId]).catch(() => {});
+      if (ENDED.has(p?.reason) && !c.closing && ctx.tabId) void ctx.verbs.run('card.close', [ctx.tabId]).catch(() => {});
       return;
     }
     if (event !== 'session.event') return;
@@ -475,10 +479,10 @@ export function mount(el, ctx) {
   function resume() { if (c.lost && !c.conn && c.state !== 'exited' && !c.closing) void reattach(); }
   /** 스스로 붙기(화면이 뜰 때·끊긴 뒤) — 일부러 닫은 세션은 다시 띄우지 않는다 (ticket slcode-flow-superlite-robustness, 사용자 2026-12-01). 서비스 명령이
    *  resume 이라 꺼진 세션을 새로 띄우는데, land 한 팀원의 카드가 창 새로고침·새 창·연결 복구 때마다 그 팀원을 되살렸다. session.closed 를 들었을 때와 같게
-   *  닫힌 카드로 두고 닫기 요청을 건다. 닫힌 뒤에 누가 열라고 한 세션은 main 이 가려 준다(closedByClient). 물을 수 없으면 지금까지처럼 띄운다 */
+   *  닫힌 카드로 두고 닫기 요청을 건다. 일부러 끝났는지는 마지막 종료 사유로(ENDED), 닫힌 뒤에 누가 열라고 한 세션은 main 이 가려 준다(lastExit). 물을 수 없으면 지금까지처럼 띄운다 */
   async function reattach() {
-    const gone = c.id && !c.spawn && !c.takeover ? await host('closedByClient', c.id).catch(() => null) : null;
-    if (!gone) return void ensure();
+    const gone = c.id && !c.spawn && !c.takeover ? await host('lastExit', c.id).catch(() => null) : null;
+    if (!ENDED.has(gone?.exit)) return void ensure();
     c.state = 'exited'; c.title = gone.title ?? c.title; applyTitle(); dot();
     if (!flat.on && !c.frame) render(); // 대화 화면이 떠 있으면(끊긴 뒤) 그대로 둔다 — session.closed 를 들었을 때와 같다
     if (ctx.tabId) void ctx.verbs.run('card.close', [ctx.tabId]).catch(() => {});
