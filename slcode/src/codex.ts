@@ -183,7 +183,7 @@ export class CodexSession extends AgentSession {
   private pending = new Map<string, Pending>();
   private threadId: string | null;
   private turnId: string | null = null;
-  private queue: { text: string; attachments: Attachment[] }[] = [];
+  private queue: { key: string; text: string; attachments: Attachment[] }[] = [];
   /** /compact 로 우리가 시킨 압축이 진행 중 — contextCompaction 항목을 manual 로 표시하기 위해 */
   private compacting = false;
   private ended = false;
@@ -269,7 +269,7 @@ export class CodexSession extends AgentSession {
         tools: [], skills: [], plugins: [], mcp: [], slashCommands: [], agents: [], version: String(init?.userAgent ?? '').match(/\/(\S+)/)?.[1] ?? null }, this.rawOn ? r : undefined);
       this.emit({ kind: 'session.state', state: 'idle' });
       const next = this.queue.shift(); // 기동 전에 온 턴 (첫 프롬프트·우편)
-      if (next) void this.startTurn(next.text, next.attachments);
+      if (next) { this.took(next.key); void this.startTurn(next.text, next.attachments); }
     } catch (e) {
       this.emit({ kind: 'error', message: `codex start failed: ${(e as Error).message}` });
       this.emit({ kind: 'session.exit', reason: 'codex start failed' });
@@ -343,7 +343,7 @@ export class CodexSession extends AgentSession {
         this.log.updateMeta({ updatedAt: Date.now() });
         if (this.state !== 'exited') this.emit({ kind: 'session.state', state: 'idle' });
         const next = this.queue.shift();
-        if (next) void this.startTurn(next.text, next.attachments);
+        if (next) { this.took(next.key); void this.startTurn(next.text, next.attachments); }
         return;
       }
       case 'error':
@@ -427,9 +427,10 @@ export class CodexSession extends AgentSession {
 
   // ---- 턴
   send(text: string, origin: string | null = null, attachments: Attachment[] = []) {
-    this.emit({ kind: 'turn.start', text, origin, ...(attachments.length ? { attachments: attachments.map((a) => ({ name: a.name, mediaType: a.mediaType, size: Buffer.byteLength(a.data, 'base64') })) } : {}) });
+    const key = randomUUID();
+    this.turnStart(key, text, origin, attachments); // 턴 중이면 큐에서 꺼낼 때
     if (this.state === 'idle') { this.emit({ kind: 'session.state', state: 'running' }); void this.startTurn(text, attachments); }
-    else this.queue.push({ text, attachments }); // 진행 중이면 turn/completed 뒤에
+    else this.queue.push({ key, text, attachments }); // 진행 중이면 turn/completed 뒤에
   }
 
   private async startTurn(text: string, attachments: Attachment[]) {

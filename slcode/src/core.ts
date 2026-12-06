@@ -1349,7 +1349,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     if ((m.kind === 'closed' || m.kind === 'unlocked') && endWaits(m.from, `(${m.kind === 'closed' ? body : `the user cut teammate ${m.from} loose before it answered`})`)) return;
     // fast(기본, ticket slcode-team-agent 사용자 2026-11-07) — 턴 중이어도 바로 넣는다. Claude 는 다음 도구 결과와 함께 같은 턴에, Codex 는 지금 턴 뒤에 줄 선다.
     // lazy 는 밀려 있다가 idle 에 한 턴으로
-    if (!m.lazy && !mailCalm()) { deliverMail([m]); return; }
+    if (!m.lazy && busy()) { deliverMail([m]); return; }
     pending.push(m);
     flushMail();
   }
@@ -1363,10 +1363,14 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   const waitingInput = (w: Waiting) => ('cmd' in w ? { text: `/${w.cmd.name}${w.args ? ` ${w.args}` : ''}`, att: [] as Attachment[] } : { text: w.text, att: w.att });
   let draining = false; // 명령 하나가 도는 중
   const calmForCommand = () => session.state === 'idle' || session.state === 'starting';
-  /** 턴이 돌거나 벤더에 넣은 메시지가 남았다 — 첫 프롬프트 전 starting 에 넣은 것은 state 를 바꾸지 않는다 */
-  const busy = () => !calmForCommand() || (session instanceof ClaudeSession && session.queued > 0);
-  const queueItems = (): QueueItem[] => waiting.map((w) => ('cmd' in w ? { id: w.id, kind: 'command', text: waitingInput(w).text } : { id: w.id, kind: 'message', text: w.text, ...(w.att.length ? { attachments: w.att.length } : {}) }));
+  /** 턴이 돌거나 벤더에 넣은 메시지가 남았다 — 첫 프롬프트 전 starting 에 넣은 것은 state 를 바꾸지 않는다.
+   *  Codex·ACP 는 턴이 끝나면 idle 을 알린 뒤에 제 큐를 꺼낸다 — 그 idle 에 넣으면 줄 선 턴과 겹쳐 두 턴이 함께 시작됐다 (ticket mail-card-at-consume) */
+  const busy = () => !calmForCommand() || session.queued > 0;
+  // 벤더에 넣었지만 아직 읽지 않은 것(메시지)이 앞에 — 벤더 쪽에 먼저 서 있다. 빼낼 수는 없다 (ticket mail-card-at-consume, 사용자 2026-12-06)
+  const queueItems = (): QueueItem[] => [...session.unread().map((u): QueueItem => ({ id: u.id, kind: u.origin === 'mail' ? 'mail' : 'message', text: u.text })),
+    ...waiting.map((w): QueueItem => ('cmd' in w ? { id: w.id, kind: 'command', text: waitingInput(w).text } : { id: w.id, kind: 'message', text: w.text, ...(w.att.length ? { attachments: w.att.length } : {}) }))];
   const queueChanged = () => broadcast('session.queue', { id: sid, items: queueItems() });
+  session.onUnread = queueChanged;
   /** 거둔 대기 항목을 입력창으로 (사용자 결정 2026-11-08) — 줄바꿈으로 이어 초안 앞에 붙이고 session.restored 로 알린다 */
   function giveBack(rest: Waiting[]) {
     const items = rest.map(waitingInput);
@@ -1391,9 +1395,9 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     })();
   }
   const mailCalm = () => session.state === 'idle' || session.state === 'starting';
-  // 밀린 것(lazy): idle(첫 프롬프트 전 starting 포함)이면 즉시, 아니면 다음 idle 에. 여러 통은 한 턴으로 (사용자 결정 2026-09-27)
+  // 밀린 것(lazy): idle(첫 프롬프트 전 starting 포함)이고 벤더에 줄 선 턴이 없으면 즉시, 아니면 다음 idle 에. 여러 통은 한 턴으로 (사용자 결정 2026-09-27)
   function flushMail() {
-    if (closed || !pending.length || !mailCalm()) return;
+    if (closed || !pending.length || busy()) return;
     deliverMail(pending.splice(0));
   }
   function deliverMail(batch: Mail[]) {

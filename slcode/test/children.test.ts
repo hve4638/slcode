@@ -452,8 +452,11 @@ test('메시지: fast(기본)는 받는 세션이 턴 중이어도 바로 넣고
   const fast = await cli(dir, undefined, ['mail', lid, 'right now']);
   assert.equal(fast.code, 0, fast.err);
   const has = (s: string) => log(dir, lid).some((e) => e.ev.kind === 'turn.start' && e.ev.origin === 'mail' && e.ev.text.includes(s));
-  await until(() => has('right now'));
-  assert.equal(has('later please'), false, 'lazy 는 아직');
+  // fast 는 벤더에 바로 넣어 읽기 전 대기(kind mail)에 보이고, 기록(turn.start)은 벤더가 꺼낼 때 (ticket mail-card-at-consume)
+  const queue = (await pc.request('session.attach', { id: lid, since: Number.MAX_SAFE_INTEGER })).queue;
+  assert.deepEqual(queue.map((q: { kind: string }) => q.kind), ['mail']);
+  assert.match(queue[0].text, /right now/);
+  assert.equal(has('right now') || has('later please'), false, '턴 중에는 아직 기록하지 않는다');
   await pc.request('session.approve', { id: lid, requestId: pending.requestId, decision: 'allow' });
   await until(() => has('later please'));
   const starts = log(dir, lid).filter((e) => e.ev.kind === 'turn.start').map((e) => (e.ev as { text: string }).text);

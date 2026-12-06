@@ -444,7 +444,8 @@ export function mountAgentFront(root, transport, opts = {}) {
     queueTray.hidden = !items.length;
     placeBusy();
     if (stick) feed.scrollTop = feed.scrollHeight;
-    queueTray.replaceChildren(...items.map((q) => h('div', { class: 'user' }, h('div', { class: 'bubble', title: '눌러서 입력창으로 꺼내기', onclick: () => unqueue(q) }, q.text ? said(q.text) : `첨부 ${q.attachments}개`))));
+    queueTray.replaceChildren(...items.flatMap((q) => q.kind === 'mail' ? mailParts(q.text).map((m) => envelope(m, true))
+      : [h('div', { class: 'user' }, h('div', { class: 'bubble', title: '눌러서 입력창으로 꺼내기', onclick: () => unqueue(q) }, q.text ? said(q.text) : `첨부 ${q.attachments}개`))]));
   };
   const unqueue = (q) => {
     if (!current || !q.id) return; // 옛 core 의 항목엔 id 가 없다
@@ -1136,8 +1137,14 @@ export function mountAgentFront(root, transport, opts = {}) {
     if (parts.length) return parts;
     return text.split(/\n\n(?=\[mail )/).map((chunk) => { const m = chunk.match(OLD_HEAD); return m ? { from: m[3] || m[2], at: m[4], kind: m[5], via: '', body: chunk.slice(m[0].length) } : { from: '?', at: '', kind: 'message', via: '', body: chunk }; });
   }
+  const when = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); };
+  // 메시지 한 통 — 도구 카드와 같은 틀 (ticket mail-card-at-consume, 사용자 2026-12-06 안 A): 접힌 한 줄에 보낸 이·본문 첫 줄·시각, 펼치면 본문 전체.
+  // unread 면 입력창 위 대기 영역의 '읽기 전' (벤더에 넣었지만 아직 읽지 않았다)
+  const envelope = (m, unread = false) => h('details', { class: 'tool envelope' },
+    h('summary', {}, h('span', { class: 'ic' }, icon('mail')), h('span', { class: 'name' }, m.from), h('span', { class: 'arg' }, m.body.trim().split('\n')[0]),
+      m.kind !== 'message' ? h('span', { class: 'kind' }, m.kind) : null, unread ? h('span', { class: 'at' }, '읽기 전') : null, h('span', { class: 'at' }, when(m.at))),
+    h('div', { class: 'detail' }, m.via ? h('div', { class: 'via' }, m.via === 'outside' ? '세션 밖에서 보냄' : `실제 발신 ${m.via}`) : null, h('div', { class: 'body' }, m.body)));
   function mailCard(text, seq) {
-    const when = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); };
     const parts = mailParts(text).map((m) => ({ m, f: m.kind === 'flow' ? parseFlowMail(m.body) ?? parseToolText(m.body) : null }));
     // flow 결과 — 그 명령 아래의 열린 카드를 같은 내용으로 굳히고, 도착한 자리에도 카드를 둔다(앞 카드는 접힌다, 사용자 2026-11-29 안 2)
     const arrived = (f, m) => {
@@ -1154,10 +1161,7 @@ export function mountAgentFront(root, transport, opts = {}) {
       if (f.back) flowBack(f.back, c);
       return c;
     };
-    return h('div', { class: `mail${parts.every((p) => p.f) ? ' flowmail' : ''}` }, ...parts.map(({ m, f }) => f ? arrived(f, m) : h('div', { class: 'envelope' },
-      h('div', { class: 'head' }, icon('mail'), h('span', { class: 'from' }, m.from), m.kind !== 'message' ? h('span', { class: 'kind' }, m.kind) : null,
-        m.via ? h('span', { class: 'via' }, m.via === 'outside' ? '세션 밖에서 보냄' : `실제 발신 ${m.via}`) : null, h('span', { class: 'at' }, when(m.at))),
-      h('div', { class: 'body' }, m.body))), rewindBtn(seq, text));
+    return h('div', { class: `mail${parts.every((p) => p.f) ? ' flowmail' : ''}` }, ...parts.map(({ m, f }) => f ? arrived(f, m) : envelope(m)), rewindBtn(seq, text));
   }
   // flow 메시지 카드 (ticket slcode-flow-team-node, 사용자 2026-11-29 프로토타입 안 A) — src/flow.ts trailText 의 꼴을 읽는다(꼴을 바꾸면 같이).
   // GitHub Actions 의 step 처럼 지나온 단계를 한 줄씩: 스크립트는 성공·실패 아이콘·명령·걸린 시간, 누르면 출력 파일을 줄 번호와 함께 아래에 펼친다(실패는 처음부터 펼침).

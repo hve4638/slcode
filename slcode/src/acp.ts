@@ -211,7 +211,7 @@ export class AcpSession extends AgentSession {
   private pending = new Map<string, Pending>();
   private sessionId: string | null;
   private turning = false;
-  private queue: { text: string; attachments: Attachment[] }[] = [];
+  private queue: { key: string; text: string; attachments: Attachment[] }[] = [];
   private ended = false;
   private mode: string | null;
   /** 에이전트에 지금 걸린 mode (default·auto) */
@@ -298,7 +298,7 @@ export class AcpSession extends AgentSession {
         tools: [], skills: [], plugins: [], mcp: [], slashCommands: [], agents: [], version: init?.agentInfo?.version ?? null }, this.rawOn ? r : undefined);
       this.emit({ kind: 'session.state', state: 'idle' });
       const next = this.queue.shift(); // 기동 전에 온 턴 (첫 프롬프트·우편)
-      if (next) void this.startTurn(next.text, next.attachments);
+      if (next) { this.took(next.key); void this.startTurn(next.text, next.attachments); }
     } catch (e) {
       if (this.ended) return;
       const auth = isAuth(e);
@@ -440,9 +440,10 @@ export class AcpSession extends AgentSession {
 
   // ---- 턴
   send(text: string, origin: string | null = null, attachments: Attachment[] = []) {
-    this.emit({ kind: 'turn.start', text, origin, ...(attachments.length ? { attachments: attachments.map((a) => ({ name: a.name, mediaType: a.mediaType, size: Buffer.byteLength(a.data, 'base64') })) } : {}) });
+    const key = randomUUID();
+    this.turnStart(key, text, origin, attachments); // 턴 중이면 큐에서 꺼낼 때
     if (this.state === 'idle' && !this.turning) { this.emit({ kind: 'session.state', state: 'running' }); void this.startTurn(text, attachments); }
-    else this.queue.push({ text, attachments }); // 기동 전·턴 중이면 턴 끝 뒤에
+    else this.queue.push({ key, text, attachments }); // 기동 전·턴 중이면 턴 끝 뒤에
   }
 
   private async startTurn(text: string, attachments: Attachment[]) {
@@ -479,7 +480,7 @@ export class AcpSession extends AgentSession {
     if (this.ended) return;
     this.emit({ kind: 'session.state', state: 'idle' });
     const next = this.queue.shift();
-    if (next) void this.startTurn(next.text, next.attachments);
+    if (next) { this.took(next.key); void this.startTurn(next.text, next.attachments); }
   }
 
   /** 턴이 도는 동안에만 session/cancel — 턴 뒤 cancel 은 실행 중 명령까지 죽인다 (t3code 기록) */

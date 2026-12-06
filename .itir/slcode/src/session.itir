@@ -12,7 +12,7 @@ export class ClaudeSession {
     role: attach 응답 pending — 대기 중 canUseTool 목록
   }
   export fn send(text, origin, attachments) {
-    role: 턴 넣기 한 호출 — turn.start 이벤트(첨부는 이름·종류·크기만) 뒤 buildContent 로 큐 push. running 이면 SDK 가 다음 도구 결과와 함께 같은 턴에 넣는다(도구 호출이 더 없으면 그 턴 뒤 새 턴 — SDK 0.3.282 실측 2026-11-07)
+    role: 턴 넣기 한 호출 — turn.start(AgentSession.turnStart — 턴 중이면 CLI 가 그 uuid 의 command_lifecycle started 를 낼 때, CLI 2.1.322 실측) 뒤 buildContent 로 큐 push. running 이면 SDK 가 다음 도구 결과와 함께 같은 턴에 넣는다(도구 호출이 더 없으면 그 턴 뒤 새 턴 — SDK 0.3.282 실측 2026-11-07)
   }
   export fn models() {
     role: SDK supportedModels + 지금 모델·effort (init 의 값 또는 setModel/setEffort 값, 첫 턴 전엔 getSettings 의 applied). 모델의 efforts 는 supportedEffortLevels, 없으면 CLAUDE_EFFORTS — 화면의 effort 슬라이더는 이 목록만 본다 (ticket slcode-vendor-model-picker)

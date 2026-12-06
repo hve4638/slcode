@@ -30,7 +30,7 @@ export fn estimateCostUsd(model, u) -> Float? {
 export class CodexSession {
   role: AgentSession 구현 — 자식 프로세스 수명 = 세션 수명(inspect 토글의 reopen 만 같은 thread 로 갈아 띄운다). 옵션 args 는 app-server 에 덧붙일 인자(inspect 의 -c openai_base_url), onConfig 는 initialize 뒤 thread 를 열기 전에 한 번 사용자가 정한 openai_base_url(config/read 의 userBaseUrl, 못 읽으면 null) — ticket slcode-inspect-codex. turn 이 진행 중이면 send 는 큐에 넣어 turn/completed 뒤 다음 turn/start 로 (Claude 의 streaming input 과 같은 겉모습)
   export fn send(text, origin, attachments) {
-    role: turn.start 이벤트 뒤 turn/start — 이미지는 data URL 로 image 입력, 그 밖 첨부는 본문 인라인
+    role: turn.start 이벤트(AgentSession.turnStart — 턴 중이면 큐에 두었다가 turn/completed 뒤 꺼낼 때) 뒤 turn/start — 이미지는 data URL 로 image 입력, 그 밖 첨부는 본문 인라인
   }
   export fn models() {
     role: model/list → {value: id, resolvedModel: model, displayName, description, efforts: supportedReasoningEfforts}

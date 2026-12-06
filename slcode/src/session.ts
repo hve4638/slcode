@@ -165,10 +165,9 @@ export class ClaudeSession extends AgentSession {
 
   /** 턴 넣기 — 한 호출. 큐에 넣으면 CLI 가 집어간다. running 이면 SDK 가 다음 도구 결과와 함께 같은 턴에 넣는다 (도구 호출이 더 없으면 그 턴 뒤 새 턴 — SDK 0.3.282 실측 2026-11-07) */
   send(text: string, origin: string | null = null, attachments: Attachment[] = []) {
-    // 로그에는 첨부의 이름·종류·크기만 — base64 본문은 events.jsonl 에 남기지 않는다 (ponytail: 재접속 화면엔 이름만 보인다)
-    this.emit({ kind: 'turn.start', text, origin, ...(attachments.length ? { attachments: attachments.map((a) => ({ name: a.name, mediaType: a.mediaType, size: Buffer.byteLength(a.data, 'base64') })) } : {}) });
-    if (this.state === 'idle') this.emit({ kind: 'session.state', state: 'running' });
     const uuid = randomUUID();
+    this.turnStart(uuid, text, origin, attachments); // 턴 중이면 CLI 가 꺼낼 때(command_lifecycle started)
+    if (this.state === 'idle') this.emit({ kind: 'session.state', state: 'running' });
     this.turnUuids.push(uuid);
     this.input.push({ type: 'user', uuid, message: { role: 'user', content: buildContent(text, attachments) as any }, parent_tool_use_id: null } as unknown as SDKUserMessage);
   }
@@ -548,6 +547,9 @@ export class ClaudeSession extends AgentSession {
       this.log.updateMeta({ vendorSessionId: m.session_id });
     }
     const raw = this.rawOn ? m : undefined;
+    // CLI 가 줄 선 입력을 꺼냈다 — 도구 결과에 끼워 같은 턴에, 또는 다음 턴을 열며. SDK 타입에 없는 메시지다 (CLI 2.1.322 실측, ticket mail-card-at-consume)
+    const life = m as unknown as { type: string; command_uuid?: string; state?: string };
+    if (life.type === 'command_lifecycle') { if (life.state === 'started' && life.command_uuid) this.took(life.command_uuid); return; }
     switch (m.type) {
       case 'system': {
         const s: any = m;

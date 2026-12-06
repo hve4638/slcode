@@ -31,7 +31,7 @@ export fn agyUsageLimits(json) -> Limits {
 export class AcpSession {
   role: AgentSession 구현 — 자식 프로세스 수명 = 세션 수명. 옵션 mcpServers 는 session/new·resume 에 넣을 stdio 서버 목록, autoAllow 는 모드와 상관없이 허락할 도구 이름(mcp_<서버>_<도구>), family 는 팀 지시
   export fn send(text, origin, attachments) {
-    role: turn.start 뒤 session/prompt — 글은 text 블록, 이미지는 image 블록(base64), 그 밖 첨부는 본문 인라인. 턴 중이면 큐
+    role: turn.start 뒤 session/prompt — 글은 text 블록, 이미지는 image 블록(base64), 그 밖 첨부는 본문 인라인. 턴 중이면 큐 — turn.start(AgentSession.turnStart)도 큐에서 꺼낼 때
   }
   export fn models() {
     role: configOptions 의 model 선택지 → {value, displayName, description, efforts: 지금 모델이면 thought_level 선택지}

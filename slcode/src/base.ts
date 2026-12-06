@@ -144,6 +144,31 @@ export abstract class AgentSession {
   private backlog: LoggedEvent[] = [];
   private delivering = false;
 
+  // 턴이 도는 중에 넣은 입력은 벤더가 꺼내 읽을 때(도구 결과에 끼거나 다음 턴을 열 때) turn.start 로 기록한다 — 넣은 때 기록하면 Esc 로 멈춘 뒤
+  // 그 메시지가 연 턴의 맨 앞이 비어 보였다 (ticket mail-card-at-consume, 사용자 2026-12-06). 그때까지는 unread() 로 core 의 대기 영역에 보인다
+  private held = new Map<string, Extract<CoreEvent, { kind: 'turn.start' }>>();
+  /** 들어온 입력의 turn.start — 턴이 돌고 있으면 key 로 쥐어 두고 took(key) 때 낸다, 아니면 바로 */
+  protected turnStart(key: string, text: string, origin: string | null, attachments: Attachment[]) {
+    // 로그에는 첨부의 이름·종류·크기만 — base64 본문은 events.jsonl 에 남기지 않는다 (ponytail: 재접속 화면엔 이름만 보인다)
+    const ev = { kind: 'turn.start' as const, text, origin, ...(attachments.length ? { attachments: attachments.map((a) => ({ name: a.name, mediaType: a.mediaType, size: Buffer.byteLength(a.data, 'base64') })) } : {}) };
+    if (this.state === 'running' || this.state === 'requires_action') { this.held.set(key, ev); this.onUnread(); }
+    else this.emit(ev);
+  }
+  /** 벤더가 그 입력을 꺼냈다 — 쥐고 있던 turn.start 를 낸다 */
+  protected took(key: string) {
+    const ev = this.held.get(key);
+    if (!ev) return;
+    this.held.delete(key);
+    this.emit(ev);
+    this.onUnread();
+  }
+  /** 벤더에 넣었지만 아직 읽지 않은 입력 — 넣은 순서 */
+  unread(): { id: string; text: string; origin: string | null }[] { return [...this.held].map(([id, ev]) => ({ id, text: ev.text, origin: ev.origin ?? null })); }
+  /** unread() 가 바뀌었다 — core 가 대기 영역(session.queue)을 다시 알린다 */
+  onUnread: () => void = () => {};
+
+  /** 벤더에 넣었지만 아직 어느 턴도 받지 않은 입력 수 — idle 경계에서도 다음 턴이 줄 서 있을 수 있다 */
+  abstract get queued(): number;
   abstract pendingApprovals(): ApprovalRequest[];
   abstract send(text: string, origin?: string | null, attachments?: Attachment[]): void;
   abstract models(): Promise<ModelsResult>;

@@ -529,7 +529,8 @@ export type UpdateCheck = { status: 'latest' | 'restart-required' | 'failed'; ve
 
 /** 턴 중에 친 명령과 그 뒤에 보낸 메시지 — idle 로 돌아오면 앞에서부터 하나씩 처리한다. text 는 화면에 보일 글(명령은 /<이름> <인자>), attachments 는 첨부 개수 */
 /** id 는 session.unqueue 로 그 항목을 뺄 때 쓴다 (ticket slcode-queued-message-bubble) */
-export type QueueItem = { id: string; kind: 'command' | 'message'; text: string; attachments?: number };
+/** mail 은 턴 중에 받아 벤더에 넣었지만 아직 읽지 않은 메시지 — text 는 그 turn.start 글(<slcode-message> 꼴), 맨 앞에 선다. 읽히면 빠지고 그 자리에 turn.start 가 기록된다. unqueue 로 뺄 수 없다 (ticket mail-card-at-consume) */
+export type QueueItem = { id: string; kind: 'command' | 'message' | 'mail'; text: string; attachments?: number };
 
 /** 세션 소켓·웹의 이벤트 — 붙은 세션의 이벤트와 세션 상태 */
 export type Broadcasts = {

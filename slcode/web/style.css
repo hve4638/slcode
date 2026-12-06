@@ -754,18 +754,20 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .side .open-pv svg { width: 14px; height: 14px; flex: none; color: var(--acf-muted); fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; transform: rotate(-90deg); }
 .acf .side .open-pv.export svg { transform: none; }
 .acf .side .empty { color: var(--acf-muted); }
-/* 우편 턴 — 왼쪽, 흐릿한 카드. 에이전트 간 통신이라 눈에 띄지 않게: 강조색 없음, 옅은 테두리, 흐린 글자 (사용자 2026-09-27) */
-.acf .mail { align-self: stretch; display: flex; flex-direction: column; gap: 6px; opacity: .7; }
-.acf .mail .envelope { border: 1px dashed var(--acf-line); border-radius: 10px; padding: 7px 12px; color: var(--acf-muted); font-size: 13px; }
-.acf .mail .head { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--acf-muted); margin-bottom: 3px; }
-.acf .mail .head svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.acf .mail .head .from { font-family: var(--acf-mono); }
-.acf .mail .head .kind { padding: 0 6px; border-radius: 6px; border: 1px solid var(--acf-line); }
-.acf .mail .head .via { font-size: 11px; }
-.acf .mail .head .at { margin-left: auto; }
-.acf .mail .body { white-space: pre-wrap; word-break: break-word; }
+/* 우편 턴 — 메시지 한 통이 도구 카드(.tool) 틀의 접힌 한 줄: 보낸 이·본문 첫 줄·시각, 펼치면 본문 (ticket mail-card-at-consume, 사용자 2026-12-06 안 A). 대기 영역의 것도 같은 꼴 */
+.acf .mail { align-self: stretch; display: flex; flex-direction: column; gap: 6px; position: relative; }
+.acf .envelope summary .arg { font-family: var(--acf-sans); font-size: 13px; }
+.acf .envelope summary .kind { flex: none; color: var(--acf-muted); font-size: 11px; padding: 0 6px; border: 1px solid var(--acf-line); border-radius: 6px; }
+.acf .envelope summary .at { flex: none; color: var(--acf-muted); font-size: 12px; }
+.acf .envelope .via { color: var(--acf-muted); font-size: 11px; }
+.acf .envelope .body { white-space: pre-wrap; word-break: break-word; line-height: 1.55; }
+.acf .below > .queue .envelope { opacity: .75; }
 .acf .mail .acts { margin: 0; }
-.acf .mail.flowmail { opacity: 1; }
+/* 복사·되돌리기는 자리를 차지하지 않고 첫 카드 머리줄 오른쪽 위에 겹쳐 뜬다 — 카드 사이가 도구 카드처럼 붙는다 */
+.acf .mail:not(.flowmail) > .acts { position: absolute; top: 4px; right: 6px; padding: 0 2px 0 8px; background: var(--acf-soft); }
+.acf .mail:not(.flowmail):hover > .acts { opacity: 1; }
+.acf .mail:hover > .envelope:first-child > summary { background: var(--acf-soft); }
+.acf .mail:not(.flowmail):hover > .envelope:first-child > summary > .at { visibility: hidden; } /* 시각 자리에 버튼이 뜬다 — 글자가 버튼 옆으로 삐져나오지 않게 */
 /* flow 메시지 카드 (ticket slcode-flow-team-node, 사용자 2026-11-29 안 A) — 지나온 단계를 GitHub Actions 의 step 처럼 한 줄씩, 스크립트를 누르면 출력이 아래에 */
 .acf .fcard { border: 1px solid var(--acf-line); border-radius: 10px; background: var(--acf-panel); font-size: 13px; overflow: hidden; }
 .acf .fcard svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
