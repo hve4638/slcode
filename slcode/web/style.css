@@ -2072,3 +2072,32 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .selbar[hidden] { display: none; }
 .acf .selbar button { border: 0; background: transparent; color: var(--acf-fg); font: 13px var(--acf-sans); padding: 4px 10px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
 .acf .selbar button:hover { background: var(--acf-soft); color: var(--acf-accent); }
+/* 슬래시 명령 스킬 미리보기 카드 (ticket skill-hover-preview) — 본문 전체를 카드 안에서 굴린다 */
+.acf .skillpop { padding: 10px 12px; }
+.acf .skillpop:popover-open { display: flex; flex-direction: column; gap: 6px; width: min(520px, 90vw); max-height: 60vh; font-size: 13px; }
+.acf .skillpop .sk-head { display: flex; gap: 8px; align-items: center; }
+.acf .skillpop > :not(.sk-body) { flex: none; } /* 카드가 꽉 차면 본문만 줄어 굴린다 — 제목·탭·발은 잘리지 않는다 */
+.acf .skillpop .sk-name { font-family: var(--acf-mono); color: light-dark(#1f6fc4, #a4d7ff); font-weight: 600; }
+.acf .skillpop .sk-hint { font-family: var(--acf-mono); color: var(--acf-muted); font-size: 12px; }
+.acf .skillpop .sk-desc { color: var(--acf-muted); }
+.acf .skillpop .sk-tabs { display: flex; align-items: center; gap: 2px; margin-left: auto; padding: 2px; border-radius: 7px; background: var(--acf-soft); } /* 세그먼트 — 회색 홈 안에 고른 칸만 떠 있다 (사용자 2026-12-09) */
+.acf .skillpop .sk-tab { border: 0; background: transparent; border-radius: 5px; padding: 1px 8px; font-size: 12px; line-height: 18px; color: var(--acf-muted); }
+.acf .skillpop .sk-tab:hover { background: transparent; color: var(--acf-fg); }
+.acf .skillpop .sk-tab[aria-pressed=true] { background: var(--acf-panel); color: var(--acf-fg); font-weight: 600; box-shadow: 0 1px 2px rgb(0 0 0 / .3); }
+.acf .menu.sk-langs { min-width: 80px; }
+.acf .skillpop .sk-body { border-top: 1px solid var(--acf-line); padding-top: 8px; overflow-y: auto; min-height: 0; flex: 1; word-break: break-word; }
+.acf .skillpop .sk-body > :first-child { margin-top: 0; }
+.acf .skillpop .sk-body p { margin: 0 0 .6em; }
+.acf .skillpop .sk-body pre { margin: .5em 0; background: var(--acf-soft); border: 1px solid var(--acf-line); border-radius: 6px; padding: 6px 8px; overflow-x: auto; }
+.acf .skillpop .sk-body code { background: var(--acf-soft); padding: 1px 4px; border-radius: 4px; font-size: .9em; }
+.acf .skillpop .sk-body pre code { background: none; padding: 0; }
+.acf .skillpop .sk-body h1, .acf .skillpop .sk-body h2, .acf .skillpop .sk-body h3, .acf .skillpop .sk-body h4 { font-size: 1em; font-weight: 600; margin: .9em 0 .35em; }
+.acf .skillpop .sk-body ul, .acf .skillpop .sk-body ol { margin: .2em 0 .6em; padding-left: 1.4em; }
+.acf .skillpop .sk-none { color: var(--acf-muted); font-style: italic; }
+.acf .skillpop .sk-foot { display: flex; gap: 8px; align-items: center; color: var(--acf-muted); font-size: 12px; border-top: 1px solid var(--acf-line); padding-top: 6px; }
+.acf .skillpop .sk-path { flex: 1; min-width: 0; font-family: var(--acf-mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.acf .skillpop .sk-open { flex: none; width: 26px; height: 26px; padding: 0; display: grid; place-items: center; border: 1px solid var(--acf-line); background: transparent; border-radius: 6px; color: var(--acf-muted); cursor: pointer; }
+.acf .skillpop .sk-open:hover { color: var(--acf-fg); background: var(--acf-soft); }
+.acf .skillpop .sk-open svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* 마우스를 올린 명령에만 밑줄 — 말풍선은 :hover, 입력창은 textarea 가 포인터를 받으므로 .hov(풍선이 떠 있는 동안도) */
+.acf .bubble > .said > .slash:hover, .acf .slash.hov { text-decoration: underline; text-underline-offset: 3px; }

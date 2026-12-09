@@ -580,6 +580,118 @@ export function mountAgentFront(root, transport, opts = {}) {
   const pv = previewDialog(h, rpc, () => ({ id: current, ready, vendor: info?.vendor ?? ready?.vendor, key: `${current}|${modelKey}`,
     mcp: mcpList(), agentPlugins: plugs?.plugins.map((p) => p.name) ?? [], translator: opts.translator, copyBtn: (text) => iconBtn('copy', '복사', copyOf(text)), parts: { prompt: promptPart, plugins: plugPart, mcp: mcpPart }, session: sessionView, profiles: info?.locked || (info?.vendor ?? ready?.vendor) === 'antigravity' ? null : profilesNow && { ...profilesNow, want: profWant, turned }, act: { saveConfig, setProfile: switchProfile } }));
   el.append(pv.dialog);
+  // 스킬 미리보기 (ticket skill-hover-preview, 사용자 2026-12-09 B안) — 말풍선·입력창 맨 앞 명령에 마우스를 올리면 이름·설명·본문 전체(카드 안 스크롤)
+  // 이름·설명은 commands(session.commands), 본문은 session.sources 의 SKILL.md 경로를 file.get 으로 읽는다 — 지금 디스크의 판이다(그 턴에 주입된 글이 아니다).
+  // 같은 폴더에 SKILL.<언어>.md 가 있으면 제목 줄 오른쪽 탭으로 바꿔 본다(사용자 2026-12-09): 원본 · 언어 둘까지 탭, 셋 이상이면 둘 뒤는 '…' 메뉴. 마지막에 고른 언어를 기억해 그 번역이 있는 스킬은 그 언어로 연다
+  const hoverPop = h('div', { class: 'menu skillpop', popover: 'manual' });
+  const langMenu = h('div', { class: 'menu sk-langs', popover: 'manual' });
+  const srcCache = new Map(); // 세션 id → session.sources 약속
+  const textCache = new Map(); // 파일 경로 → 본문(머리말 뺀 것) 약속
+  const langCache = new Map(); // 스킬 폴더 → [{ code, path }] 약속
+  const LANG_FILE = /^SKILL\.([a-z]{2,3}(?:[-_][a-z0-9]{2,4})?)\.md$/i;
+  let skLang = localStorage.getItem('slcode.skillLang'); // null = 원본
+  const b64utf8 = (b64) => new TextDecoder().decode(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)));
+  function cmdOf(tok) {
+    const t = tok.slice(1).toLowerCase();
+    return commands.find((c) => c.name.toLowerCase() === t) ?? commands.filter((c) => shortOf(c.name.toLowerCase()) === t).at(0);
+  }
+  const once = (map, k, make) => { if (!map.has(k)) map.set(k, make()); return map.get(k); };
+  const fileText = (p) => once(textCache, p, () => rpc('file.get', { path: p }).then((r) => b64utf8(r.data).replace(/^---\n[\s\S]*?\n---\n/, '').trim(), () => null));
+  async function skillOf(name) {
+    const k = (await once(srcCache, current, () => rpc('session.sources', { id: current }).catch(() => null)))?.skills.find((x) => x.name === name);
+    if (!k?.path) return { src: k?.source ?? null, path: null, langs: [] };
+    const dir = k.path.slice(0, k.path.lastIndexOf('/'));
+    const langs = await once(langCache, dir, () => rpc('file.list', { path: dir }).then((r) => r.files.flatMap((f) => { const m = LANG_FILE.exec(f.path); return m ? [{ code: m[1], path: `${dir}/${f.path}` }] : []; }), () => []));
+    return { src: k.source, path: k.path, langs };
+  }
+  let hoverT = null, hoverOn = null, showSeq = 0, pinned = false; // pinned: 명령이나 카드 안을 누른 뒤 — 밖을 누를 때까지 마우스가 떠나도 남는다 (사용자 2026-12-09)
+  async function hoverShow(span) {
+    const c = cmdOf(span.textContent); if (!c) return;
+    hoverOn?.classList.remove('hov'); hoverOn = span; span.classList.add('hov');
+    if (langMenu.matches(':popover-open')) langMenu.hidePopover();
+    const head = h('div', { class: 'sk-head' }, h('span', { class: 'sk-name' }, `/${c.name}`), c.argumentHint ? h('span', { class: 'sk-hint' }, c.argumentHint) : null);
+    hoverPop.replaceChildren(head, h('div', { class: 'sk-desc' }, c.description || '(설명 없음)'));
+    if (!hoverPop.matches(':popover-open')) hoverPop.showPopover();
+    place(span);
+    const name = c.name, s = await skillOf(name);
+    if (hoverOn !== span) return;
+    const tabs = h('div', { class: 'sk-tabs' }), body = h('div', { class: 'sk-body' }), foot = h('div', { class: 'sk-foot' });
+    if (s.langs.length) head.append(tabs);
+    hoverPop.append(body, foot);
+    const pick = (code) => { skLang = code; if (code) localStorage.setItem('slcode.skillLang', code); else localStorage.removeItem('slcode.skillLang'); show(code); };
+    async function show(code, first) {
+      const seq = ++showSeq, lang = s.langs.find((l) => l.code === code) ?? null, file = lang?.path ?? s.path;
+      tabs.replaceChildren(...langTabs(s.langs, lang?.code ?? null, pick));
+      const text = file ? await fileText(file) : null;
+      if (hoverOn !== span || seq !== showSeq) return;
+      if (text) body.innerHTML = renderMarkdown(text, info?.cwd ?? ready?.cwd);
+      else body.replaceChildren(h('div', { class: 'sk-none' }, c.kind === 'command' ? '에이전트 플러그인 명령 — 본문 파일이 없습니다' : s.src === 'builtin' ? 'Claude Code 내장 — 본문을 볼 수 없습니다' : '본문을 찾지 못했습니다'));
+      body.scrollTop = 0;
+      foot.replaceChildren(file ? h('span', { class: 'sk-path', title: file }, file.replace(/^.*\/(plugins|skills)\//, '…/$1/')) : h('span'),
+        s.path ? h('button', { class: 'sk-open', title: '세션 구성에서 열기', 'aria-label': '세션 구성에서 열기', onclick: () => { hoverHide(); pv.open('skill', `s${name}`); } }, icon('openOut')) : null);
+      // 처음에만 자리를 잡는다. 탭을 바꿀 때 다시 잡으면 위에 뜬 카드가 본문 높이만큼 움직여 누르던 탭이 포인터 밑에서 빠진다 (사용자 2026-12-09) — 위 끝을 두고 화면 안에서만 늘고 준다
+      if (first) place(span); else hoverPop.style.maxHeight = `${Math.min(innerHeight * 0.6, innerHeight - hoverPop.offsetTop - 8)}px`;
+    }
+    await show(skLang, true);
+  }
+  /** '…' 단추 밑의 언어 메뉴 — 다시 누르면 닫는다 */
+  function openLangMenu(anchor, items, cur, pick) {
+    if (langMenu.matches(':popover-open')) return langMenu.hidePopover();
+    langMenu.replaceChildren(...items.map((l) => h('button', { class: 'item', 'aria-checked': String(l.code === cur), onclick: () => { langMenu.hidePopover(); pick(l.code); } }, l.code.toUpperCase())));
+    langMenu.showPopover();
+    const r = anchor.getBoundingClientRect(); langMenu.style.left = `${Math.min(r.left, innerWidth - langMenu.offsetWidth - 8)}px`; langMenu.style.top = `${r.bottom + 4}px`;
+  }
+  /** 원본 · 언어 탭(세그먼트, 사용자 2026-12-09 A안) — 언어가 셋 이상이면 앞의 둘만 탭, 나머지는 '…'(그중 하나를 보고 있으면 그 코드) 단추의 메뉴 */
+  function langTabs(langs, cur, pick) {
+    const tab = (code, label) => h('button', { class: 'sk-tab', 'aria-pressed': String(cur === code), onclick: () => pick(code) }, label);
+    const inline = langs.length >= 3 ? langs.slice(0, 2) : langs, rest = langs.slice(inline.length);
+    const inRest = rest.find((l) => l.code === cur);
+    const more = rest.length ? h('button', { class: 'sk-tab sk-more', 'aria-pressed': String(!!inRest), onclick: (e) => openLangMenu(e.currentTarget, rest, cur, pick) },
+      inRest ? `${inRest.code.toUpperCase()} …` : '…') : null;
+    return [tab(null, '원본'), ...inline.map((l) => tab(l.code, l.code.toUpperCase())), ...(more ? [more] : [])];
+  }
+  function place(span) {
+    const r = span.getBoundingClientRect(), w = hoverPop.offsetWidth, ph = hoverPop.offsetHeight;
+    hoverPop.style.left = `${Math.max(8, Math.min(r.left, innerWidth - w - 8))}px`;
+    const below = r.bottom + 6 + ph < innerHeight;
+    hoverPop.style.top = below ? `${r.bottom + 6}px` : `${Math.max(8, r.top - 6 - ph)}px`;
+    hoverPop.style.bottom = 'auto'; hoverPop.style.maxHeight = '';
+  }
+  const hoverHide = () => {
+    clearTimeout(hoverT); hoverOn?.classList.remove('hov'); hoverOn = null; pinned = false;
+    for (const p of [langMenu, hoverPop]) if (p.matches(':popover-open')) p.hidePopover();
+  };
+  // .slash 에 들어가면 500ms 뒤 연다. 나가면 200ms 안에 카드(·언어 메뉴)로 옮겨 가지 않을 때 닫는다. 명령을 누르면 바로 열고 고정한다 (사용자 2026-12-09)
+  const hoverEnter = (s) => { if (pinned) return; clearTimeout(hoverT); if (hoverOn !== s) hoverT = setTimeout(() => hoverShow(s), 500); };
+  const pinOpen = (s) => { clearTimeout(hoverT); if (hoverOn !== s) hoverShow(s); pinned = true; };
+  const hit = (r, e) => !!r && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+  const hoverLeave = () => { if (!pinned && (hoverOn || hoverT)) { clearTimeout(hoverT); hoverT = setTimeout(hoverHide, 200); } };
+  const inPop = (t) => t?.closest?.('.skillpop, .sk-langs');
+  // 카드 안을 누르면 고정, 고정된 카드는 밖을 누르면 닫는다. 언어 메뉴는 그 밖을 누르면 닫는다('…' 단추는 제 onclick 이 열고 닫는다)
+  document.addEventListener('pointerdown', (e) => {
+    if (!hoverPop.matches(':popover-open')) return;
+    if (inPop(e.target)) { pinned = true; clearTimeout(hoverT); } else if (pinned && !hit(hoverOn?.getBoundingClientRect(), e)) return hoverHide(); // 그 명령을 다시 누른 것은 밖이 아니다
+    if (langMenu.matches(':popover-open') && !e.target.closest?.('.sk-langs, .sk-more')) langMenu.hidePopover();
+  }, true);
+  el.addEventListener('click', (e) => { const s = e.target.closest?.('.bubble > .said > .slash'); if (s && !s.closest('.queue')) pinOpen(s); }); // 대기 말풍선은 누르면 입력창으로 돌아간다
+  el.addEventListener('mouseover', (e) => {
+    if (e.target === input) return; // 입력창은 아래 mousemove 가 맡는다
+    const s = e.target.closest?.('.bubble > .said > .slash');
+    if (s) return hoverEnter(s);
+    if (inPop(e.target)) { clearTimeout(hoverT); return; }
+    hoverLeave();
+  });
+  // 입력창: textarea 가 마우스를 받으므로 같은 자리에 그린 강조 층(inputHl)의 .slash 칸 안에 포인터가 있는지로 본다. 명령 메뉴가 떠 있거나 치는 중이면 닫는다
+  input.addEventListener('mousemove', (e) => {
+    const s = inputHl.querySelector('.slash'), r = s?.getBoundingClientRect();
+    const on = !slashMenu.matches(':popover-open') && hit(r, e);
+    if (on) s.classList.add('hov'); else if (s && hoverOn !== s) s.classList.remove('hov');
+    if (on) hoverEnter(s); else hoverLeave();
+  });
+  input.addEventListener('click', (e) => { const s = inputHl.querySelector('.slash'); if (!slashMenu.matches(':popover-open') && hit(s?.getBoundingClientRect(), e)) pinOpen(s); });
+  input.addEventListener('mouseleave', (e) => { if (!inPop(e.relatedTarget)) hoverLeave(); });
+  input.addEventListener('keydown', hoverHide);
+  el.append(hoverPop, langMenu);
   let family = null, refused = null; // 같은 가족의 세션(serve.sessions), 주소가 가리켰지만 열지 못한 세션
   let current = null, lastSeq = 0, curSeq = 0, replaying = false, info = null, ready = null, connected = false, exitNote = null;
   // 스트리밍 상태는 범위마다 — 본문(main)과 서브에이전트(부모 tool_use id)마다 따로 (2026-09-30, 작업 카드)
@@ -917,6 +1029,7 @@ export function mountAgentFront(root, transport, opts = {}) {
     check: '<path d="M5 12l5 5L20 7"/>',
     lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>', // 입력 제어 중인 팀원의 자물쇠 (ticket slcode-team-agent)
     download: '<path d="M12 4v12"/><path d="M6 11l6 6 6-6"/><path d="M5 20h14"/>',
+    openOut: '<path d="M21 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h6"/><path d="m21 3-9 9"/><path d="M15 3h6v6"/>', // square-arrow-out-up-right
     x: '<path d="M6 6l12 12"/><path d="M18 6 6 18"/>',
     inspect: '<path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3"/><path d="m16 16-1.9-1.9"/>',
     rewind: '<path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>',
