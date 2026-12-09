@@ -233,9 +233,17 @@ export function profileSummary(p: Profile): string {
   const c = loadSpec(p.units);
   const src = (k: string, set: boolean, md: boolean) => (set ? (md ? k : `${k} (CLAUDE.md 끔)`) : null);
   const claude = [src('사용자 설정', c.user, c.userMd), src('프로젝트 설정', c.project, c.projectMd)].filter(Boolean);
-  const more = Object.entries(p.units ?? {}).filter(([k, v]) => !LOAD_KEYS.has(k) && !v).length;
-  return [which, claude.length ? `Claude ${claude.join(' · ')}` : 'Claude 설정 끔', c.builtinSkills ? null : '내장 skill 숨김', more ? `항목 ${more}개 끔` : null, p.prompt ? `system prompt ${p.prompt}` : null].filter(Boolean).join(' · ');
+  const offNames = [...new Set(Object.entries(p.units ?? {}).filter(([k, v]) => !LOAD_KEYS.has(k) && !v).map(([k]) => unitLabel(k)))];
+  const offLine = offNames.length ? `끈 항목 ${offNames.slice(0, 3).join(', ')}${offNames.length > 3 ? ` 외 ${offNames.length - 3}` : ''}` : null;
+  return [which, claude.length ? `Claude ${claude.join(' · ')}` : 'Claude 설정 끔', c.builtinSkills ? null : '내장 skill 숨김', offLine, p.prompt ? `system prompt ${p.prompt}` : null].filter(Boolean).join(' · ');
 }
+// 요약 줄의 끈 항목 이름 (ticket profile-start-friction, 사용자 2026-12-06) — 개수만으로는 무엇을 껐는지 몰라 창을 열어야 했다. 도구는 도구 이름, slcode 절은 하나로 묶는다
+const UNIT_LABELS: Record<string, string> = {
+  'claude.agent': 'Agent', 'claude.workflow': 'Workflow', 'claude.web': 'WebFetch·WebSearch', 'claude.schedule': '예약 도구', 'claude.memory': 'auto memory',
+  'slcode.display': 'slcode 지시문', 'slcode.messaging': 'slcode 지시문', 'slcode.background': 'slcode 지시문', 'slcode.flow': 'slcode 지시문', 'slcode.flows': 'slcode 지시문', 'slcode.team': 'slcode 지시문',
+  'slcode.tools': 'slcode 도구', 'slcode.pin': '프롬프트 고정',
+};
+const unitLabel = (k: string): string => UNIT_LABELS[k] ?? (k.startsWith('claude.tool:') ? k.slice(12) : k.replace(/^claude\./, ''));
 
 export type ProfileRow = { name: string; builtin: boolean; profile: Profile };
 /** 기본 제공 먼저, 그 뒤 만든 순서 */

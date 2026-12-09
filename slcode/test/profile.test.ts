@@ -8,10 +8,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import { addPlugin, agentPaths, removePlugin, currentBuilds, loadSessionPlugins, readConfig, reloadSessionPlugins, setPlugin } from 'slcode-plugin/agentPlugins';
-import { addProfile, claudeLoad, getProfile, listProfiles, loadSpec, removeProfile, renameProfile, sessionProfile, setProfile } from '../src/profiles.ts';
+import { addProfile, claudeLoad, getProfile, listProfiles, loadSpec, profileSummary, removeProfile, renameProfile, sessionProfile, setProfile } from '../src/profiles.ts';
 import { profileMethod, type ProfileMethod } from '../src/profileMethods.ts';
 import { unitOptions } from '../src/units.ts';
-import { EventLog } from '../src/eventLog.ts';
+import { EventLog, type SessionMeta } from '../src/eventLog.ts';
 import { TEAM_PRESETS } from '../src/protocol.ts';
 import { corePaths } from '../src/paths.ts';
 
@@ -207,10 +207,12 @@ test('CLI: Codex 세션은 프로필 이름을 남기고 플러그인 선택만 
 test('시작 화면(동사 없는 slcode): 카드용 html 은 css·모듈을 넣은 한 장; 웹은 고를 때까지 세션을 띄우지 않고, 그 폴더·모든 폴더의 세션을 마지막 활동 순으로 보이며, 새 세션은 첫 메시지 전에 시작 화면으로 돌아가면 지워진다 (사용자 2026-10-30)', async (t) => {
   const dir = await installed();
   const work = fs.realpathSync(tmp('work')), other = fs.realpathSync(tmp('other'));
-  const stored = (id: string, cwd: string, closedAt: number) => EventLog.create(corePaths(dir).sessionsDir, { id, vendor: 'codex', cwd, title: id, vendorSessionId: null, createdAt: 1, permissionMode: null, raw: false, closedAt }).close();
-  stored('old11111', work, 100); stored('new22222', work, 300); stored('far33333', other, 200);
+  const stored = (id: string, cwd: string, closedAt: number, more: Partial<SessionMeta> = {}) => EventLog.create(corePaths(dir).sessionsDir, { id, vendor: 'codex', cwd, title: id, vendorSessionId: null, createdAt: 1, permissionMode: null, raw: false, closedAt, ...more }).close();
+  // 새 세션은 그 폴더에서 마지막으로 만든 세션의 프로필로 시작한다 — 다른 폴더·서브에이전트의 것은 따르지 않는다 (ticket profile-start-friction)
+  await addProfile('lite', 'bare', dir);
+  stored('old11111', work, 100, { profile: 'bare' }); stored('new22222', work, 300, { createdAt: 2, profile: 'lite' }); stored('far33333', other, 200, { createdAt: 3, profile: 'bare' });
   // 서브에이전트는 시작 화면 목록에 오르지 않는다 (ticket session-exit-resume-new)
-  EventLog.create(corePaths(dir).sessionsDir, { id: 'sub44444', vendor: 'codex', cwd: work, title: 'sub', vendorSessionId: null, createdAt: 1, permissionMode: null, raw: false, closedAt: 400, parent: { id: 'new22222', kind: 'child' }, team: { ...TEAM_PRESETS.subagent } }).close();
+  EventLog.create(corePaths(dir).sessionsDir, { id: 'sub44444', vendor: 'codex', cwd: work, title: 'sub', vendorSessionId: null, createdAt: 4, permissionMode: null, raw: false, closedAt: 400, parent: { id: 'new22222', kind: 'child' }, team: { ...TEAM_PRESETS.subagent }, profile: 'bare' }).close();
   const card = (await run(dir, ['start-page', work])).stdout;
   assert.match(card, /<html lang="ko" data-start="card" data-cwd="[^"]+"/);
   assert.ok(!card.includes('./start.js') && !card.includes('./style.css') && card.includes('slcode.start.'), '주소 없이 돈다');
@@ -221,6 +223,7 @@ test('시작 화면(동사 없는 slcode): 카드용 html 은 css·모듈을 넣
   assert.match((await run(dir, ['start-call', 'session.list'])).stderr, /start-call <plugins.list\|/);
   const json = JSON.parse((await run(dir, ['start-page', work, '--json'])).stdout);
   assert.deepEqual([json.here.map((m: { id: string }) => m.id), json.all.map((m: { id: string }) => m.id)], [['new22222', 'old11111'], ['new22222', 'far33333', 'old11111']]);
+  assert.deepEqual(json.here.map((m: { profile: string }) => m.profile), ['lite', 'bare'], '줄마다 시작 프로필 (ticket profile-start-friction)');
   const child = spawn(process.execPath, ['--import', TSX, CLI], { cwd: work, env: baseEnv(dir), stdio: ['ignore', 'pipe', 'pipe'] });
   t.after(() => { if (child.exitCode === null) child.kill('SIGKILL'); });
   let out = '';
@@ -240,7 +243,7 @@ test('시작 화면(동사 없는 slcode): 카드용 html 은 css·모듈을 넣
   // 고른 뒤 새로 고친 화면은 세션 화면이다 — 진입 프로세스가 serve 가 뜰 때까지 연결을 쥐고 있다가 넘긴다
   assert.doesNotMatch(await (await fetch(url)).text(), /data-start=/);
   const meta = EventLog.list(corePaths(dir).sessionsDir).find((m) => !['old11111', 'new22222', 'far33333', 'sub44444'].includes(m.id))!;
-  assert.deepEqual([meta.cwd, meta.fromStart, meta.profile], [work, true, undefined]);
+  assert.deepEqual([meta.cwd, meta.fromStart, meta.profile], [work, true, 'lite']);
   // 시작 화면으로 — 대화 화면의 start.back. 빈 세션은 지우고 같은 주소에 시작 화면이 다시 열린다. 카드용 discard 는 시작 화면에서 연 세션만
   assert.match((await run(dir, ['discard', 'old11111'])).stderr, /only a session opened from the start screen/);
   const { WebSocket: WS } = await import('ws');
@@ -323,7 +326,7 @@ test('화면 요청(profile.*): 웹 api·카드 start-call 이 CLI 와 같은 �
   const list = await call('profile.list');
   const cliList = JSON.parse((await run(dir, ['profile', 'list', '--json'])).stdout);
   assert.deepEqual(list.profiles.map(({ name, builtin, profile }: any) => ({ name, builtin, profile })), cliList, '화면과 CLI 가 같다');
-  assert.equal(list.profiles.find((r: any) => r.name === 'web').summary, '플러그인 core · Claude 사용자 설정 · 프로젝트 설정 · 항목 8개 끔');
+  assert.equal(list.profiles.find((r: any) => r.name === 'web').summary, '플러그인 core · Claude 사용자 설정 · 프로젝트 설정 · 끈 항목 slcode 지시문, slcode 도구, 프롬프트 고정');
   const sfa = list.plugins.find((x: any) => x.name === 'sfa');
   assert.deepEqual([sfa.parts.map((x: any) => [x.name, x.required, x.default]), sfa.options], [[['base', true, true], ['ponytail', false, false]], [{ name: 'proactive', type: 'boolean', value: true, default: false, label: null }]]);
   await assert.rejects(call('profile.set', { name: 'web' }), /needs set or unset/);
@@ -343,4 +346,10 @@ test('화면 요청(profile.*): 웹 api·카드 start-call 이 CLI 와 같은 �
   // 카드 html 에 화면 모듈
   const card = (await run(dir, ['start-page', os.tmpdir()])).stdout;
   assert.ok(card.includes('globalThis.slcodeProfiles = { profilesPanel }') && !card.includes('export function profilesPanel'), '카드에 프로필 화면 모듈');
+});
+
+test('요약 줄은 끈 항목을 이름으로 — 도구는 도구 이름, slcode 절은 하나로 묶고 셋 넘으면 외 N (ticket profile-start-friction)', () => {
+  const dir = tmp('state');
+  assert.equal(profileSummary(getProfile('default', dir)!), '플러그인 전부 · Claude 사용자 설정 · 프로젝트 설정 · 끈 항목 Agent, Workflow, ListAgents 외 3');
+  assert.equal(profileSummary({ plugins: {}, rest: true, units: { 'claude.web': false, 'claude.git': false } }), '플러그인 전부 · Claude 사용자 설정 · 프로젝트 설정 · 끈 항목 WebFetch·WebSearch, git');
 });

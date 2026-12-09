@@ -152,6 +152,12 @@ export type CoreHandle = { sock: string; session: SessionInfo; close: (reason?: 
 const isDir = (p: string) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
 /** 프로필이 고른 프롬프트 이름 → 세션에 적을 판(그 프롬프트의 최신). 고르지 않았거나 없는 이름이면 undefined — 벤더 기본 (ticket slcode-prompt-library) */
 const promptRefOf = (name: string | undefined, dir: string): PromptRef | undefined => { if (!name) return undefined; const v = latestVersion(dir, name); return v === null ? undefined : { name, version: v }; };
+/** 그 폴더에서 마지막으로 만든 세션의 프로필(지금 이름) — 팀원·자식·짝 세션은 사람이 고른 것이 아니라 빼고 fork 는 넣는다. 지운 프로필이면 undefined(default) */
+function lastProfile(sessionsDir: string, cwd: string, dir: string): string | undefined {
+  const last = EventLog.list(sessionsDir).filter((m) => m.cwd === cwd && !m.team && (!m.parent || m.parent.kind === 'fork')).sort((a, b) => b.createdAt - a.createdAt)[0];
+  const p = last && sessionProfile(last.profile, dir);
+  return p && !p.missing ? p.name : undefined;
+}
 
 export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   const log = opts.log ?? (() => {});
@@ -180,6 +186,8 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   } else {
     if (!isDir(opts.cwd)) throw new CoreError(ERR.badRequest, `not a folder: ${opts.cwd}`);
     if (opts.profile !== undefined && !getProfile(opts.profile, P.dir)) throw new CoreError(ERR.badRequest, `no profile ${opts.profile} (slcode profile list)`);
+    // 시작 화면에서 연 새 세션은 그 폴더에서 마지막으로 만든 세션의 프로필로 시작한다 (ticket profile-start-friction, 사용자 2026-12-06) — 프로필을 세션마다 다시 고르지 않게
+    const profile = opts.profile ?? (opts.fromStart ? lastProfile(P.sessionsDir, opts.cwd, P.dir) : undefined);
     for (const k of Object.keys(opts.env ?? {})) { const why = sessionEnvError(k); if (why) throw new CoreError(ERR.badRequest, why); }
     { const why = sessionParamsError(opts.params ?? {}); if (why) throw new CoreError(ERR.badRequest, why); }
     // custom provider (ticket slcode-custom-provider) — 벤더는 그 프로바이더의 엔진. 지금은 리더의 프로바이더를 물려받는 팀원만 이 길로 온다 (화면은 session.setVendor)
@@ -190,9 +198,9 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       id: randomUUID().slice(0, 8), vendor: prov?.vendor ?? opts.vendor ?? 'claude', cwd: opts.cwd, title: opts.title ?? null, ...(prov ? { provider: prov.id } : {}),
       vendorSessionId: null, createdAt: Date.now(), permissionMode: opts.permissionMode ?? 'auto', raw: opts.raw ?? false,
       ...(opts.model || prov?.models[0] ? { model: opts.model || prov!.models[0] } : {}), ...(opts.effort && (!prov || prov.features.effort) ? { effort: opts.effort } : {}), ...(opts.inspect ? { inspect: true } : {}),
-      ...(opts.profile && opts.profile !== DEFAULT_PROFILE ? { profile: opts.profile } : {}), ...(opts.fromStart ? { fromStart: true } : {}),
+      ...(profile && profile !== DEFAULT_PROFILE ? { profile } : {}), ...(opts.fromStart ? { fromStart: true } : {}),
       // system prompt 는 만들 때 프로필이 고른 프롬프트의 최신 판을 적는다 — 그 뒤 새 판이 생겨도 이 세션은 올리기 전까지 그대로 (ticket slcode-prompt-library)
-      ...((): { prompt?: PromptRef } => { const r = promptRefOf(sessionProfile(opts.profile, P.dir).profile.prompt, P.dir); return r ? { prompt: r } : {}; })(),
+      ...((): { prompt?: PromptRef } => { const r = promptRefOf(sessionProfile(profile, P.dir).profile.prompt, P.dir); return r ? { prompt: r } : {}; })(),
       ...(opts.env && Object.keys(opts.env).length ? { env: opts.env } : {}),
       ...(opts.params && Object.keys(opts.params).length ? { params: opts.params } : {}),
       ...(opts.parent ? { parent: opts.parent } : {}),

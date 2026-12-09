@@ -384,7 +384,7 @@ test('시작 프로필 전환: 첫 메시지 전엔 곧바로, 뒤엔 턴이 끝
   const before = (await a.call('session.profiles', { id })).result;
   assert.equal(before.current, 'default');
   assert.deepEqual(before.profiles.map((p: any) => [p.name, p.builtin]), [['default', true], ['bare', true]]);
-  assert.match(before.profiles[1].summary, /플러그인 없음 · Claude 사용자 설정 · 프로젝트 설정 · 항목 8개 끔/);
+  assert.match(before.profiles[1].summary, /플러그인 없음 · Claude 사용자 설정 · 프로젝트 설정 · 끈 항목 slcode 지시문, slcode 도구, 프롬프트 고정$/);
   const oldCore = await corePid(a);
   assert.deepEqual((await a.call('session.setProfile', { id, profile: 'default' })).result, { ok: true }, '같은 프로필은 아무것도 하지 않는다');
   assert.match((await a.call('session.setProfile', { id, profile: 'nope' })).error.message, /no profile nope/);

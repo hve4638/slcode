@@ -460,7 +460,9 @@ export function previewDialog(h, rpc, get) {
     return h('span', { class: 'ppick' },
       h('span', { class: 'hero-seg' }, ...ps.profiles.map((p) => h('button', { class: 'seg', 'aria-pressed': String(p.name === cur), title: p.summary, onclick: () => g.act.setProfile(p.name) }, p.name))),
       h('span', { class: 'dim' }, ps.profiles.find((p) => p.name === cur)?.summary ?? ''),
-      ps.turned ? h('span', { class: 'dim' }, '바꾸면 지금 턴이 끝난 뒤 다시 띄웁니다. 도구와 지시문이 바뀌어 다음 턴은 프롬프트 캐시 없이 읽습니다') : null);
+      ps.turned ? h('span', { class: 'dim' }, '바꾸면 지금 턴이 끝난 뒤 다시 띄웁니다. 도구와 지시문이 바뀌어 다음 턴은 프롬프트 캐시 없이 읽습니다')
+      // 첫 메시지 전에 고른 프로필은 보낼 때 띄운다 — 그때까지 다른 탭은 지금 core 의 것 (ticket profile-start-friction)
+      : ps.want && ps.want !== ps.current ? h('span', { class: 'dim' }, `첫 메시지를 보낼 때 적용합니다. 그 전의 도구·스킬·플러그인 탭은 지금 프로필(${ps.current})의 것입니다`) : null);
   };
   /** 세션 탭 (사용자 2026-12-01) — 지금 상태만 보이는 읽기 전용 한 칸(프로필 줄만 고른다, 2026-12-04). 켜고 끄는 것은 수와 꺼진 이름만 보이고 그 탭으로 가는 단추를 둔다 */
   function sessionSheet(g) {

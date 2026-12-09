@@ -136,7 +136,7 @@ function row(s, pick, where) {
   const kids = [
     el('span', { class: 't' }, s.title ?? s.id),
     s.live ? el('span', { class: 'w on' }, '열려 있음') : el('span', { class: 'w' }, ago(s.at)),
-    el('span', { class: 'm' }, ...(where ? [base(s.cwd), ' · '] : []), s.vendor),
+    el('span', { class: 'm' }, ...(where ? [base(s.cwd), ' · '] : []), s.vendor, s.profile && s.profile !== 'default' ? ` · ${s.profile}` : ''), // 프로필은 default 가 아닐 때만 (ticket profile-start-friction)
   ];
   if (!pick || s.live) return el('div', { class: 'rs', title: s.live ? '열려 있는 세션' : s.cwd }, ...kids);
   return el('button', { class: 'rs', disabled: !!state.busy, title: `${s.id} 이어서 열기`, on: { click: () => void go({ resume: s.id }, s.title ?? s.id) } }, ...kids);

@@ -15,21 +15,25 @@ import { promptMethod, PROMPT_METHODS, type PromptMethod } from './promptMethods
 import { profileMethod, PROFILE_METHODS, type ProfileMethod } from './profileMethods.js';
 import { providerMethod, PROVIDER_METHODS, type ProviderMethod } from './providerMethods.js';
 import { providerOpenError } from './provider.js';
+import { sessionProfile } from './profiles.js';
 import type { SettingsKind } from './protocol.js';
 
 /** at 은 마지막 활동 — 꺼진 세션은 꺼진 시각, 떠 있는 세션은 활동 기록의 마지막 상태 변화(없으면 마지막 턴) */
-export type StartSession = { id: string; title: string | null; vendor: string; cwd: string; live: boolean; at: number };
+/** profile 은 시작 프로필의 지금 이름 — 없거나 지운 프로필이면 default (ticket profile-start-friction) */
+export type StartSession = { id: string; title: string | null; vendor: string; cwd: string; live: boolean; at: number; profile: string };
 export type StartList = { cwd: string; here: StartSession[]; all: StartSession[] };
 
 /** 화면이 그리는 것 — 그 폴더의 세션(here)과 모든 세션(all), 마지막 활동 순(최근 먼저) */
 export async function startList(dir: string, cwd: string): Promise<StartList> {
   const sessionsDir = corePaths(dir).sessionsDir;
   const metas = EventLog.list(sessionsDir).filter((m) => !m.team?.inputControl); // 서브에이전트(리더가 입력을 쥔 팀원)는 뺀다 — resume 목록(live.closedSessions)과 같은 기준 (ticket session-exit-resume-new)
+  const names = new Map<string | undefined, string>(); // 프로필 이름 풀기는 config.json 을 읽는다 — 이름마다 한 번
+  const profileOf = (n: string | undefined) => { if (!names.has(n)) names.set(n, sessionProfile(n, dir).name); return names.get(n)!; };
   const rows = await Promise.all(metas.map(async (m): Promise<StartSession> => {
     const log = new EventLog(sessionsDir, m);
     const live = await sockAlive(log.sockPath);
     const at = live ? Math.max(summarize(log.dir)?.stateSince ?? 0, m.updatedAt ?? m.createdAt) : closedTime(m);
-    return { id: m.id, title: m.title ?? null, vendor: m.vendor ?? 'claude', cwd: m.cwd, live, at };
+    return { id: m.id, title: m.title ?? null, vendor: m.vendor ?? 'claude', cwd: m.cwd, live, at, profile: profileOf(m.profile) };
   }));
   const all = rows.sort((a, b) => b.at - a.at);
   return { cwd, here: all.filter((r) => r.cwd === cwd), all };

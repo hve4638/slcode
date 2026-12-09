@@ -12,7 +12,7 @@ export fn loadSpec(u) -> ClaudeLoadSpec {
 }
 type ProfileRow
 export fn profileSummary(p) -> String {
-  role: 화면(시작 화면·대화 화면의 프로필 고르기)에 보이는 한 줄 — 실을 플러그인 · Claude 사용자·프로젝트 설정(CLAUDE.md 끔) · 내장 skill 숨김. CLI 의 profile list 는 영어 세 줄(cli describeProfile)
+  role: 화면(시작 화면·대화 화면의 프로필 고르기)에 보이는 한 줄 — 실을 플러그인 · Claude 사용자·프로젝트 설정(CLAUDE.md 끔) · 내장 skill 숨김 · 끈 항목의 이름(도구 이름, slcode 지시문·slcode 도구·프롬프트 고정처럼 묶은 이름 — 셋까지 쓰고 나머지는 "외 N", ticket profile-start-friction). CLI 의 profile list 는 영어 세 줄(cli describeProfile)
 }
 type ClaudeLoad
 export val DEFAULT_PROFILE

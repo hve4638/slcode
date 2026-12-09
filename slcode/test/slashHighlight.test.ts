@@ -418,7 +418,7 @@ test('웹: 사이드바는 고정 글 줄·활동 기록·"세션 구성" 한 �
     await b.send('Page.navigate', { url: h.url });
     await b.until(`document.querySelector('.pill')?.textContent === '대기'`, '화면');
     await c.request('session.send', { id: h.session.id, text: 'hi' }); // session.ready 는 첫 턴에 온다
-    await b.until(`document.querySelector('.side .top')?.textContent.includes(${JSON.stringify(h.session.id)}) && document.querySelectorAll('.side .top .row').length >= 3`, '고정 줄');
+    await b.until(`document.querySelector('.side .top')?.textContent.includes(${JSON.stringify(h.session.id)}) && document.querySelectorAll('.side .top .row:not(.go)').length >= 3`, '고정 줄'); // 누르는 줄(프로필·할 일)은 빼고 센다 — 벤더 세션 id 줄은 session.ready 뒤에 붙는다
     assert.deepEqual(await b.ev(`[document.querySelectorAll('.side details').length, document.querySelectorAll('.side hr').length, document.querySelector('.side .open-pv').textContent]`), [0, 3, '세션 구성'], '접는 칸 없이 가로줄로');
     await b.ev(`document.querySelector('.side .open-pv').click()`);
     const rows = `[...document.querySelectorAll('.pvl .it')].map((x) => [x.querySelector('.nm').textContent, x.querySelector('.tag')?.textContent ?? null])`;

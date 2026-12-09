@@ -33,6 +33,7 @@ const SHOWN = ['claude', 'codex']; // slcode 가 띄우는 하네스 — gpt 하
 export function pluginsPanel(call, { onChange } = {}) {
   const root = el('div', { class: 'ppanel' });
   let rows = null, error = null, sel = null; // sel: 오른쪽에 보이는 플러그인 이름
+  let profiles = null; // 실리는 프로필 (profile.list 의 profiles) — 읽지 못하면 그 줄을 감춘다
   /** 추가 화면 (ticket slcode-plugin-manager-add, 사용자 2026-11-27 시안 C: 목록의 "플러그인 추가" 가 오른쪽을 추가 화면으로) — draft 는 넣은 값(실패해도 남긴다) */
   const add = { open: false, draft: '', busy: false, err: null };
   /** 플러그인별 화면 상태 — busy(하는 중인 일), err, notes(마지막 export 결과·set 경고), check(tsc 경고: null 이면 확인 중),
@@ -42,7 +43,7 @@ export function pluginsPanel(call, { onChange } = {}) {
   const of = (name) => { if (!st.has(name)) st.set(name, { busy: null, err: null, notes: [], check: undefined, open: new Set(), pending: new Map(), up: null }); return st.get(name); };
 
   async function load() {
-    try { rows = (await call('plugins.list')).plugins; error = null; }
+    try { [rows, profiles] = await Promise.all([call('plugins.list').then((r) => r.plugins), call('profile.list').then((r) => r.profiles, () => null)]); error = null; }
     catch (e) { error = `플러그인 목록을 읽지 못했습니다: ${e.message}`; }
     draw();
     for (const r of rows ?? []) if (hasScripts(r) && of(r.name).check === undefined) check(r.name);
@@ -177,6 +178,15 @@ export function pluginsPanel(call, { onChange } = {}) {
     return lines;
   }
 
+  /** 실리는 프로필 (ticket profile-start-friction) — 설치한 플러그인이 어느 프로필에 실리는지 보이기만 한다. 켜고 끄기는 프로필 창에서 한다
+   *  (사용자 2026-12-09: 플러그인이 프로필을 고르는 것이 아니라 프로필이 플러그인을 고른다) */
+  function profilesOf(r) {
+    if (!profiles) return null;
+    const on = profiles.filter((p) => p.profile.plugins[r.name]?.on ?? p.profile.rest).map((p) => p.name);
+    return el('div', { class: 'src' }, el('span', {}, '실리는 프로필'),
+      el('span', { title: '켜고 끄기는 프로필 창에서 합니다' }, on.length ? on.join(', ') : '없음'));
+  }
+
   function plugin(r) {
     const s = of(r.name);
     // 내장 플러그인(ticket slcode-builtin-orchestrate)은 설치하지 않아 업데이트·설정·export 가 없다 — 보기만, 켜고 끄기는 프로필 화면
@@ -186,6 +196,7 @@ export function pluginsPanel(call, { onChange } = {}) {
       el('header', {}, el('h3', {}, r.name), el('span', { class: 'ver' }, r.version),
         el('span', { class: `grade ${r.grade}` }, r.grade),
         s.busy ? el('span', { class: 'busy' }, `${s.busy}…`) : null),
+      profilesOf(r),
       // 출처와 업데이트 (ticket slcode-plugin-manager-add) — 주소면 다시 받고 폴더면 다시 복사한다
       r.builtin ? el('div', { class: 'src' }, el('span', {}, '출처'), el('span', {}, 'slcode 내장 — 켜고 끄기는 프로필에서'))
       : el('div', { class: 'src' }, el('span', {}, '출처'), el('code', { title: r.source }, r.source),

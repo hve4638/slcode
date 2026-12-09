@@ -255,7 +255,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   async function loadProfiles() {
     if (!current) { paintHero(); return; }
     try { profilesNow = await rpc('session.profiles', { id: current }); } catch { profilesNow = null; }
-    paintHero(); pv.paint();
+    paintHero(); renderSide();
   }
   function paintHero() {
     const back = !!info?.fromStart; // 시작 화면(동사 없는 slcode)에서 연 새 세션 — 첫 메시지 전엔 돌아갈 수 있다
@@ -269,7 +269,7 @@ export function mountAgentFront(root, transport, opts = {}) {
       ...(profiles ? [h('div', { class: 'hero-h' }, '프로필'),
       h('div', { class: 'hero-seg' }, ...profiles.profiles.map((p) => h('button', { class: 'seg', 'aria-pressed': String(p.name === cur), title: p.summary, onclick: () => switchProfile(p.name) }, p.name))),
       h('div', { class: 'hero-sum' }, profiles.profiles.find((p) => p.name === cur)?.summary ?? ''),
-      h('div', { class: 'hero-note' }, '첫 메시지 뒤에는 세션 구성 창에서 바꿉니다')] : []));
+      h('div', { class: 'hero-note' }, profWant && profWant !== profiles.current ? '첫 메시지를 보낼 때 이 프로필로 띄웁니다' : '첫 메시지 뒤에는 세션 구성 창에서 바꿉니다')] : []));
   }
   // 시작 화면으로 — 이 빈 세션은 닫고 지운다. 카드는 플러그인이 같은 카드에 시작 화면을 다시 그리고, 웹은 진입 프로세스가 같은 주소에 시작 화면을 다시 연다
   async function backToStart() {
@@ -286,12 +286,15 @@ export function mountAgentFront(root, transport, opts = {}) {
     } catch (e) { backing = false; paintHero(); push(h('div', { class: 'meta err' }, e.message)); }
   }
   // 누르면 바로 그 프로필로 그리고 단추를 잠그지 않는다 — 요청은 뒤에서 하나씩, 보내는 사이 또 바꾸면 마지막 것만 보낸다. core 가 다시 뜨는 동안의
-  // 요청은 serve 가 새 core 에 넘길 때까지 기다린다(실측: 첫 메시지 뒤 1.4초 안에 되돌리면 1.1초). 명령·모델 목록은 core.replaced 뒤에 새 core 에서 받는다
+  // 요청은 serve 가 새 core 에 넘길 때까지 기다린다(실측: 첫 메시지 뒤 1.4초 안에 되돌리면 1.1초). 명령·모델 목록은 core.replaced 뒤에 새 core 에서 받는다.
+  // 첫 메시지 전에는 화면만 바꾸고 core 는 첫 메시지를 보낼 때 한 번 바꾼다 (ticket profile-start-friction, 사용자 2026-12-09) — 누를 때마다 core 를 갈아
+  // 여러 번 바꾸면 교체가 줄줄이 돌았다(실측 2초에 다섯 번, 무거운 ~/.claude 면 한 번에 1.5~5초). 그 대신 보내기 전의 명령 목록·세션 구성 창의 도구·스킬은 지금 core 의 것이다
   function switchProfile(name) {
     if (backing || !current || !profilesNow || name === (profWant ?? profilesNow.current)) return;
-    profWant = name; paintHero(); pv.paint();
-    if (!profSending) void sendProfile();
+    profWant = !turned && name === profilesNow.current ? null : name; paintHero(); renderSide();
+    if (turned && !profSending) void sendProfile();
   }
+  let profPending = null; // 첫 메시지를 보낼 때 돌리는 sendProfile — 그사이 또 보내도 한 번만
   async function sendProfile() {
     profSending = true;
     const from = profilesNow.current;
@@ -304,7 +307,7 @@ export function mountAgentFront(root, transport, opts = {}) {
       }
       if (turned && profilesNow.current !== from) push(h('div', { class: 'meta' }, `프로필을 ${profilesNow.current} 로 바꿨습니다. 다음 턴부터 적용합니다`));
     } catch (e) { push(h('div', { class: 'meta err' }, e.message)); void loadProfiles(); }
-    profWant = null; profSending = false; paintHero(); pv.paint();
+    profWant = null; profSending = false; paintHero(); renderSide();
   }
   // 권한 모드 — effort 옆 알약 + 메뉴 (session.setMode, 즉시). 현재 값은 info.permissionMode (session.changed 로 갱신)
   const REVIEW = { approved: '허용', denied: '거부', timedOut: '시간 초과', aborted: '중단' };
@@ -2328,7 +2331,12 @@ export function mountAgentFront(root, transport, opts = {}) {
     const idRow = (ico, v, what) => (v ? row(ico, h('span', { class: 'v', title: what }, v), iconBtn('copy', `${what} 복사`, copyOf(v))) : null);
     // 할 일이 있을 때만 — 누르면 그 자리로(승인 카드) 또는 창의 그 항목으로
     const go = (cls, ico, text, onclick) => h('button', { class: `row go ${cls}`, onclick }, icon(ico), h('span', { class: 'v' }, text));
-    const vendor = info?.vendor ?? ready?.vendor, profile = profileOf();
+    const vendor = info?.vendor ?? ready?.vendor;
+    // 지금 프로필 (ticket profile-start-friction, 사용자 2026-12-09) — default 도 늘 보이고 누르면 세션 구성 창의 세션 탭(프로필 바꾸기 자리). 첫 메시지 전에 고른 것은 고른 이름.
+    // 올리면 요약 줄과 실린 에이전트 플러그인. 프로필을 따르지 않는 Antigravity 는 뺀다
+    const profile = vendor === 'antigravity' ? null : profWant ?? profilesNow?.current ?? plugs?.profile;
+    const profTip = profile && [profilesNow?.profiles.find((p) => p.name === profile)?.summary, profWant && profWant !== profilesNow?.current ? '첫 메시지를 보낼 때 적용합니다' : null,
+      `실린 에이전트 플러그인: ${(plugs?.plugins ?? []).filter((p) => p.current != null).map((p) => `${p.name} ${p.version}`).join(', ') || '없음'}`, '누르면 세션 구성'].filter(Boolean).join('\n');
     const failed = mcpList().filter((m) => m.status === 'failed');
     const pend = [...cards.entries()].filter(([, c]) => !c.classList.contains('resolved'));
     const cur = sysp?.current, newer = cur && sysp.latest != null && sysp.latest > cur.version;
@@ -2338,7 +2346,7 @@ export function mountAgentFront(root, transport, opts = {}) {
         row(icon('cpu'), h('span', { class: 'v' }, modelName || ready?.model || '—')),
         idRow(icon('hash'), current, '세션 id'),
         idRow(logo(vendor ?? 'claude'), info?.vendorSessionId ?? ready?.vendorSessionId, vendor === 'codex' ? 'Codex thread id' : vendor === 'antigravity' ? 'Antigravity 대화 id' : 'Claude Code 세션 id'),
-        profile ? row(icon('layers'), h('span', { class: 'v' }, `프로필 ${profile}`)) : null,
+        profile ? h('button', { class: 'row go', title: profTip, onclick: () => pv.open('session') }, icon('layers'), h('span', { class: 'v' }, `프로필 ${profile}`)) : null,
         ...pend.map(([, c]) => go('warn', 'hand', `승인 대기 · ${c._mark.querySelector('.kind').textContent} · ${c._mark.querySelector('.what').textContent}`, () => showDock(c))),
         failed.length ? go('err', 'triangleAlert', `MCP ${failed.map((m) => m.name).join(', ')} 실패`, () => pv.open('tool', `t${failed[0].name}`)) : null,
         cur && sysp.failed ? go('err', 'triangleAlert', `system prompt ${cur.name} 적용 못 함`, () => pv.open('prompt', 'sp')) : null,
@@ -2761,7 +2769,10 @@ export function mountAgentFront(root, transport, opts = {}) {
     const attachments = pendingFiles.splice(0).map(({ dataUrl, ...a }) => { if (a.mediaType.startsWith('image/')) sentFiles.set(a.name, dataUrl); return a; });
     chips.innerHTML = ''; pendingQuotes.length = 0; quoteRow.replaceChildren();
     input.value = ''; input.style.height = ''; paintInputHl(); canSend(); argRes = null; argSeq++; hist.reset();
-    rpc('session.send', { id: current, text: t, ...(attachments.length ? { attachments } : {}) }).catch((e) => push(h('div', { class: 'meta err' }, e.message)));
+    const go = () => rpc('session.send', { id: current, text: t, ...(attachments.length ? { attachments } : {}) }).catch((e) => push(h('div', { class: 'meta err' }, e.message)));
+    // 첫 메시지 전에 고른 프로필은 지금 core 에 넣는다 — 바꾼 뒤에 보낸다(serve 가 교체 중의 요청을 새 core 로 넘긴다). 바꾸지 못해도 메시지는 보낸다(사유는 sendProfile 이 알린다)
+    if (!turned && profWant && !profPending) profPending = sendProfile().finally(() => { profPending = null; });
+    if (profPending) void profPending.then(go); else void go();
     saveDraft(true);
     toBottom();
   }
