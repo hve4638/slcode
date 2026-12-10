@@ -1,0 +1,48 @@
+import { ADDON_MANIFEST, aliasErrors, commandErrors, compat, frontmatter, MANIFEST, mcpTransport, partRoot, readManifest, walk, whenText, Harness, Manifest, Resolved } from './agentFormat'
+import { buildClaude, BUILD_FILES, Report } from './agentBuild'
+import { readCommands, readScripts, CommandEntry, ScriptEntry } from './agentHooks'
+import { agentPaths, builtinPlugins, readConfig } from './agentPlugins'
+import { addonDir, assemble, AddonState } from './agentAddons'
+import { checkScripts } from './scriptCheck'
+import { defaultStateDir } from './paths'
+
+role: 에이전트 플러그인 분석 (ticket plugin-inspect, 사용자 결정 2026-12-05) — `slcode plugin inspect <이름|폴더> [--json]` 이 부른다. 설치한 플러그인(이름, 설치 복사본을 애드온까지 합쳐서)·내장 플러그인·설치한 애드온(그 폴더만)과 아직 설치하지 않은 폴더(plugin-editor 가 편집 중인 것)를 같은 꼴로 본다. 경로처럼 생긴 인자(/ 나 \ 가 들어가거나 . 으로 시작)는 폴더, 그 밖은 이름. 돌려주는 것: part 별로 든 것(skill·지시문·훅·명령·MCP·flow·서브에이전트·bin·raw·그 밖의 파일)의 이름·설명·원문 위치("<part>/<경로>", part 의 root 기준)·내용(글 파일만, 파일당 64KB·전체 4MB 까지, 넘으면 truncated)·skill 의 variants(SKILL.md 옆의 SKILL.*.md 와 내용 — 하네스는 읽지 않는다. 어느 것이 번역본 SKILL.<언어>.md 인지는 화면 web/skilldoc.js 가 가린다: 채팅의 스킬 미리보기와 같은 규칙을 한 곳에, 사용자 2026-12-11), 오류·경고 목록(problems), 하네스별 빠지는 것(lost — plugin list 와 같은 compat 규칙, problems 에 섞지 않는다). 검사는 임시 폴더에 모든 part 를 켠(when 무시, 옵션은 기본값) Claude 빌드를 실제로 만들어 그 보고를 모으고 끝나면 지운다 — 빌드가 빼는 것과 같은 판단이다. 상태 폴더에는 esbuild·typescript 캐시(tools/·typescript/)만 쓴다. 범위(사용자 2026-12-05): 오류는 add 가 거부하거나 빌드가 빼는 것 — manifest 형식, 명령·skill 별칭 이름(aliasErrors·commandErrors), 명령 꼴, hooks.json·.mcp.json·session.json·plugin.json 문법, hooks.json 항목, js/ts 훅 묶기·싣기 실패, FLOW.yaml 형식(쓰는 쪽이 checkFlow 를 줄 때만 — flow 형식은 slcode 의 것). 경고는 실리지만 고칠 것 — tsc(checkScripts), 훅·명령 등록 경고, part 끼리 덮은 경로·MCP 서버, ${CLAUDE_PLUGIN_ROOT}/경로 가 빌드 결과에 없음, 지시문 if 가 boolean 옵션이 아님·if 밖 머리 칸, SKILL.md description 없음·서브에이전트 name·description 없음, manifest 의 모르는 칸, manifest 에 없는 폴더(폴더 검사만)·없는 part 폴더, bin/ 실행 비트 없음(Windows 제외), esbuild·typescript 를 받지 못해 건너뜀. manifest 를 읽지 못하면 그 오류 하나와 빈 part 로 돌려준다(던지지 않는다). 이름·폴더가 없을 때만 던진다
+
+type InspectItem
+type InspectProblem
+type InspectPart
+type InspectResult
+type ItemKind
+type InspectOptions
+val TEXT_MAX
+val TEXT_BUDGET
+export fn isFolderArg(arg) -> Bool {
+  role: 인자가 폴더인가 — / 나 \ 가 들어가거나 . 으로 시작. 플러그인 이름 규칙은 . 으로 시작할 수 없고 / 를 담지 못한다
+}
+export fn inspectPlugin(target, stateDir, opts) -> InspectResult {
+  role: 이름이나 폴더를 찾아 inspectDir 로. 이름은 설치한 플러그인 > 내장 > 설치한 애드온 순. 없으면 던진다(no agent plugin X, no folder X)
+}
+fn inspectDir(root, m, meta, stateDir, opts) -> InspectResult {
+  role: 합친 manifest 하나를 분석한다 — 정적 검사, 임시 빌드, tsc 검사, 항목 나열을 모아 하나로
+}
+fn partItems(root, part, scripts, commands, text, checkFlow) -> PartItems {
+  role: part 폴더의 파일을 종류로 나누고, 그 파일만 보면 아는 문제(머리 칸·description·실행 비트·FLOW.yaml)를 함께 낸다. skill 폴더·명령 폴더·flow 폴더 안의 다른 파일과 훅이 부르는 스크립트는 그 항목에 속해 따로 세지 않는다. 훅 스크립트의 이벤트·명령 설명은 임시 빌드의 scripts.json·commands.json 에서
+}
+fn manifestWarnings(dir, file) -> InspectProblem[] {
+  role: manifest 의 모르는 칸 — 맨 위 name·version·options·parts·env·addon, part 의 required·default·when, 옵션의 type·default·label 밖
+}
+fn reportProblems(report) -> InspectProblem[] {
+  role: 임시 빌드 report.json 을 problems 로 — dropped·scripts/commands failed 는 오류, warnings·overridden·if 가 판단할 수 없는 지시문·toolMissing 은 경고. "<part>/<경로>: 사유" 줄은 file 과 message 로 나눈다
+}
+fn typeWarnings(root, m, scripts, commands, stateDir) -> InspectProblem[] {
+  role: 묶은 js/ts 훅(claude·codex 표)과 명령(claude 표)의 tsc 검사(checkScripts) — part root 마다 따로 돌리고, 같은 진단이 두 하네스에 나오면 한 줄로. 건너뛰면 그 사유를 경고로
+}
+fn texter() {
+  role: 글 파일 내용 — 파일당 TEXT_MAX, 모두 합쳐 TEXT_BUDGET 까지. NUL 이 있으면 바이너리로 보고 넣지 않는다
+}
+fn rootRefs(root, part, plugin) -> InspectProblem[] {
+  role: part 의 글 파일(명령 제외)에서 ${CLAUDE_PLUGIN_ROOT}/<경로> 를 찾아 빌드한 Claude 플러그인 폴더에 없으면 경고. $ 나 * 가 든 경로는 보지 않는다
+}
+export fn inspectText(r) -> Text {
+  role: 사람용 출력 — 머리 줄(이름 판 등급 installed|folder|builtin|addon, 출처), part 마다 항목 줄(종류 이름 설명·세부 위치), options·env, problems(오류·경고 수와 줄), lost in <하네스>. 내용(text)은 찍지 않는다
+}

@@ -4,6 +4,7 @@
 // 세션 목록·새 세션은 이 화면에 없다 — 새 세션은 새 `slcode` 명령(또는 superlite 의 새 카드).
 // transport = { request(method, params), onEvent(fn), onStatus(fn) } (rpc.js 표면).
 import { fileLink, renderMarkdown } from './markdown.js';
+import { skillBodyHtml, skillLang, skillLangMenu, skillLangOf, skillLangTabs } from './skilldoc.js';
 import { DEFAULTS, applySettings, closeOnBackdrop, ctxLevel, glyph, h, settingsDialog } from './settings.js';
 import { inspectDialog } from './inspect.js';
 import { rawView } from './raw.js';
@@ -590,33 +591,32 @@ export function mountAgentFront(root, transport, opts = {}) {
   el.append(pv.dialog);
   // 스킬 미리보기 (ticket skill-hover-preview, 사용자 2026-12-09 B안) — 말풍선·입력창 맨 앞 명령에 마우스를 올리면 이름·설명·본문 전체(카드 안 스크롤)
   // 이름·설명은 commands(session.commands), 본문은 session.sources 의 SKILL.md 경로를 file.get 으로 읽는다 — 지금 디스크의 판이다(그 턴에 주입된 글이 아니다).
-  // 같은 폴더에 SKILL.<언어>.md 가 있으면 제목 줄 오른쪽 탭으로 바꿔 본다(사용자 2026-12-09): 원본 · 언어 둘까지 탭, 셋 이상이면 둘 뒤는 '…' 메뉴. 마지막에 고른 언어를 기억해 그 번역이 있는 스킬은 그 언어로 연다
+  // 같은 폴더에 SKILL.<언어>.md 가 있으면 제목 줄 오른쪽 탭으로 바꿔 본다(사용자 2026-12-09). 마지막에 고른 언어를 기억해 그 번역이 있는 스킬은 그 언어로 연다.
+  // 번역본 인식·탭·고른 언어·본문 그리기는 플러그인 창과 같이 쓰는 skilldoc.js (사용자 2026-12-11)
   const hoverPop = h('div', { class: 'menu skillpop', popover: 'manual' });
-  const langMenu = h('div', { class: 'menu sk-langs', popover: 'manual' });
+  const langMenu = skillLangMenu(h);
   const srcCache = new Map(); // 세션 id → session.sources 약속
-  const textCache = new Map(); // 파일 경로 → 본문(머리말 뺀 것) 약속
+  const textCache = new Map(); // 파일 경로 → 본문 약속
   const langCache = new Map(); // 스킬 폴더 → [{ code, path }] 약속
-  const LANG_FILE = /^SKILL\.([a-z]{2,3}(?:[-_][a-z0-9]{2,4})?)\.md$/i;
-  let skLang = localStorage.getItem('slcode.skillLang'); // null = 원본
   const b64utf8 = (b64) => new TextDecoder().decode(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)));
   function cmdOf(tok) {
     const t = tok.slice(1).toLowerCase();
     return commands.find((c) => c.name.toLowerCase() === t) ?? commands.filter((c) => shortOf(c.name.toLowerCase()) === t).at(0);
   }
   const once = (map, k, make) => { if (!map.has(k)) map.set(k, make()); return map.get(k); };
-  const fileText = (p) => once(textCache, p, () => rpc('file.get', { path: p }).then((r) => b64utf8(r.data).replace(/^---\n[\s\S]*?\n---\n/, '').trim(), () => null));
+  const fileText = (p) => once(textCache, p, () => rpc('file.get', { path: p }).then((r) => b64utf8(r.data), () => null));
   async function skillOf(name) {
     const k = (await once(srcCache, current, () => rpc('session.sources', { id: current }).catch(() => null)))?.skills.find((x) => x.name === name);
     if (!k?.path) return { src: k?.source ?? null, path: null, langs: [] };
     const dir = k.path.slice(0, k.path.lastIndexOf('/'));
-    const langs = await once(langCache, dir, () => rpc('file.list', { path: dir }).then((r) => r.files.flatMap((f) => { const m = LANG_FILE.exec(f.path); return m ? [{ code: m[1], path: `${dir}/${f.path}` }] : []; }), () => []));
+    const langs = await once(langCache, dir, () => rpc('file.list', { path: dir }).then((r) => r.files.flatMap((f) => { const code = skillLangOf(f.path); return code ? [{ code, path: `${dir}/${f.path}` }] : []; }), () => []));
     return { src: k.source, path: k.path, langs };
   }
   let hoverT = null, hoverOn = null, showSeq = 0, pinned = false; // pinned: 명령이나 카드 안을 누른 뒤 — 밖을 누를 때까지 마우스가 떠나도 남는다 (사용자 2026-12-09)
   async function hoverShow(span) {
     const c = cmdOf(span.textContent); if (!c) return;
     hoverOn?.classList.remove('hov'); hoverOn = span; span.classList.add('hov');
-    if (langMenu.matches(':popover-open')) langMenu.hidePopover();
+    langMenu.close();
     const head = h('div', { class: 'sk-head' }, h('span', { class: 'sk-name' }, `/${c.name}`), c.argumentHint ? h('span', { class: 'sk-hint' }, c.argumentHint) : null);
     hoverPop.replaceChildren(head, h('div', { class: 'sk-desc' }, c.description || '(설명 없음)'));
     if (!hoverPop.matches(':popover-open')) hoverPop.showPopover();
@@ -626,13 +626,13 @@ export function mountAgentFront(root, transport, opts = {}) {
     const tabs = h('div', { class: 'sk-tabs' }), body = h('div', { class: 'sk-body' }), foot = h('div', { class: 'sk-foot' });
     if (s.langs.length) head.append(tabs);
     hoverPop.append(body, foot);
-    const pick = (code) => { skLang = code; if (code) localStorage.setItem('slcode.skillLang', code); else localStorage.removeItem('slcode.skillLang'); show(code); };
+    const pick = (code) => { skillLang.set(code); show(code); };
     async function show(code, first) {
       const seq = ++showSeq, lang = s.langs.find((l) => l.code === code) ?? null, file = lang?.path ?? s.path;
-      tabs.replaceChildren(...langTabs(s.langs, lang?.code ?? null, pick));
+      tabs.replaceChildren(...skillLangTabs(h, s.langs, lang?.code ?? null, pick, langMenu));
       const text = file ? await fileText(file) : null;
       if (hoverOn !== span || seq !== showSeq) return;
-      if (text) body.innerHTML = renderMarkdown(text, info?.cwd ?? ready?.cwd);
+      if (text) body.innerHTML = skillBodyHtml(text, info?.cwd ?? ready?.cwd);
       else body.replaceChildren(h('div', { class: 'sk-none' }, c.kind === 'command' ? '에이전트 플러그인 명령 — 본문 파일이 없습니다' : s.src === 'builtin' ? 'Claude Code 내장 — 본문을 볼 수 없습니다' : '본문을 찾지 못했습니다'));
       body.scrollTop = 0;
       foot.replaceChildren(file ? h('span', { class: 'sk-path', title: file }, file.replace(/^.*\/(plugins|skills)\//, '…/$1/')) : h('span'),
@@ -640,23 +640,7 @@ export function mountAgentFront(root, transport, opts = {}) {
       // 처음에만 자리를 잡는다. 탭을 바꿀 때 다시 잡으면 위에 뜬 카드가 본문 높이만큼 움직여 누르던 탭이 포인터 밑에서 빠진다 (사용자 2026-12-09) — 위 끝을 두고 화면 안에서만 늘고 준다
       if (first) place(span); else hoverPop.style.maxHeight = `${Math.min(innerHeight * 0.6, innerHeight - hoverPop.offsetTop - 8)}px`;
     }
-    await show(skLang, true);
-  }
-  /** '…' 단추 밑의 언어 메뉴 — 다시 누르면 닫는다 */
-  function openLangMenu(anchor, items, cur, pick) {
-    if (langMenu.matches(':popover-open')) return langMenu.hidePopover();
-    langMenu.replaceChildren(...items.map((l) => h('button', { class: 'item', 'aria-checked': String(l.code === cur), onclick: () => { langMenu.hidePopover(); pick(l.code); } }, l.code.toUpperCase())));
-    langMenu.showPopover();
-    const r = anchor.getBoundingClientRect(); langMenu.style.left = `${Math.min(r.left, innerWidth - langMenu.offsetWidth - 8)}px`; langMenu.style.top = `${r.bottom + 4}px`;
-  }
-  /** 원본 · 언어 탭(세그먼트, 사용자 2026-12-09 A안) — 언어가 셋 이상이면 앞의 둘만 탭, 나머지는 '…'(그중 하나를 보고 있으면 그 코드) 단추의 메뉴 */
-  function langTabs(langs, cur, pick) {
-    const tab = (code, label) => h('button', { class: 'sk-tab', 'aria-pressed': String(cur === code), onclick: () => pick(code) }, label);
-    const inline = langs.length >= 3 ? langs.slice(0, 2) : langs, rest = langs.slice(inline.length);
-    const inRest = rest.find((l) => l.code === cur);
-    const more = rest.length ? h('button', { class: 'sk-tab sk-more', 'aria-pressed': String(!!inRest), onclick: (e) => openLangMenu(e.currentTarget, rest, cur, pick) },
-      inRest ? `${inRest.code.toUpperCase()} …` : '…') : null;
-    return [tab(null, '원본'), ...inline.map((l) => tab(l.code, l.code.toUpperCase())), ...(more ? [more] : [])];
+    await show(skillLang.get(), true);
   }
   function place(span) {
     const r = span.getBoundingClientRect(), w = hoverPop.offsetWidth, ph = hoverPop.offsetHeight;
@@ -667,7 +651,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   }
   const hoverHide = () => {
     clearTimeout(hoverT); hoverOn?.classList.remove('hov'); hoverOn = null; pinned = false;
-    for (const p of [langMenu, hoverPop]) if (p.matches(':popover-open')) p.hidePopover();
+    langMenu.close(); if (hoverPop.matches(':popover-open')) hoverPop.hidePopover();
   };
   // .slash 에 들어가면 500ms 뒤 연다. 나가면 200ms 안에 카드(·언어 메뉴)로 옮겨 가지 않을 때 닫는다. 명령을 누르면 바로 열고 고정한다 (사용자 2026-12-09)
   const hoverEnter = (s) => { if (pinned) return; clearTimeout(hoverT); if (hoverOn !== s) hoverT = setTimeout(() => hoverShow(s), 500); };
@@ -679,7 +663,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   document.addEventListener('pointerdown', (e) => {
     if (!hoverPop.matches(':popover-open')) return;
     if (inPop(e.target)) { pinned = true; clearTimeout(hoverT); } else if (pinned && !hit(hoverOn?.getBoundingClientRect(), e)) return hoverHide(); // 그 명령을 다시 누른 것은 밖이 아니다
-    if (langMenu.matches(':popover-open') && !e.target.closest?.('.sk-langs, .sk-more')) langMenu.hidePopover();
+    if (langMenu.isOpen() && !e.target.closest?.('.sk-langs, .sk-more')) langMenu.close();
   }, true);
   el.addEventListener('click', (e) => { const s = e.target.closest?.('.bubble > .said > .slash'); if (s && !s.closest('.queue')) pinOpen(s); }); // 대기 말풍선은 누르면 입력창으로 돌아간다
   el.addEventListener('mouseover', (e) => {
@@ -699,7 +683,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   input.addEventListener('click', (e) => { const s = inputHl.querySelector('.slash'); if (!slashMenu.matches(':popover-open') && hit(s?.getBoundingClientRect(), e)) pinOpen(s); });
   input.addEventListener('mouseleave', (e) => { if (!inPop(e.relatedTarget)) hoverLeave(); });
   input.addEventListener('keydown', hoverHide);
-  el.append(hoverPop, langMenu);
+  el.append(hoverPop, langMenu.el);
   let family = null, refused = null; // 같은 가족의 세션(serve.sessions), 주소가 가리켰지만 열지 못한 세션
   let current = null, lastSeq = 0, curSeq = 0, replaying = false, info = null, ready = null, connected = false, exitNote = null;
   // 스트리밍 상태는 범위마다 — 본문(main)과 서브에이전트(부모 tool_use id)마다 따로 (2026-09-30, 작업 카드)

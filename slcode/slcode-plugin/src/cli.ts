@@ -6,13 +6,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { addPlugin, agentPaths, exportPlugin, listPlugins, orphanAddons, refreshLauncher, removePlugin, scriptWarnings, setPlugin, updatePlugin } from './agentPlugins.js';
 import { defaultStateDir } from './paths.js';
+import { inspectPlugin, inspectText, type InspectOptions } from './agentInspect.js';
 import { PLUGIN_VERSION } from './launcher.js';
 
 export type PluginFlags = { to?: string[]; remove?: boolean; json?: boolean; cascade?: boolean };
 const print = (o: unknown) => console.log(JSON.stringify(o, null, 2));
 
-/** plugin 하위 명령 하나. usage 는 인자가 틀렸을 때 부른다(돌아오지 않는다). tag 는 stderr 경고 줄의 머리 */
-export async function pluginCommand(sub: string | undefined, args: string[], flags: PluginFlags, dir: string, usage: (msg: string) => never, tag = 'slcode-plugin', builtinRoot?: string) {
+/** plugin 하위 명령 하나. usage 는 인자가 틀렸을 때 부른다(돌아오지 않는다). tag 는 stderr 경고 줄의 머리. checkFlow 는 inspect 의 FLOW.yaml 검사 — slcode 가 준다 (ticket plugin-inspect) */
+export async function pluginCommand(sub: string | undefined, args: string[], flags: PluginFlags, dir: string, usage: (msg: string) => never, tag = 'slcode-plugin', builtinRoot?: string, checkFlow?: InspectOptions['checkFlow']) {
   const err = (msg: string) => console.error(`[${tag}] ${msg}`);
   /** 빌드한 js/ts 훅의 보고 — 빼거나 고칠 것과 하네스별 tsc 검사 경고를 stderr 에 (ticket slcode-agent-plugin-script-portable). 경고일 뿐 빌드는 그대로 */
   const scriptReport = async (name: string, build: string) => {
@@ -43,7 +44,13 @@ export async function pluginCommand(sub: string | undefined, args: string[], fla
     }
     return;
   }
-  if (sub !== 'list') usage('plugin add|update|remove|set|list|export');
+  if (sub === 'inspect') { // 든 것과 오류·경고 (ticket plugin-inspect) — 검사를 마치면 오류가 있어도 0
+    if (args.length !== 1) usage('plugin inspect <name|folder> [--json]');
+    const r = await inspectPlugin(args[0], dir, { builtinRoot, checkFlow });
+    if (flags.json) print(r); else console.log(inspectText(r));
+    return;
+  }
+  if (sub !== 'list') usage('plugin add|update|remove|set|list|inspect|export');
   const rows = listPlugins(dir, builtinRoot);
   if (flags.json) { print(rows); return; }
   const orphans = orphanAddons(dir);
@@ -80,6 +87,8 @@ const HELP = `slcode-plugin ${PLUGIN_VERSION} — slcode 에이전트 플러그�
   set <name> <part>=on|off <option>=<value> ...
                                  플러그인 기본 설정을 바꾼다 (필수 part 는 끌 수 없다)
   list [--json]                  설치한 플러그인, 호환 등급(full|partial)과 빠지는 것, part·옵션 값, 마지막 빌드 보고, export
+  inspect <name|folder> [--json] part 별로 든 것(skill·지시문·훅·명령·MCP·flow·서브에이전트·bin)과 오류·경고, 하네스별 빠지는 것.
+                                 / 가 들어가거나 . 으로 시작하면 설치하지 않은 폴더. --json 에는 파일 내용도 든다
   export <name> --to claude|codex ... [--remove] [--json]
                                  터미널에서 직접 띄우는 claude·codex 에 기본 설정의 빌드를 등록한다(마켓플레이스 slcode). 바꾼 설정·새 판은 다시 export 하지 않아도 반영된다
   hook <claude|codex> <plugin folder> <event>

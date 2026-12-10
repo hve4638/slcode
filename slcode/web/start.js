@@ -3,7 +3,7 @@
 // 오른쪽은 아직 누르지 못한다. 프로필은 세션에 들어가 대화 화면 가운데에서 고른다 — 프로필 설정은 나중에 이 화면의 설정에 둔다(사용자).
 // 웹(entry.ts 가 세션을 띄우기 전에 서빙)과 superlite 카드(views/session.js 가 플러그인 문서에 그린다)가 같은 화면을 쓴다. <html data-start> 가 입구:
 // web 이면 같은 출처의 api/<동작> 에 POST, card 면 카드에 {type: 'slcode.start.<동작>', id, params} 를 보내고 {re: id, result|error} 를 받는다.
-// 동작은 list({cwd, here, all} — startPage.ts StartList), go({new: true} | {resume: <id>}), 에이전트 플러그인 관리의 plugins.list·check·set·export (serve.pluginMethod),
+// 동작은 list({cwd, here, all} — startPage.ts StartList), go({new: true} | {resume: <id>}), 에이전트 플러그인 관리의 plugins.list·inspect·set·add·update (serve.pluginMethod),
 // system prompt 목록·편집 창의 prompt.list·create·remove·get·fetch·save (promptMethods.ts), 프로필 관리의 profile.list·add·set·remove·rename (profileMethods.ts).
 
 const root = document.getElementById('start');
@@ -107,7 +107,7 @@ html:not([data-theme*="-"]) .st .go:hover{filter:none;border-color:light-dark(#0
 .st .none{padding:6px 10px;color:var(--acf-muted);font-size:12px}
 .st .err{color:var(--acf-err);white-space:pre-wrap;margin-top:16px;text-align:center}
 .st .tools{display:flex;justify-content:center;gap:8px;margin-top:40px}
-.st.pl{max-width:1040px;padding-top:16px}
+.st.pl{max-width:1040px;padding-top:16px;padding-bottom:16px}
 .st.pl .phead{display:flex;align-items:center;gap:6px;padding-bottom:10px;border-bottom:1px solid var(--acf-line)}
 .st.pl .phead .more{margin:0;padding:0 6px;height:28px;font-size:18px}
 .st.pl .pdetail{overflow:visible}

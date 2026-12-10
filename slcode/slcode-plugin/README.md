@@ -4,9 +4,12 @@ slcode 에이전트 플러그인(`slcode-plugin.json` 형식)을 설치하고, �
 
 ```
 node dist/cli.js add <폴더|GitHub 주소> | update <이름> | remove <이름> [--cascade] | set <이름> <part>=on|off <옵션>=<값> … | list [--json]
+node dist/cli.js inspect <이름|폴더> [--json]
 node dist/cli.js export <이름> --to claude --to codex [--remove] [--json]
 node dist/cli.js --version
 ```
+
+`inspect` 는 설치한 플러그인(이름)이나 아직 설치하지 않은 폴더(/ 가 들어가거나 . 으로 시작하는 인자)를 받아 part 별로 든 것(skill·지시문·훅·명령·MCP·flow·서브에이전트·bin)과 오류·경고, 하네스별 빠지는 것을 보인다. 임시 폴더에 모든 part 를 켠 빌드를 만들어 검사하고 끝나면 지운다. 오류는 add 가 거부하거나 빌드가 빼는 것, 경고는 실리지만 고칠 것이다. 검사를 마치면 오류가 있어도 종료 코드는 0 이다. `--json` 에는 글 파일의 내용(파일당 64KB)도 든다. FLOW.yaml 은 slcode 로 부를 때(`slcode plugin inspect`)만 검사한다.
 
 쓰는 쪽이 `package.json` 과 `dist/` 를 넣어 간다(slcode zip, superlite-for-agents). 상태 폴더는 `--dir`, `$SLCODE_DIR`, `~/.local/state/slcode` 순이고 slcode 와 함께 쓴다. 판이 다른 사본이 같은 상태 폴더를 써도 되게 형식은 하위호환으로만 바꾼다. export 한 훅 명령은 상태 폴더의 `agent-plugins/bin/hook` 을 부르고, 이 파일은 사본이 돌 때 새 판의 node·`hookMain.js` 로 맞춰진다.
 

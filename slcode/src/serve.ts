@@ -31,7 +31,7 @@ import { EventLog } from './eventLog.js';
 import { cleanInspect, inspectUsage } from './inspectDb.js';
 import { providerMethod, PROVIDER_METHODS } from './providerMethods.js';
 import { profileMethod, PROFILE_METHODS } from './profileMethods.js';
-import { listPlugins, scriptWarnings } from 'slcode-plugin/agentPlugins';
+import { listPlugins } from 'slcode-plugin/agentPlugins';
 
 export const WEB_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'web');
 const TYPES: Record<string, string> = {
@@ -253,7 +253,7 @@ export function fileHandler(req: http.IncomingMessage, res: http.ServerResponse,
   return true;
 }
 
-export const PLUGIN_METHODS = ['plugins.list', 'plugins.check', 'plugins.set', 'plugins.export', 'plugins.add', 'plugins.update'] as const;
+export const PLUGIN_METHODS = ['plugins.list', 'plugins.inspect', 'plugins.set', 'plugins.add', 'plugins.update'] as const;
 /** 에이전트 플러그인 관리 화면의 요청 (ticket slcode-agent-plugin-ui) — 시작 화면만 쓴다: 웹은 startPage 의 api/, superlite 카드는 `slcode start-call`.
  *  대화 화면(serve)에는 두지 않는다 (ticket slcode-agent-plugin-export-action, 사용자 2026-11-01). 바꾸는 것은 `slcode plugin set·export` 를 자식으로 돌린다:
  *  같은 경로이고, 빌드·하네스 CLI(claude·codex)가 serve 의 중계를 멈추지 않게 */
@@ -261,19 +261,15 @@ export async function pluginMethod(dir: string, method: (typeof PLUGIN_METHODS)[
   const p = (params ?? {}) as { name?: unknown; set?: unknown; to?: unknown; remove?: unknown; source?: unknown };
   switch (method) {
     case 'plugins.list': return { plugins: listPlugins(dir, BUILTIN_DIR) };
-    case 'plugins.check': {
-      const row = listPlugins(dir).find((r) => r.name === p.name);
-      if (!row) throw new CoreError(ERR.badRequest, `no agent plugin ${p.name}`);
-      return { warnings: row.reports.claude ? await scriptWarnings(row.name, row.reports.claude.build, dir) : [] };
+    // 든 것과 오류·경고 (ticket plugin-inspect) — 임시 빌드·tsc 검사가 serve 의 중계를 멈추지 않게 자식으로
+    case 'plugins.inspect': {
+      if (typeof p.name !== 'string' || !p.name) throw new CoreError(ERR.badRequest, 'plugins.inspect {name: <installed name | absolute folder>}');
+      return JSON.parse((await pluginCli(dir, ['inspect', p.name, '--json'])).out);
     }
     case 'plugins.set': {
       if (typeof p.name !== 'string' || !Array.isArray(p.set) || !p.set.length || !p.set.every((a) => typeof a === 'string')) throw new CoreError(ERR.badRequest, 'plugins.set {name, set: ["<part>=on|off" | "<option>=<value>", ...]}');
       const r = await pluginCli(dir, ['set', p.name, ...p.set]);
       return { ...(JSON.parse(r.out) as object), warnings: r.err };
-    }
-    case 'plugins.export': {
-      if (typeof p.name !== 'string' || typeof p.to !== 'string') throw new CoreError(ERR.badRequest, 'plugins.export {name, to: claude|codex, remove?}');
-      return { results: JSON.parse((await pluginCli(dir, ['export', p.name, '--to', p.to, ...(p.remove === true ? ['--remove'] : []), '--json'])).out) };
     }
     // 창에서 추가·업데이트 (ticket slcode-plugin-manager-add) — 상대 경로는 서버가 뜬 폴더 기준이 되어 받지 않는다. ~ 는 홈으로
     case 'plugins.add': {

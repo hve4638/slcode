@@ -178,6 +178,9 @@ flow 절차 (세션 안의 에이전트가 친다 — Claude·Antigravity 세션
   plugin set <name> <part>=on|off <option>=<value> ...
                                  플러그인 기본 설정을 바꾼다 (필수 part 는 끌 수 없다)
   plugin list [--json]           설치한 플러그인, 호환 등급(full|partial)과 빠지는 것, part·옵션 값, 마지막 빌드 보고, export
+  plugin inspect <name|folder> [--json]
+                                 part 별로 든 것(skill·지시문·훅·명령·MCP·flow·서브에이전트·bin)과 오류·경고, 하네스별 빠지는 것.
+                                 / 가 들어가거나 . 으로 시작하면 설치하지 않은 폴더. --json 에는 파일 내용도 든다
   plugin export <name> --to claude|codex ... [--remove] [--json]
                                  터미널에서 직접 띄우는 claude·codex 에 플러그인 기본 설정의 빌드를 등록한다(마켓플레이스 slcode).
                                  바꾼 설정·새 판은 다시 export 하지 않아도 반영된다 — 열린 claude 는 /reload-plugins, codex 는 새 세션부터.
@@ -198,7 +201,7 @@ flow 절차 (세션 안의 에이전트가 친다 — Claude·Antigravity 세션
   profile rename <old> <new>     이름을 바꾼다 — 옛 이름(그 이름의 세션·--profile)은 새 이름으로 이어진다
   profile list [--json]
   start-page [folder] [--json]   superlite 카드의 시작 화면 html, --json 이면 그 목록 (플러그인이 쓴다)
-  start-call <method> [<json>]   superlite 카드 시작 화면의 요청 (plugins.list|check|set|export|add|update, prompt.list|create|remove|get|fetch|save [--cwd F], profile.list|add|set|remove|rename, provider.list|save|remove|models|keySave|keyRemove, 플러그인이 쓴다)
+  start-call <method> [<json>]   superlite 카드 시작 화면의 요청 (plugins.list|inspect|set|add|update, prompt.list|create|remove|get|fetch|save [--cwd F], profile.list|add|set|remove|rename, provider.list|save|remove|models|keySave|keyRemove, 플러그인이 쓴다)
   discard <s>                    시작 화면에서 연 빈 세션(첫 메시지 전)을 닫고 지운다 — 카드의 '시작 화면으로' (플러그인이 쓴다, new --from-start 로 연 세션)
 공통: --dir D (SLCODE_DIR 대체), --help, --version [--json] (--json 이면 {"version","build"} — build 는 dist/cli.js 의 mtime)
 env SLCODE_ISOLATE=1: superlite 터미널 안이어도 밖처럼 — 카드를 열지 않는다 (new·resume·continue·import·slcode·team new), --stdio 는 물려받은 서비스 웹 소켓(SUPERLITE_SERVICE_WEB)을 열지 않는다. 시험·데모용, 하위 프로세스에도 넘어간다`;
@@ -1220,7 +1223,7 @@ try {
       break;
     }
     // ---- 에이전트 플러그인 (ticket slcode-agent-plugin)
-    case 'plugin': { const [sub, ...args] = rest; const { pluginCommand } = await import('slcode-plugin/cli'); await pluginCommand(sub, args, flags, P.dir, usage, 'slcode', BUILTIN_DIR); break; } // slcode-plugin 과 같은 명령 (ticket slcode-plugin-split)
+    case 'plugin': { const [sub, ...args] = rest; const [{ pluginCommand }, { parseFlow }] = await Promise.all([import('slcode-plugin/cli'), import('./flowDef.js')]); await pluginCommand(sub, args, flags, P.dir, usage, 'slcode', BUILTIN_DIR, (text, file) => { parseFlow(text, file); }); break; } // slcode-plugin 과 같은 명령 (ticket slcode-plugin-split)
     case 'hook': { process.exitCode = await (await import('slcode-plugin/hookMain')).main(rest); break; } // export 한 hooks.json 은 상태 폴더의 런처로 hookMain.js 를 바로 부른다 (빨리 뜨게)
     // ---- 세션 시작 프로필 (ticket slcode-session-profile)
     case 'profile': {

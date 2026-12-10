@@ -41,21 +41,24 @@ export async function startList(dir: string, cwd: string): Promise<StartList> {
 
 /** 프로필 창이 쓰는 세션 구성 창과 그 모듈 (ticket slcode-profile-builtin-revamp 할 것 3) — inline 이면 이 차례로 한 모듈에 이어 붙인다: 서로 부르는 import 줄과 export 를 떼면 한 스코프의 이름이 된다(겹치는 이름이 없어야 한다) */
 const PREVIEW_FILES = ['origin.js', 'translate.js', 'settings.js', 'preview.js'];
+/** 에이전트 플러그인 창과 그 모듈 (ticket plugin-inspect — 든 것의 스킬 문서를 채팅의 스킬 미리보기와 같은 skilldoc.js 로 그린다). inline 이면 PREVIEW_FILES 처럼 이어 붙인다 */
+const PLUGIN_FILES = ['markdown.js', 'skilldoc.js', 'plugins.js'];
 const attr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 /** start.html 에 테마·입구(data-start: web|card)·폴더를 넣는다. inline 이면 style.css·plugins.js·prompt.js·profiles.js·start.js 를 넣어 주소 없이 돈다 (카드 문서, 옛 플러그인은 iframe srcdoc).
- *  세 모듈은 import 가 닿지 않아 export 를 떼고 globalThis.slcodePlugins·slcodePrompt·slcodeProfiles 로 건넨다 — start.js 가 그것을 먼저 본다. 세션 구성 창(PREVIEW_FILES)은 이어 붙여 globalThis.slcodePreview 로 */
+ *  세 모듈은 import 가 닿지 않아 export 를 떼고 globalThis.slcodePlugins·slcodePrompt·slcodeProfiles 로 건넨다 — start.js 가 그것을 먼저 본다. 플러그인 창(PLUGIN_FILES)·세션 구성 창(PREVIEW_FILES)은 그 모듈들과 이어 붙여 globalThis.slcodePlugins·slcodePreview 로 */
 export function startPageHtml(dir: string, kind: SettingsKind, cwd: string | null, inline: boolean): string {
   const read = (f: string) => fs.readFileSync(path.join(WEB_DIR, f), 'utf8');
+  const joined = (files: string[]) => files.map((f) => read(f).replace(/^import [^;]*from '\.\/[a-z]+\.js';$/gm, '').replace(/^export /gm, '')).join('\n');
   let html = withPageAttrs(read('start.html'), dir, kind).replace('<html lang="ko"', `<html lang="ko" data-start="${inline ? 'card' : 'web'}"${cwd ? ` data-cwd="${attr(cwd)}"` : ''}`);
   if (inline) {
     // 스크립트 안의 </script 는 html 을 끊는다 — 모듈 글에는 없지만 막아 둔다
     html = html.replace('<link rel="stylesheet" href="./style.css">', () => `<style>${read('style.css')}</style>`)
       .replace('<script type="module" src="./start.js"></script>', () => [
-        `${read('plugins.js').replace('export function pluginsPanel', 'function pluginsPanel')}\nglobalThis.slcodePlugins = { pluginsPanel };`,
+        `${joined(PLUGIN_FILES)}\nglobalThis.slcodePlugins = { pluginsPanel };`,
         `${read('prompt.js').replace('export function promptPanel', 'function promptPanel')}\nglobalThis.slcodePrompt = { promptPanel };`,
         `${read('profiles.js').replace('export function profilesPanel', 'function profilesPanel')}\nglobalThis.slcodeProfiles = { profilesPanel };`,
         `${read('providers.js').replace('export function providersPanel', 'function providersPanel')}\nglobalThis.slcodeProviders = { providersPanel };`,
-        `${PREVIEW_FILES.map((f) => read(f).replace(/^import [^;]*from '\.\/[a-z]+\.js';$/gm, '').replace(/^export /gm, '')).join('\n')}\nglobalThis.slcodePreview = { previewDialog, h };`, read('start.js'),
+        `${joined(PREVIEW_FILES)}\nglobalThis.slcodePreview = { previewDialog, h };`, read('start.js'),
       ].map((js) => `<script type="module">${js.replace(/<\/script/gi, '<\\/script')}</script>`).join('\n'));
   }
   return html;
@@ -77,7 +80,7 @@ export function startServer(dir: string, cwd: string): { server: http.Server; ch
       if (url.startsWith('/s/')) { res.writeHead(302, { location: '/', connection: 'close' }); res.end(); return; } // 세션 주소를 연 탭이 시작 화면으로 돌아왔다 (ticket slcode-web-session-url)
       if (url === '/' || url === '/index.html') { send(200, 'text/html; charset=utf-8', startPageHtml(dir, 'web', cwd, false)); return; }
       const f = url.slice(1);
-      if (f === 'style.css' || f === 'start.js' || f === 'plugins.js' || f === 'prompt.js' || f === 'profiles.js' || f === 'providers.js' || PREVIEW_FILES.includes(f)) { send(200, f.endsWith('.css') ? 'text/css' : 'text/javascript', fs.readFileSync(path.join(WEB_DIR, f), 'utf8')); return; }
+      if (f === 'style.css' || f === 'start.js' || f === 'prompt.js' || f === 'profiles.js' || f === 'providers.js' || PLUGIN_FILES.includes(f) || PREVIEW_FILES.includes(f)) { send(200, f.endsWith('.css') ? 'text/css' : 'text/javascript', fs.readFileSync(path.join(WEB_DIR, f), 'utf8')); return; }
       send(404, 'text/plain', 'not found'); return;
     }
     if (req.method !== 'POST' || !url.startsWith('/api/')) { send(404, 'text/plain', 'not found'); return; }
