@@ -74,6 +74,8 @@ test('웹 세션 전환: 페이지를 새로 읽지 않고 바뀌고, 숨은 화
   await owner.request('core.own', { pid: process.pid, follows: true });
   // 꺼진 팀원 — 세션 알약은 세지 않고 목록 맨 아래 한 줄로 접어 둔다 (ticket session-pill-closed)
   EventLog.create(corePaths(dir).sessionsDir, { id: 'offkid01', vendor: 'claude', cwd: work, title: 'gone', createdAt: 2, permissionMode: 'default', raw: false, parent: { id: h.session.id, kind: 'child' } }).close();
+  // 켜진 팀원의 꺼진 팀원(손자) — 메인의 알약은 세지 않고, 팀원 줄의 › 로 펼쳐야 보인다. 팀원 화면의 목록은 자기 아래만 (ticket session-pill-own-subtree)
+  EventLog.create(corePaths(dir).sessionsDir, { id: 'grand001', vendor: 'claude', cwd: work, title: 'grand', createdAt: 3, permissionMode: 'default', raw: false, parent: { id: kid.id, kind: 'child' } }).close();
   try {
     // 화면이 보낸 프레임을 연결 주소와 함께 남긴다 — 숨은 화면의 활동 신호를 보려고
     await b.send('Page.addScriptToEvaluateOnNewDocument', { source: `window.__sent = []; { const s = WebSocket.prototype.send; WebSocket.prototype.send = function (d) { window.__sent.push([this.url, String(d)]); return s.call(this, d); }; }` });
@@ -97,6 +99,15 @@ test('웹 세션 전환: 페이지를 새로 읽지 않고 바뀌고, 숨은 화
     await b.ev(`${visible}.querySelector('.fam-chip').click()`);
     await b.ev(`${visible}.querySelector('.fam-chip').click()`);
     assert.deepEqual(await b.ev(rows), ['main지금 세션', 'kid'], '다시 열면 접혀 있다');
+    // 손자는 팀원 줄의 › 로 — 그 깊이의 꺼진 세션도 한 줄로 접혀 있다
+    const mores = `[...${visible}.querySelectorAll('.wk .pop .more')].map((m) => m.textContent)`;
+    assert.equal(await b.ev(`${visible}.querySelectorAll('.wk .pop .subfold').length`), 1, '아래가 있는 줄만 › 가 있다');
+    await b.ev(`${visible}.querySelector('.wk .pop .subfold').click()`);
+    assert.deepEqual(await b.ev(mores), ['›꺼진 세션 1개', '›꺼진 세션 1개']);
+    await b.ev(`${visible}.querySelector('.wk .pop .more.sub').click()`);
+    assert.deepEqual(await b.ev(rows), ['main지금 세션', 'kid', 'grand'], '펼친 팀원 아래의 꺼진 세션');
+    assert.equal(await b.ev(`location.pathname`), `/s/${h.session.id}`, '› 는 그 세션으로 가지 않는다');
+    assert.equal(await b.ev(`${visible}.querySelector('.fam-chip').textContent`), '세션 2 ▾', '손자는 세지 않는다');
     // 같은 탭 이동 — 같은 문서, 주소가 바뀌고, 입력창에 포커스
     await b.ev(`[...${visible}.querySelectorAll('.wk .pop a.r')].find((a) => a.textContent.includes('kid')).click()`);
     await b.until(titleIs('kid'), '자손 화면');
@@ -104,6 +115,13 @@ test('웹 세션 전환: 페이지를 새로 읽지 않고 바뀌고, 숨은 화
     assert.equal(await b.ev(`window.__sameDocument`), true, '페이지를 새로 읽지 않는다');
     assert.equal(await b.ev(`document.title`), 'kid');
     assert.equal(await b.ev(`document.activeElement === ${visible}.querySelector('textarea')`), true, '보이는 화면의 입력창으로');
+    // 팀원 화면: 부모는 '< 부모' 알약, 목록은 자기와 그 아래만
+    await b.until(`${visible}.querySelector('.fam-chip')?.textContent === '세션 1 ▾'`, '팀원 화면의 세션 알약');
+    assert.equal(await b.ev(`${visible}.querySelector('.wk .pl.back').textContent`), 'main');
+    await b.ev(`${visible}.querySelector('.fam-chip').click()`);
+    assert.deepEqual(await b.ev(rows), ['kid지금 세션']);
+    assert.deepEqual(await b.ev(mores), ['›꺼진 세션 1개']);
+    await b.ev(`${visible}.querySelector('.fam-chip').click()`);
     // 뒤로 가기
     await b.ev(`history.back()`);
     await b.until(titleIs('main'), '뒤로 가기');
@@ -162,11 +180,9 @@ test('웹 복제 (ticket slcode-session-fork): 응답 아래 복제 버튼은 �
     await b.until(shown('A (forked)', 1), '첫 응답까지 복제한 화면');
     const f1 = forks().find((m) => m.title === 'A (forked)')!;
     assert.equal(await b.ev(`location.pathname`), `/s/${f1.id}`);
-    await b.until(`${visible}.querySelector('.fam-chip')?.textContent === '세션 2 ▾'`, '세션 알약');
-    await b.ev(`${visible}.querySelector('.fam-chip').click()`);
-    // 지금 세션이 맨 위, 다른 세션은 이름과 종류 (ticket slcode-sidebar-revamp)
-    assert.deepEqual(await b.ev(`[...${visible}.querySelectorAll('.wk .pop .r')].map((r) => [r.querySelector('.t').textContent, r.matches('a') ? r.querySelector('.s').textContent : ''])`), [['A (forked)지금 세션', ''], ['A', '메인']]);
-    await b.ev(`${visible}.querySelector('.fam-chip').click()`);
+    // 복제본 아래엔 세션이 없어 세션 알약이 없고, 원본으로는 '< 원본' 알약 (ticket session-pill-own-subtree)
+    await b.until(`${visible}.querySelector('.wk .pl.back')?.textContent === 'A'`, '원본 알약');
+    assert.equal(await b.ev(`!${visible}.querySelector('.fam-chip')`), true, '아래 세션이 없으면 세션 알약이 없다');
     // 복제 지점 표지 — forked from 원본 이름 (원본 id), id 를 누르면 원본 화면으로
     await b.until(`${visible}.querySelector('.notice')?.textContent === 'forked from A (wsrc0001)'`, '복제 표지');
     await b.ev(`${visible}.querySelector('.notice a.fork-src').click()`);

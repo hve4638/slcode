@@ -2088,13 +2088,17 @@ export function mountAgentFront(root, transport, opts = {}) {
   }
 
   // ---- 입력창 위 알약 (ticket slcode-sidebar-revamp, 사용자 2026-11-25 — Paseo 의 "● 4 working" 을 참고한 후보 C).
-  // "세션 N ▾" 은 늘 보이고 누르면 이 화면이 갈 수 있는 세션 목록(전엔 헤더의 가족 메뉴), 작업 중인 팀원이 있으면 점이 파랗게 맥동한다. "N 실행 중" 은 벤더 서브에이전트(tasks)·background 가 있을 때만이고
+  // 아이콘은 세션 알약이 로봇, 실행 중 알약이 >_ (ticket pill-icons-distinct, 사용자 2026-12-11 후보 B — 둘 다 동그라미라 구분되지 않았다).
+  // "세션 N ▾" 은 아래 세션이 있으면 보이고 누르면 지금 세션 아래의 목록(전엔 헤더의 가족 메뉴), 작업 중인 팀원이 있으면 로봇이 파래지고 눈이 깜박인다. "N 실행 중" 은 벤더 서브에이전트(tasks)·background 가 있을 때만이고
   // 누르면 에이전트와 background 를 나눈 목록. 팀원 세션은 세지 않는다 — '세션 N' 목록에서 본다 (ticket slcode-small-fixes-1204-2, 사용자 2026-12-04). 목록은 알약 위로 열리고, 행 아이콘은 벤더 로고 + 오른쪽 아래 상태 점. 사이드바가 열려 있어도 보인다
   const workingKids = () => kids.filter((k) => k.state && k.state !== 'idle' && k.state !== 'exited');
   const goTask = (card) => { closePop(); card.open = true; const run = card.parentElement?.closest('.tool.run'); if (run) run.open = true; card.scrollIntoView({ block: 'center' }); };
   let popOpen = null; // 'fam' | 'run' | null
-  // 세션 목록의 꺼진 세션은 맨 아래 한 줄로 접어 두고, 그 줄을 누르면 펼친다. 목록을 닫으면 다시 접힌다 (ticket session-pill-closed, 사용자 2026-12-05 후보 A)
-  let famMore = false, famMoreJump = false;
+  // 세션 목록은 지금 세션과 그 아래만, 처음엔 바로 아래 자식만 보인다. 자식이 있는 줄은 왼쪽 › 로 그 아래를 펼친다 (ticket session-pill-own-subtree, 사용자 2026-12-11 후보 1).
+  // 꺼진 세션은 깊이마다 맨 아래 한 줄로 접어 두고, 그 줄을 누르면 펼친다 (ticket session-pill-closed, 사용자 2026-12-05 후보 A). 목록을 닫으면 모두 다시 접힌다.
+  // famOpen 은 아래를 펼친 세션, famMore 는 꺼진 세션 줄을 펼친 세션(그 줄의 부모)의 id
+  const famOpen = new Set(), famMore = new Set();
+  let famMoreJump = null;
   const closePop = () => { if (popOpen) { popOpen = null; paintWk(); } };
   // 목록과 알약 밖을 누르면 닫는다 — 알약 줄의 빈 곳·출력 창도 바깥 (사용자 2026-11-26). 알약은 제 click 으로 여닫는다
   el.addEventListener('pointerdown', (e) => { const k = e.target.closest?.('.pop, .pl'); if (popOpen && k?.parentNode !== wk && !flowBtn.contains(e.target)) closePop(); });
@@ -2106,7 +2110,8 @@ export function mountAgentFront(root, transport, opts = {}) {
   const popRow = (tag, attrs, icn, title, sub, ...acts) => h(tag, { ...attrs, class: `r${attrs.class ? ` ${attrs.class}` : ''}` }, h('span', { class: 'ic' }, icn), h('span', { class: 't' }, title), h('span', { class: 's' }, sub), acts.length ? h('span', { class: 'act' }, ...acts) : null);
   const KIND = { child: '팀원', fork: '복제', pair: '짝' };
   const KID_STATE = { running: ['work', '작업 중'], requires_action: ['pend', '승인 대기'], starting: ['work', '시작 중'], idle: ['idle', '대기'] };
-  function famRow(s) {
+  /** depth 는 지금 세션 아래 몇 단계인가(0 이 바로 아래), open 은 아래 세션이 있으면 펼쳤는가(없으면 null — › 를 두지 않는다) */
+  function famRow(s, depth = 0, open = null) {
     const me = s.id === current, kid = kids.find((k) => k.id === s.id);
     const kind = s.id === family?.main ? '메인' : KIND[s.parent?.kind] ?? '';
     if (me) {
@@ -2115,8 +2120,15 @@ export function mountAgentFront(root, transport, opts = {}) {
       return popRow('div', { class: 'cur' }, vic(vendorOf(s)), [famName(s), h('span', { class: 'tag' }, '지금 세션')], sub);
     }
     const [st, label] = !s.live ? ['off', '꺼짐'] : kid?.pending.length ? ['pend', '승인 대기'] : kid ? KID_STATE[kid.state] ?? ['idle', ''] : [null, ''];
-    return famGo(s, `r${s.live ? '' : ' off'}`, h('span', { class: 'ic' }, vic(vendorOf(s), st)), h('span', { class: 't' }, famName(s)),
+    const fold = open === null ? null : h('button', { class: `subfold${open ? ' open' : ''}`, title: open ? '접기' : '아래 세션 펼치기', 'aria-expanded': String(open), onclick: (e) => {
+      e.preventDefault(); e.stopPropagation(); // 줄(링크)은 그 세션으로 간다 — 단추는 펼치기만
+      if (open) famOpen.delete(s.id); else { famOpen.add(s.id); opts.preload?.(family.sessions.filter((x) => x.parent?.id === s.id && x.live).map((x) => x.id)); }
+      paintWk();
+    } }, icon('chevron'));
+    const a = famGo(s, `r${s.live ? '' : ' off'}`, fold, h('span', { class: 'ic' }, vic(vendorOf(s), st)), h('span', { class: 't' }, famName(s)),
       h('span', { class: 's' }, [kind, st === 'pend' ? h('span', { class: 'warn' }, label) : label].filter(Boolean).flatMap((x, i) => (i ? [' · ', x] : [x]))));
+    if (depth) a.style.setProperty('--d', depth);
+    return a;
   }
   const taskRow = ({ card, ev }) => {
     const u = ev.usage;
@@ -2140,49 +2152,68 @@ export function mountAgentFront(root, transport, opts = {}) {
     const tick = popOpen === 'run' && (bg.length || shells.length);
     if (tick && !bgTick) bgTick = setInterval(() => rpc('session.bgList', { id: current }).then((r) => paintBg(r.tasks, true), () => {}), 2000); else if (!tick && bgTick) { clearInterval(bgTick); bgTick = null; }
     const sessions = family?.sessions.length ? family.sessions : current ? [{ id: current, title: info?.title ?? null, parent: null, live: true }] : [];
-    // 혼자(관련 세션이 이 세션 하나)면 세션 알약을 두지 않는다 (사용자 2026-11-26)
-    const alone = sessions.length <= 1;
+    // 목록은 지금 세션 아래만 — 가족 목록(serve.sessions)은 부모·형제도 싣는다: '< 부모' 알약·forked from 표지의 이름과 flow 의 팀원 행이 쓴다 (ticket session-pill-own-subtree)
+    const under = (id) => sessions.filter((s) => s.parent?.id === id);
+    const mine = under(current);
+    // 아래 세션이 없으면 세션 알약을 두지 않는다 (사용자 2026-11-26 — 혼자면 없다)
+    const alone = !mine.length;
     if (popOpen === 'fam' && alone) popOpen = null;
-    if (popOpen !== 'fam') famMore = false;
-    // 알약 숫자는 지금 세션과 살아 있는 세션만 센다. 살아 있는 것이 지금 세션 하나여도 꺼진 세션이 있으면 알약은 남는다 (ticket session-pill-closed)
-    const others = sessions.filter((s) => s.id !== current), offs = others.filter((s) => !s.live);
-    const liveN = sessions.filter((s) => s.live || s.id === current).length;
+    if (popOpen !== 'fam') { famOpen.clear(); famMore.clear(); }
+    // 알약 숫자는 지금 세션과 바로 아래의 살아 있는 세션만 센다 — 손자부터는 세지 않는다. 살아 있는 것이 지금 세션 하나여도 꺼진 자식이 있으면 알약은 남는다 (ticket session-pill-closed)
+    const liveN = 1 + mine.filter((s) => s.live).length;
     const fv = flowLive();
     if (popOpen === 'flow' && !fv) popOpen = null;
     const toggle = (key) => {
       popOpen = popOpen === key ? null : key;
-      if (popOpen === 'fam') opts.preload?.(sessions.filter((x) => x.live && x.id !== current).map((x) => x.id));
+      if (popOpen === 'fam') opts.preload?.(mine.filter((x) => x.live).map((x) => x.id));
       paintWk();
     };
     const pill = (key, cls, ...kids) => h('button', { class: `pl ${cls}${popOpen === key ? ' open' : ''}`, onclick: () => toggle(key) }, ...kids);
     let pop = null, moreRow = null;
     if (popOpen === 'fam') {
-      moreRow = offs.length ? h('div', { class: `more${famMore ? ' open' : ''}`, onclick: () => { famMore = !famMore; famMoreJump = famMore; paintWk(); } }, h('span', { class: 'chev' }, '›'), `꺼진 세션 ${offs.length}개`) : null;
-      pop = [famRow(sessions.find((s) => s.id === current) ?? { id: current, title: info?.title, live: true }), ...others.filter((s) => s.live).map(famRow), moreRow, ...(famMore ? offs.map(famRow) : [])];
+      pop = [famRow(sessions.find((s) => s.id === current) ?? { id: current, title: info?.title, live: true })];
+      // 한 깊이: 살아 있는 세션, 그 아래 꺼진 세션 줄. 펼친 세션은 바로 아래에 그 아래 깊이를 잇는다
+      const level = (id, depth) => {
+        const ks = under(id), offs = ks.filter((s) => !s.live);
+        for (const s of ks.filter((s) => s.live)) branch(s, depth);
+        if (!offs.length) return;
+        const open = famMore.has(id);
+        const row = h('div', { class: `more${depth ? ' sub' : ''}${open ? ' open' : ''}`, onclick: () => { if (open) famMore.delete(id); else { famMore.add(id); famMoreJump = id; } paintWk(); } }, h('span', { class: 'chev' }, '›'), `꺼진 세션 ${offs.length}개`);
+        if (depth) row.style.setProperty('--d', depth);
+        if (famMoreJump === id) moreRow = row;
+        pop.push(row);
+        if (open) for (const s of offs) branch(s, depth);
+      };
+      const branch = (s, depth) => {
+        const has = under(s.id).length > 0, open = has && famOpen.has(s.id);
+        pop.push(famRow(s, depth, has ? open : null));
+        if (open) level(s.id, depth + 1);
+      };
+      level(current, 0);
     }
     else if (popOpen === 'run') {
       const agents = agentTasks.map(taskRow);
       const back = [...shells.map(shellRow), ...bg.map(bgRow)];
       pop = [agents.length ? h('div', { class: 'gh' }, `에이전트 ${agents.length}`) : null, ...agents, back.length ? h('div', { class: 'gh' }, `background ${back.length}`) : null, ...back];
     } else if (popOpen === 'flow') pop = flowPop(fv, sessions);
-    // 팀원(자식) 세션은 맨 앞에 부모로 돌아가는 알약 (사용자 2026-11-25, Paseo 처럼). 복제본은 피드의 forked from 표지가 원본으로 간다
+    // 팀원(자식) 세션은 맨 앞에 부모로 돌아가는 알약 (사용자 2026-11-25, Paseo 처럼). 복제본도 원본으로 (ticket session-pill-own-subtree, 사용자 2026-12-11 — 목록에 원본이 없어졌다)
     // 열지 못한 꺼진 팀원 화면(refuseSession)은 info 가 없다 — 관련 세션 목록의 parent 로
     const par = info?.parent ?? family?.sessions.find((x) => x.id === (current ?? refused))?.parent;
-    const up = par?.kind === 'child' ? sessions.find((x) => x.id === par.id) ?? { id: par.id, title: null } : null;
+    const up = par?.kind === 'child' || par?.kind === 'fork' ? sessions.find((x) => x.id === par.id) ?? { id: par.id, title: null } : null;
     // 출력 창은 떼지 않는다 — 다시 붙이면 스크롤이 맨 위로 간다. 열린 목록은 다시 그려도 스크롤 자리를 지킨다 (펼친 꺼진 세션을 보는 동안 맨 위로 튀지 않게)
     const oldPop = wk.querySelector(':scope > .pop'), keepTop = oldPop?._key === popOpen ? oldPop.scrollTop : 0;
     for (const c of [...wk.children]) if (c !== term.el) c.remove();
-    const popEl = pop ? h('div', { class: `pop${popOpen === 'flow' ? ' fpop' : ''}` }, ...pop) : null;
+    const popEl = pop ? h('div', { class: `pop${popOpen === 'flow' ? ' fpop' : ''}${popOpen === 'fam' && mine.some((s) => under(s.id).length) ? ' tree' : ''}` }, ...pop) : null;
     wk.prepend(...[
       up ? famGo(up, 'pl back', icon('chevron'), h('span', { class: 'nm' }, famName(up))) : null,
-      alone ? null : pill('fam', `${mates.length ? 'busy' : 'calm'} fam-chip`, h('span', { class: 'rd' }), `세션 ${liveN} ▾`),
-      n ? pill('run', 'busy', h('span', { class: 'rd' }), `${n} 실행 중`) : null,
+      alone ? null : pill('fam', `${mates.length ? 'busy' : 'calm'} fam-chip`, icon('bot'), `세션 ${liveN} ▾`),
+      n ? pill('run', 'busy run-chip', icon('term'), `${n} 실행 중`) : null,
       popEl].filter(Boolean));
     if (popEl) {
       popEl._key = popOpen; popEl.scrollTop = keepTop;
-      if (famMoreJump && moreRow) popEl.scrollTop = moreRow.offsetTop - 5; // 막 펼쳤으면 접힌 줄을 목록 위쪽으로 올려 펼친 세션이 보이게
+      if (moreRow) popEl.scrollTop = moreRow.offsetTop - 5; // 막 펼쳤으면 접힌 줄을 목록 위쪽으로 올려 펼친 세션이 보이게
     }
-    famMoreJump = false;
+    famMoreJump = null;
     if (!term.el.parentNode) wk.append(term.el);
     flowBtn.hidden = !fv;
     flowBtn.className = `ghost flowb${fv?.state === 'running' ? ' busy' : fv?.state === 'blocked' ? ' blk' : ''}${popOpen === 'flow' ? ' open' : ''}`;
