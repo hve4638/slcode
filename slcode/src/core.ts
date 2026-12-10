@@ -26,7 +26,7 @@ import { CLAUDE_PREFIX, peerDir, peerName, startPeer } from './claudePeer.js';
 import { ANSWERED, Children, teamOf, teamOptionsError } from './children.js';
 import { familyPrompt, SLCODE_PROMPT } from './prompt.js';
 import { listAgents, modelVendor } from './teamAgents.js';
-import { FLOW_TOOL_NAMES, TEAM_TOOL_NAMES, slcodeMcp, slcodeToolDocs } from './teamTools.js';
+import { FLOW_TOOL_NAMES, PAIR_TOOL_NAME, TEAM_TOOL_NAMES, slcodeMcp, slcodeToolDocs } from './teamTools.js';
 import { enterText, Flow, FLOW_DIR, flowText, startVars, type Prepared } from './flow.js';
 import { listFlows, type FlowPlugin } from './flowDef.js';
 import { Background, BG_DIR, BG_STOP_TOOL, endText } from './background.js';
@@ -448,12 +448,12 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   // worktree 의 가른 브랜치 (git config slcodeparent) — 지시문의 사실 (ticket slcode-team-worktree-self)
   const wtNow = logFile.meta.worktree, wtParent = wtNow && !wtNow.removedAt ? parentBranch(wtNow) : null;
   // 팀 지시 — Codex 는 팀원 도구가 없다 (tools false). ACP 세션은 stdio MCP 서버(mcpMain)로 같은 도구를 받는다
-  const familyFull = familyPrompt({ team: canTeam, leader: parentId, options: team(), tools: !codex && canTeam && uo.tools, agent: logFile.meta.agent, pair: logFile.meta.parent?.kind === 'pair' ? logFile.meta.parent.id : null, agents: canTeam ? listAgents(cwd, P.dir) : [], flows: listFlows(cwd, P.dir, flowPlugins()).filter((f) => !f.hidden && !f.error), worktree: logFile.meta.worktree, parentBranch: wtParent, ...(acp ? { subagentTool: 'mcp_slcode_Subagent' } : {}) });
+  const familyFull = familyPrompt({ team: canTeam, leader: parentId, options: team(), tools: !codex && canTeam && uo.tools, agent: logFile.meta.agent, pair: logFile.meta.parent?.kind === 'pair' ? logFile.meta.parent.id : null, pairTool: !codex && uo.tools ? (acp ? 'slcode MCP server' : PAIR_TOOL_NAME) : null, agents: canTeam ? listAgents(cwd, P.dir) : [], flows: listFlows(cwd, P.dir, flowPlugins()).filter((f) => !f.hidden && !f.error), worktree: logFile.meta.worktree, parentBranch: wtParent, ...(acp ? { subagentTool: 'mcp_slcode_Subagent' } : {}) });
   const family = dropSections(familyFull, uo.sections);
-  // ACP 세션의 slcode 도구 — 에이전트가 이 판의 dist/mcpMain.js 를 stdio MCP 서버로 띄운다. 도구 이름은 mcp_slcode_<도구> (agy 1.5.16 실측).
-  // Claude 가 묻지 않는 것(팀원 도구·BackgroundStop·flow 도구)은 모드와 상관없이 허락한다 — BackgroundRun 은 Bash 처럼 모드대로
+  // ACP 세션의 slcode 도구 — 에이전트가 이 판의 dist/mcpMain.js 를 stdio MCP 서버로 띄운다. 모델이 보는 도구 이름은 mcp_slcode_<도구>(agy 1.5.16) 또는 call_mcp_tool 의 ServerName·ToolName(1.5.28) — 자동 허락은 acp.acpTool 이 맞춘 mcp:slcode/<도구> 로 비교한다.
+  // Claude 가 묻지 않는 것(팀원 도구·BackgroundStop·flow 도구·ReadPair)은 모드와 상관없이 허락한다 — BackgroundRun 은 Bash 처럼 모드대로
   // slcode.tools 를 끈 세션(bare)은 slcode MCP 서버를 싣지 않는다 — 팀 지시는 CLI 꼴 (ticket slcode-profile-builtin-revamp, 사용자 2026-12-04)
-  const acpAllow = [...(canTeam ? TEAM_TOOL_NAMES : []), BG_STOP_TOOL, ...FLOW_TOOL_NAMES].map((n) => n.replace(/^mcp__slcode__/, 'mcp_slcode_'));
+  const acpAllow = [...(canTeam ? TEAM_TOOL_NAMES : []), BG_STOP_TOOL, ...FLOW_TOOL_NAMES, PAIR_TOOL_NAME].map((n) => n.replace(/^mcp__slcode__/, 'mcp:slcode/')); // acp.acpTool 의 이름 꼴
   const session: AgentSession = acp
     ? new AcpSession({ log: logFile, vendor: acp, env, permissionMode: opts.permissionMode ?? logFile.meta.permissionMode, raw: opts.raw, family, slcode: slcodeText, autoAllow: acpAllow,
       mcpServers: !uo.tools ? [] : [{ name: 'slcode', command: process.execPath, args: [path.join(PKG, 'dist', 'mcpMain.js'), JSON.stringify({ cli: path.join(PKG, 'dist', 'cli.js'), cwd, team: canTeam })],
@@ -468,7 +468,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       // background 도구는 모든 Claude 세션에 — BackgroundRun 은 Bash 처럼 권한 모드대로 승인을 묻고 (ticket slcode-background-run-tool, 사용자 2026-11-23),
       // BackgroundStop 은 이 세션이 띄운 작업만 멈추므로 묻지 않는다
       ...(uo.tools ? { mcpServers: () => ({ slcode: slcodeMcp({ cli: path.join(PKG, 'dist', 'cli.js'), env, cwd }, canTeam) }),
-      allowedTools: [...(canTeam ? TEAM_TOOL_NAMES : []), BG_STOP_TOOL, ...FLOW_TOOL_NAMES] } : {}),
+      allowedTools: [...(canTeam ? TEAM_TOOL_NAMES : []), BG_STOP_TOOL, ...FLOW_TOOL_NAMES, PAIR_TOOL_NAME] } : {}),
       ...(parentId && team()?.endWithAnswer ? { noAsk: true } : {}),
     });
   // 연 표지를 열 때의 훅 기록보다 먼저 — 화면은 이것을 만나면 마지막 턴 뒤의 앞선 열 때 알림(바꾸기 전 프로필·벤더의 것 등)을 지운다

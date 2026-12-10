@@ -16,24 +16,10 @@ import { escGate, inputHistory } from './inputkeys.js';
 import { rewindPicker } from './rewind.js';
 import { translateButton } from './translate.js';
 import { providersPanel } from './providers.js';
-import { failLabel, toolIcon, toolLabel, toolName, toolView } from './tools.js';
+import { failLabel, toolArg, toolIcon, toolLabel, toolName, toolView } from './tools.js';
 
 export const STATE_LABEL = { starting: '시작 중', idle: '대기', running: '실행 중', requires_action: '응답 필요', exited: '종료', disconnected: '연결 끊김' };
-const short = (s, n = 120) => { s = String(s ?? ''); return s.length > n ? s.slice(0, n) + '…' : s; };
 const fmtTok = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(n % 1e6 ? 1 : 0)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
-
-/** 도구 입력 한 줄 요약 — Bash 는 명령, 파일 도구는 경로, WebSearch 는 검색어, WebFetch 는 주소. 아는 키가 없으면 첫 키 */
-// 키 순서가 우선순위다: Grep·Glob 은 path 보다 pattern, WebSearch 입력의 첫 키 mode 는 넘긴다 (ticket slcode-tool-preview-query)
-const ARG_KEYS = ['command', 'file_path', 'notebook_path', 'pattern', 'path', 'query', 'url', 'description'];
-function toolArg(name, input) {
-  if (!input || typeof input !== 'object') return '';
-  for (const k of ARG_KEYS) if (input[k] && typeof input[k] === 'string') return input[k];
-  if (Array.isArray(input.questions)) return input.questions.map((q) => q?.question).filter(Boolean).join(' · ');
-  if (Array.isArray(input.changes)) return input.changes.map((c) => c?.path).filter(Boolean).join(' · '); // Codex 파일 변경(codex.ts toolOf)
-  if (Array.isArray(input.todos)) { const cur = input.todos.find((d) => d?.status === 'in_progress'); return [`${input.todos.filter((d) => d?.status === 'completed').length}/${input.todos.length}`, cur?.content].filter(Boolean).join(' · '); } // TodoWrite — 완료 수·진행 중인 일 (ticket slcode-tool-card-polish)
-  const keys = Object.keys(input);
-  return keys.length ? `${keys[0]}: ${short(JSON.stringify(input[keys[0]]), 80)}` : '';
-}
 
 export function mountAgentFront(root, transport, opts = {}) {
   root.innerHTML = '';

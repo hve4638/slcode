@@ -4,12 +4,12 @@
 // MCP 는 손으로 짠 줄 단위 JSON-RPC 다 — 새 의존성 없이 initialize·tools/list·tools/call·ping·notifications/cancelled 만.
 import readline from 'node:readline';
 import { z } from 'zod';
-import { flowTools, teamTools } from './teamTools.js';
+import { flowTools, pairTools, teamTools } from './teamTools.js';
 import { bgTools } from './background.js';
 
 const o = JSON.parse(process.argv[2] ?? '{}') as { cli: string; cwd: string; team?: boolean };
 const opts = { cli: o.cli, cwd: o.cwd, env: process.env };
-const tools = [...(o.team ? teamTools(opts) : []), ...bgTools(opts), ...flowTools(opts)];
+const tools = [...(o.team ? teamTools(opts) : []), ...bgTools(opts), ...flowTools(opts), ...pairTools(opts)];
 const calls = new Map<string | number, AbortController>();
 
 const write = (m: unknown) => process.stdout.write(JSON.stringify(m) + '\n');

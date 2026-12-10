@@ -49,6 +49,8 @@ async function turn(c: any, id: string, text: string, answer?: (ev: any) => unkn
 test('acp: 도구 이름·결과, usage 한도 읽기, export 명령 (단위)', () => {
   assert.deepEqual(acpTool({ name: 'run_command', kind: 'execute', title: 'echo hi', rawInput: { CommandLine: 'echo hi' } }), { name: 'Bash', input: { CommandLine: 'echo hi', command: 'echo hi' } });
   assert.equal(acpTool({ name: 'mcp_slcode_Subagent', kind: 'other', rawInput: { prompt: 'x' } }).name, 'mcp:slcode/Subagent');
+  // agy 1.5.28 — MCP 호출은 call_mcp_tool·kind execute 에 ServerName·ToolName·Arguments (2026-12-11 실측, ticket slcode-dual-chat-reader)
+  assert.deepEqual(acpTool({ name: 'call_mcp_tool', kind: 'execute', title: 'MCP Tool ReadPair', rawInput: { ServerName: 'slcode', ToolName: 'ReadPair', Arguments: { from: 2 } } }), { name: 'mcp:slcode/ReadPair', input: { from: 2 } });
   assert.equal(acpTool({ name: 'view_file', kind: 'read', rawInput: { AbsolutePath: '/a/b.ts' } }).input.file_path, '/a/b.ts');
   assert.deepEqual(acpToolResult({ status: 'completed', rawOutput: { output: 'Created At: x\nCompleted At: y\nCommand exited with code 0.\n\nCommand output:\nhi\r\n', exit_code: 0 } }), { ok: true, summary: 'Command exited with code 0.\n\nCommand output:\nhi' });
   assert.equal(acpToolResult({ status: 'completed', rawOutput: { output: 'x', exit_code: 2 } }).ok, false);
@@ -83,7 +85,7 @@ test('acp: initialize→session/new(지시·slcode MCP), 도구·승인·turn.en
     assert.equal(nw.mcpServers[0].name, 'slcode');
     assert.ok(nw.mcpServers[0].env.some((e: any) => e.name === 'SLCODE_SESSION_ID' && e.value === id));
     const mcp = await until(() => lines(agyLog).find((x) => x.mcp === 'slcode'), 'mcpMain tools/list');
-    assert.deepEqual(mcp.tools, ['Subagent', 'ContinueSubagent', 'BackgroundRun', 'BackgroundStop', 'FlowEnter', 'FlowNext', 'FlowTool', 'FlowLeave', 'FlowStatus']); assert.equal(mcp.schema, 'object');
+    assert.deepEqual(mcp.tools, ['Subagent', 'ContinueSubagent', 'BackgroundRun', 'BackgroundStop', 'FlowEnter', 'FlowNext', 'FlowTool', 'FlowLeave', 'FlowStatus', 'ReadPair']); assert.equal(mcp.schema, 'object');
 
     // 승인 요청 모드 — 명령 승인 카드, 허락하면 결과 줄(앞의 Created At 줄을 뗀다)
     let evs = await turn(c, id, 'hello', () => ({ decision: 'allow' }));
@@ -140,6 +142,7 @@ test('acp: initialize→session/new(지시·slcode MCP), 도구·승인·turn.en
     evs = await turn(c, id, 'slcodetool');
     assert.ok(!evs.some((e) => e.kind === 'approval.requested')); assert.ok(evs.some((e) => e.kind === 'text.delta' && e.text === 'decision=allow'));
     assert.equal(evs.find((e) => e.kind === 'tool.start').name, 'mcp:slcode/FlowNext');
+    assert.equal(evs.find((e) => e.kind === 'tool.end').summary, 'flow moved', 'MCP 결과 글이 온다 (1.5.28)');
 
     // 자동 승인 = agy 자체 auto 모드, 전체 액세스 = default + slcode 가 모두 허락
     await c.request('session.setMode', { id, mode: 'auto' });

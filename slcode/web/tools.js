@@ -25,6 +25,22 @@ export function toolIcon(name) {
 /** 실패 줄 오른쪽 끝의 빨간 글자 — 명령의 종료 코드(Claude Bash 결과 'Exit code N'), 없으면 '실패' */
 export const failLabel = (summary) => { const m = /^Exit code (\d+)/.exec(summary ?? ''); return m ? `exit ${m[1]}` : '실패'; };
 
+/** 도구 입력 한 줄 요약 — Bash 는 명령, 파일 도구는 경로, WebSearch 는 검색어, WebFetch 는 주소. 아는 키가 없으면 첫 키.
+ *  화면의 도구 줄과 ReadPair 의 정리본(src/pairRead.ts, ticket slcode-dual-chat-reader)이 함께 쓴다 */
+// 키 순서가 우선순위다: Grep·Glob 은 path 보다 pattern, WebSearch 입력의 첫 키 mode 는 넘긴다 (ticket slcode-tool-preview-query)
+const ARG_KEYS = ['command', 'file_path', 'notebook_path', 'pattern', 'path', 'query', 'url', 'description'];
+export function toolArg(name, input) {
+  if (!input || typeof input !== 'object') return '';
+  for (const k of ARG_KEYS) if (input[k] && typeof input[k] === 'string') return input[k];
+  if (Array.isArray(input.questions)) return input.questions.map((q) => q?.question).filter(Boolean).join(' · ');
+  if (Array.isArray(input.changes)) return input.changes.map((c) => c?.path).filter(Boolean).join(' · '); // Codex 파일 변경(codex.ts toolOf)
+  if (Array.isArray(input.todos)) { const cur = input.todos.find((d) => d?.status === 'in_progress'); return [`${input.todos.filter((d) => d?.status === 'completed').length}/${input.todos.length}`, cur?.content].filter(Boolean).join(' · '); } // TodoWrite — 완료 수·진행 중인 일 (ticket slcode-tool-card-polish)
+  const keys = Object.keys(input);
+  if (!keys.length) return '';
+  const v = JSON.stringify(input[keys[0]]) ?? '';
+  return `${keys[0]}: ${v.length > 80 ? v.slice(0, 80) + '…' : v}`;
+}
+
 const str = (v) => (typeof v === 'string' ? v : null);
 
 /** 두 글의 줄 diff — [' '|'-'|'+', 줄]. 크면 LCS 를 건너뛰고 모두 빼고 더한다 */

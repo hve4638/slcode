@@ -556,6 +556,9 @@ test('dual chat 프롬프트: 짝 세션에만 # slcode pair 절 — pair 주소
   assert.match(p, /# slcode pair\nThis session is the pair of slcode session abcd1234/);
   assert.match(p, /slcode last pair/); assert.match(p, /slcode mail pair/);
   assert.doesNotMatch(familyPrompt({ team: false, leader: null, options: null, tools: false }), /slcode pair/);
+  // slcode 도구를 실은 세션은 ReadPair 로 읽는다 (ticket slcode-dual-chat-reader)
+  const t = familyPrompt({ team: false, leader: null, options: null, tools: false, pair: 'abcd1234', pairTool: 'slcode MCP server' });
+  assert.match(t, /ReadPair tool \(slcode MCP server\)/); assert.doesNotMatch(t, /slcode last pair/); assert.match(t, /slcode mail pair/);
 });
 
 test('serve.pair: 같은 폴더에 antigravity Neon 짝을 만들고(meta.parent kind pair) 다시 부르면 같은 짝, 짝에서 부르면 거절, 웹을 닫으면 짝도 닫힌다 (가짜 agy, ticket slcode-dual-chat)', { timeout: 60000 }, async () => {

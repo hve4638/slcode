@@ -54,7 +54,7 @@ export type AcpOptions = {
   env?: NodeJS.ProcessEnv;
   /** session/new·resume 에 넣을 stdio MCP 서버 — slcode 도구(mcpMain) */
   mcpServers?: AcpMcpServer[];
-  /** 모드와 상관없이 허락할 도구 이름 (agy 가 보는 이름 mcp_<서버>_<도구>) */
+  /** 모드와 상관없이 허락할 도구 이름 — acpTool 의 이름 꼴 mcp:<서버>/<도구> (agy 판마다 보내는 이름이 달라 맞춘 이름으로 비교한다) */
   autoAllow?: string[];
   /** 팀 지시 (prompt.familyPrompt) — SLCODE_PROMPT 바로 뒤에 */
   family?: string;
@@ -101,10 +101,13 @@ export function agyUsageLimits(out: any, modelName: string | null): Limits {
 }
 
 /** 도구 하나(tool_call·tool_call_update·request_permission 의 toolCall) → 화면 이름·입력. Claude 어휘에 가깝게 — 셸은 Bash, 편집은 Edit.
- *  agy 의 name 은 run_command·mcp_<서버>_<도구> 꼴, kind 는 ACP 표준 (1.5.16 실측) */
+ *  agy 의 name 은 run_command 꼴, kind 는 ACP 표준 (1.5.16 실측). MCP 도구는 mcp:<서버>/<도구> — 1.5.16 은 name mcp_<서버>_<도구>,
+ *  1.5.28 은 name call_mcp_tool·kind execute 에 {ServerName, ToolName, Arguments} (2026-12-11 실측, ticket slcode-dual-chat-reader) */
 export function acpTool(u: any): { name: string; input: Record<string, unknown> } {
   const raw: Record<string, unknown> = u?.rawInput && typeof u.rawInput === 'object' ? u.rawInput : u?.args && typeof u.args === 'object' ? u.args : {};
   const n = typeof u?.name === 'string' ? u.name : '';
+  if (n === 'call_mcp_tool' && typeof raw.ServerName === 'string' && typeof raw.ToolName === 'string')
+    return { name: `mcp:${raw.ServerName}/${raw.ToolName}`, input: raw.Arguments && typeof raw.Arguments === 'object' ? raw.Arguments as Record<string, unknown> : {} };
   const mcp = /^mcp_([^_]+)_(.+)$/.exec(n);
   if (mcp) return { name: `mcp:${mcp[1]}/${mcp[2]}`, input: raw };
   const s = (...keys: string[]) => keys.map((k) => raw[k]).find((v) => typeof v === 'string') as string | undefined;
@@ -395,7 +398,7 @@ export class AcpSession extends AgentSession {
     const options: Option[] = Array.isArray(p.options) ? p.options : [];
     const question = typeof tc.toolCallId === 'string' && tc.toolCallId.startsWith('interaction_');
     // 전체 액세스와 묻지 않는 slcode 도구는 바로 허락 — 질문은 늘 사람에게
-    if (!question && (this.mode === 'bypassPermissions' || (typeof tc.name === 'string' && this.opts.autoAllow?.includes(tc.name)))) {
+    if (!question && (this.mode === 'bypassPermissions' || this.opts.autoAllow?.includes(acpTool(tc).name))) {
       const pick = options.find((o) => o.kind === 'allow_once') ?? options.find((o) => o.kind?.startsWith('allow'));
       if (pick) return this.reply(rpcId, { outcome: { outcome: 'selected', optionId: pick.optionId } });
     }

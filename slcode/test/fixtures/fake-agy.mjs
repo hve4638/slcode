@@ -4,7 +4,7 @@
 // FAKE_AGY_NOAUTH=<1+지연 ms> 면 session/new 가 그만큼 뒤 -32000 로그인 필요로 실패한다 (로그인하지 않은 agy).
 // session/resume 은 sessionId 가 gone 이면 대화가 없다고 실패한다. 프롬프트 글로 턴을 고른다:
 //   (기본) run_command 도구 + 승인 요청(mode auto 면 묻지 않는다) → 'echo:<글>' 'decision=<optionId|cancelled|auto>'
-//   auth → -32000 로그인 필요, ask → interaction_ 질문, slcodetool → mcp_slcode_FlowNext 승인 요청, slow → session/cancel 까지 기다린다
+//   auth → -32000 로그인 필요, ask → interaction_ 질문, slcodetool → slcode MCP 도구 FlowNext 승인 요청(1.5.28 의 call_mcp_tool 모양), slow → session/cancel 까지 기다린다
 // AGY_LLM_GATEWAY_URL(게이트웨이 모드)이면 session/prompt 에 그 주소로 genai 요청 둘(제목 짓기 — 도구 없음, 본 요청 — systemInstruction 에 받은 append)을 보내고, 기동 env·인자를 로그에 {gateway} 로 남긴다
 import fs from 'node:fs';
 import readline from 'node:readline';
@@ -77,10 +77,12 @@ async function turn(id, text) {
     say(`picked=${picked(r)}`); return done('end_turn');
   }
   if (text === 'slcodetool') {
-    const tc = { toolCallId: 'call_2', name: 'mcp_slcode_FlowNext', args: { next: 'ship:go' }, status: 'pending', kind: 'other', title: 'Run mcp_slcode_FlowNext', rawInput: { next: 'ship:go' } };
+    // agy 1.5.28 의 MCP 호출 모양 (2026-12-11 실측) — name call_mcp_tool·kind execute, 입력은 ServerName·ToolName·Arguments, 끝나면 결과 글이 content·rawOutput 에
+    const call = { ServerName: 'slcode', ToolName: 'FlowNext', Arguments: { next: 'ship:go' } };
+    const tc = { toolCallId: 'call_2', name: 'call_mcp_tool', args: call, status: 'pending', kind: 'execute', title: 'MCP Tool FlowNext', rawInput: call };
     update({ sessionUpdate: 'tool_call', ...tc, status: 'in_progress' });
     const r = await ask({ toolCall: tc, options: ALLOW });
-    update({ sessionUpdate: 'tool_call_update', ...tc, status: 'completed' });
+    update({ sessionUpdate: 'tool_call_update', ...tc, status: 'completed', rawOutput: 'flow moved', content: [{ type: 'content', content: { type: 'text', text: 'flow moved' } }] });
     say(`decision=${picked(r)}`); return done('end_turn');
   }
   update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'thinking' } });
