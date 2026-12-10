@@ -4,6 +4,7 @@
 // 세션 목록·새 세션은 이 화면에 없다 — 새 세션은 새 `slcode` 명령(또는 superlite 의 새 카드).
 // transport = { request(method, params), onEvent(fn), onStatus(fn) } (rpc.js 표면).
 import { fileLink, renderMarkdown } from './markdown.js';
+import { setVisualRequest, splitVisuals, visualCard } from './visual.js';
 import { skillBodyHtml, skillLang, skillLangMenu, skillLangOf, skillLangTabs } from './skilldoc.js';
 import { DEFAULTS, applySettings, closeOnBackdrop, ctxLevel, glyph, h, settingsDialog } from './settings.js';
 import { inspectDialog } from './inspect.js';
@@ -36,6 +37,7 @@ function toolArg(name, input) {
 
 export function mountAgentFront(root, transport, opts = {}) {
   root.innerHTML = '';
+  setVisualRequest((m, p) => transport.request(m, p)); // 그림 라이브러리 받기 (web.vendor) — serve 가 답하니 어느 화면의 연결이든 같다
   const el = h('div', { class: 'acf' });
   // 웹은 한 문서에 세션 화면을 여러 개 두고 안 보는 화면을 inert 로 숨긴다 (index.html, ticket slcode-web-session-url). document 에 건 처리는 숨은 화면이면 넘긴다
   const behind = () => !!root.closest('[inert]');
@@ -852,8 +854,29 @@ export function mountAgentFront(root, transport, opts = {}) {
   const rawTitle = () => (rawMode ? '마크다운으로 보기' : '원문 보기');
   function paintText(t, text) {
     t._text = text;
-    if (rawMode) t.replaceChildren(h('pre', { class: 'rawtext' }, text)); else t.innerHTML = renderMarkdown(text, info?.cwd ?? ready?.cwd);
+    if (rawMode) { t._segs = null; t.replaceChildren(h('pre', { class: 'rawtext' }, text)); } else paintSegs(t, text);
     if (t._acts) t.append(t._acts);
+  }
+  // 답 글을 조각(글·그림, visual.js splitVisuals)으로 그린다 (ticket slcode-inline-visuals). 스트리밍 중 델타마다 다시 그리므로 바뀐 조각만 갈아 끼운다 —
+  // 앞의 그림(특히 html iframe)을 옮기거나 다시 만들면 처음부터 다시 그려진다. 글 조각은 감싸지 않고 노드를 그대로 둔다(.assistant > :first-child 등의 여백 규칙)
+  function paintSegs(t, text) {
+    const cwd = info?.cwd ?? ready?.cwd, segs = splitVisuals(text);
+    if (!segs.some((s) => s.kind)) { t._segs = null; t.innerHTML = renderMarkdown(text, cwd); return; }
+    if (!t._segs) t.replaceChildren();
+    const old = t._segs ?? [], cur = [];
+    segs.forEach((s, i) => {
+      const key = s.kind ? (s.done ? `v:${s.kind}:${s.src}` : `p:${s.kind}`) : `m:${s.md}`; // 닫히기 전 그림은 글이 늘어도 같은 '그리는 중' 카드
+      if (old[i]?.key === key) { cur.push(old[i]); return; }
+      const tp = document.createElement('template');
+      if (!s.kind) tp.innerHTML = renderMarkdown(s.md, cwd);
+      const nodes = s.kind ? [visualCard(s)] : [...tp.content.childNodes];
+      const at = old.slice(i).flatMap((o) => o.nodes)[0] ?? (t._acts?.parentNode === t ? t._acts : null); // 빈 글 조각은 노드가 없다 — 뒤 조각의 첫 노드 앞에
+      for (const n of nodes) t.insertBefore(n, at);
+      for (const n of old[i]?.nodes ?? []) n.remove();
+      cur.push({ key, nodes });
+    });
+    for (const o of old.slice(segs.length)) for (const n of o.nodes) n.remove();
+    t._segs = cur;
   }
   // 누른 버튼은 다시 그린 뒤에도 화면의 같은 높이에 남는다 (사용자 2026-11-10, 번역 단추 2026-11-21) — 위아래 글의 길이가 바뀐 만큼 스크롤을 옮기고,
   // 바닥 따라가기는 정확히 바닥일 때만 남긴다 — 손으로 내린 것이 아니라 80px 여유를 두지 않는다. 남기면 짧은 대화에서 처음 스크롤 막대가 생길 때

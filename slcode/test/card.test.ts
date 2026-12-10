@@ -34,8 +34,11 @@ test('start-page: 플러그인이 1단으로 그려도 되는지 알아보는 �
   assert.match(startPageHtml(tmp('slcode-card-'), 'superlite', '/w', true), /slcodeCardHost/);
 });
 
-test('카드 플러그인 문서는 CSP script-src blob: 를 건다 — 주입 스크립트가 ctx 에 닿지 않게 (사용자 2026-11-06)', () => {
-  assert.match(fs.readFileSync(path.resolve(import.meta.dirname, '..', '..', 'views', 'session.js'), 'utf8'), /csp\.content = 'script-src blob:'/);
+test('카드 플러그인 문서는 CSP script-src blob: 를 건다 — 주입 스크립트가 ctx 에 닿지 않게 (사용자 2026-11-06). html 그림 스크립트만 문서마다 새 nonce 로 (ticket slcode-inline-visuals)', () => {
+  const src = fs.readFileSync(path.resolve(import.meta.dirname, '..', '..', 'views', 'session.js'), 'utf8');
+  assert.match(src, /csp\.content = `script-src blob: 'nonce-\$\{flat\.nonce\}'`/);
+  assert.match(src, /flat\.nonce \?\?= \[\.\.\.crypto\.getRandomValues\(new Uint8Array\(16\)\)\]/, '추측할 수 없는 값');
+  assert.match(src, /mountCard\(root, openPort\(\), ui, \{.*nonce: flat\.nonce \}\)/, '화면 코드에만 건넨다');
 });
 
 test('file.get: 절대 경로만, 줄 번호 꼬리는 없으면 떼고, 본문은 base64', () => {

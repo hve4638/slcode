@@ -214,6 +214,33 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 /* 원문 보기 — 모델이 보낸 글 그대로, 글꼴은 응답 본문 그대로 두고 줄은 창 너비에서 접는다 */
 .acf .assistant pre.rawtext { margin: 0; padding: 0; background: none; border: 0; border-radius: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
 .acf .assistant.streaming::after { content: "▍"; color: var(--acf-muted); animation: acf-blink 1s steps(2) infinite; }
+/* 답 글 안의 그림 (web/visual.js, ticket slcode-inline-visuals) — 네 종류가 같은 옅은 카드(시안 화면 docs/report/slcode-a2ui-research-demo). "표"·"원문" 단추는 올렸을 때만 */
+.acf .assistant figure.vis { position: relative; margin: .7em 0 1em; background: var(--acf-panel); border: 1px solid var(--acf-line); border-radius: 10px; padding: 12px 14px; }
+.acf figure.vis [hidden] { display: none; } /* .assistant table·pre 의 display 가 hidden 을 이기지 않게 */
+.acf figure.vis .vis-hd { display: flex; align-items: flex-start; gap: 12px; }
+.acf figure.vis .vis-hd:has(> .tt:not([hidden])) { margin-bottom: 10px; }
+.acf figure.vis .vis-hd:has(> .tt[hidden]) { position: absolute; top: 6px; right: 6px; z-index: 1; }
+.acf figure.vis .tt { flex: 1; min-width: 0; }
+.acf figure.vis .tt b { display: block; font-size: 14px; line-height: 20px; font-weight: 600; }
+.acf figure.vis .tt span { display: block; font-size: 12px; line-height: 18px; color: var(--acf-muted); }
+.acf figure.vis .bt { display: flex; gap: 2px; margin-left: auto; opacity: 0; transition: opacity .12s; }
+.acf figure.vis:hover .bt, .acf figure.vis .bt:focus-within { opacity: 1; }
+.acf figure.vis .bt button { height: 26px; padding: 0 8px; font: 12px var(--acf-sans); color: var(--acf-muted); background: var(--acf-panel); border: 0; border-radius: 6px; cursor: pointer; }
+.acf figure.vis .bt button:hover, .acf figure.vis .bt button[aria-pressed="true"] { background: var(--acf-soft); color: var(--acf-fg); }
+.acf figure.vis .vis-body { overflow-x: auto; }
+.acf figure.vis .vis-body > svg, .acf figure.vis .vis-body > img { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+.acf figure.vis .vis-body > iframe { display: block; width: 100%; height: 120px; border: 0; background: transparent; }
+.acf figure.vis .vis-chart { width: 100%; }
+.acf figure.vis .vis-wait { color: var(--acf-muted); font-size: 13px; }
+.acf figure.vis .vis-err { color: var(--acf-err); font: 12px/1.5 var(--acf-mono); white-space: pre-wrap; margin-bottom: 8px; }
+.acf .assistant figure.vis table { width: 100%; margin: 0; font-size: 13px; font-variant-numeric: tabular-nums; }
+.acf .assistant figure.vis pre.vis-raw { margin: 0; max-height: 320px; overflow: auto; font: 12px/1.5 var(--acf-mono); white-space: pre; }
+/* vega 툴팁 — Vega 가 문서 body 에 붙여서 .acf 밖이다. id 로만 걸려 다른 데로 새지 않는다 */
+#vg-tooltip-element.vg-tooltip.custom-theme { background: var(--acf-panel); color: var(--acf-fg); border: 1px solid var(--acf-line); border-radius: 8px;
+  padding: 8px 10px; font: 12px/1.4 var(--acf-sans); box-shadow: 0 8px 24px var(--acf-shadow); max-width: 260px; }
+#vg-tooltip-element.vg-tooltip.custom-theme table { border-spacing: 0; }
+#vg-tooltip-element.vg-tooltip.custom-theme td.key { color: var(--acf-muted); text-align: left; padding: 0 12px 0 0; }
+#vg-tooltip-element.vg-tooltip.custom-theme td.value { font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; padding: 0; }
 @keyframes acf-blink { to { opacity: 0; } }
 
 .acf details.thinking { color: var(--acf-muted); font-size: 13px; }

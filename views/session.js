@@ -301,9 +301,12 @@ export function mount(el, ctx) {
    *  앱으로 넘겨 입력창의 Ctrl+W 가 카드를 닫는다 — 안쪽 iframe 때처럼 document 에서 멈춘다 */
   function enterFlat(wrap, html) {
     flat.on = true;
+    // nonce: 답 글 속 html 그림(web/visual.js)의 스크립트만 이 값을 달고 돈다 (ticket slcode-inline-visuals, 사용자 2026-12-04). 그림 iframe 은 이 문서의 CSP 를 물려받는데,
+    // blob 스크립트도 출처 없는 그림 문서에서는 읽히지 않아 nonce 말고는 길이 없다. 값은 문서마다 하나(시작 화면 뒤 세션 화면도 같은 문서면 같은 값 — CSP 가 둘 걸려도 둘 다 통과한다), 화면 코드에만 건넨다 — 그림은 blob 문서로 띄워 값이 속성에 드러나지 않는다
+    flat.nonce ??= [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
     wrap.style.background = 'light-dark(#f7f7f8,#18181b)'; wrap.style.colorScheme = 'light dark'; // 그려지기 전 번쩍이지 않게 slcode 웹과 같은 색
     const csp = document.createElement('meta');
-    csp.httpEquiv = 'Content-Security-Policy'; csp.content = 'script-src blob:';
+    csp.httpEquiv = 'Content-Security-Policy'; csp.content = `script-src blob: 'nonce-${flat.nonce}'`;
     document.head.append(csp);
     document.addEventListener('keydown', (e) => e.stopPropagation());
     const parsed = new DOMParser().parseFromString(html, 'text/html');
@@ -327,7 +330,7 @@ export function mount(el, ctx) {
       const root = document.createElement('div');
       root.style.cssText = 'flex:1;min-height:0';
       wrap.appendChild(root);
-      mountCard(root, openPort(), ui, { host: flatHost, reload: () => location.reload(), translator: tr }); // serve 가 바뀌었다 — 새 문서가 새 화면 파일을 받는다
+      mountCard(root, openPort(), ui, { host: flatHost, reload: () => location.reload(), translator: tr, nonce: flat.nonce }); // serve 가 바뀌었다 — 새 문서가 새 화면 파일을 받는다
       if (c.conn) c.port.postMessage({ status: { connected: true } });
       // 머리줄 높이를 superlite 에 알려 카드 알림·떠 있는 창이 그 아래에 뜨게 한다 (ticket slcode-card-top-inset). 0.21.0 이하 superlite 에는 setTopInset 이 없다
       const hdr = root.querySelector('.acf > .hdr');

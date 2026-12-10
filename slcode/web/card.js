@@ -2,10 +2,12 @@
 // port 는 serve 까지 이어진 MessagePort, ui 는 플러그인이 저장해 둔 화면 상태다. 바꾸면 포트로 {ui} 를 보내 플러그인이 저장한다 (sandbox 라 localStorage 가 없다).
 import { PortTransport } from './rpc.js';
 import { setNoFileUrls } from './markdown.js';
+import { setVisualNonce } from './visual.js';
 import { mountAgentFront } from './app.js';
 
 export function mountCard(root, port, ui, opts) {
   setNoFileUrls();
+  setVisualNonce(opts.nonce); // 카드 문서의 CSP 가 html 그림 스크립트에 허락한 값 (views/session.js enterFlat)
   const transport = new PortTransport(port);
   const store = { get: (k) => ui[k] ?? null, set: (k, v) => { ui[k] = v; port.postMessage({ ui: { key: k, value: v } }); } };
   mountAgentFront(root, transport, { store, ...opts });

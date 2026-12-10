@@ -44,7 +44,7 @@ const CONTROL_ONLY = new Set(['core.own', 'serve.register', 'core.retire']);
 /** serve 가 답하는 메서드 (ServeMethods) — core 로 넘기지 않는다 */
 /** dual chat 짝의 모델 (ticket slcode-dual-chat) — agy 목록에 없으면 어댑터가 알리고 벤더 기본으로 돈다 */
 const PAIR_MODEL = 'gemini-4-neon';
-const SERVE_METHODS = new Set(['settings.get', 'settings.set', 'serve.info', 'serve.sessions', 'update.run', 'serve.restart', 'start.back', 'inspect.usage', 'inspect.clean', 'web.files', 'file.get', 'file.list', 'file.resolve', 'serve.fork', 'serve.pair', 'serve.export', 'serve.exportName', 'file.complete', ...PROVIDER_METHODS, ...PROFILE_METHODS]);
+const SERVE_METHODS = new Set(['settings.get', 'settings.set', 'serve.info', 'serve.sessions', 'update.run', 'serve.restart', 'start.back', 'inspect.usage', 'inspect.clean', 'web.files', 'web.vendor', 'file.get', 'file.list', 'file.resolve', 'serve.fork', 'serve.pair', 'serve.export', 'serve.exportName', 'file.complete', ...PROVIDER_METHODS, ...PROFILE_METHODS]);
 /** 프레임의 요청·응답 id — 앞머리만 본다 (첨부가 실린 큰 프레임을 해석하지 않게). 화면·core 는 id 를 맨 앞에 쓴다 ({id, method, params}·{id, result}). 아니면 null */
 const idOf = (line: string): string | null => /^\{"id":(-?\d+|"(?:[^"\\]|\\.)*")[,}]/.exec(line)?.[1] ?? null;
 /** 인증 전 줄 세워 둘 수 있는 요청 수 — 인증 안 된 원격 클라이언트가 serve 메모리를 키우지 못하게 */
@@ -108,10 +108,19 @@ export type ServeHandle = { url: string | null; sock: string; session: SessionIn
 export function loadWeb(root = WEB_DIR): Map<string, Buffer> {
   const web = new Map<string, Buffer>();
   for (const f of fs.readdirSync(root, { recursive: true, encoding: 'utf8' })) {
-    const fp = path.join(root, f);
-    if (fs.statSync(fp).isFile()) web.set(f.split(path.sep).join('/'), fs.readFileSync(fp));
+    const fp = path.join(root, f), rel = f.split(path.sep).join('/');
+    if (rel.startsWith('vendor/')) continue; // 그림 라이브러리 — webVendor 가 필요할 때 읽는다
+    if (fs.statSync(fp).isFile()) web.set(rel, fs.readFileSync(fp));
   }
   return web;
+}
+
+/** 그림 라이브러리 한 파일 (web.vendor, ticket slcode-inline-visuals) — web/vendor/ 의 mermaid·vega 묶음(약 6.6MB). 답 글에 그림이 처음 나올 때 화면이 받아 blob 주소로 싣는다.
+ *  serve 마다 메모리에 고정하지 않고(loadWeb 이 뺀다) 요청 때 디스크에서 읽는다 — 세션마다 serve 가 하나라 고정하면 그만큼 는다. 웹과 카드(주소 없음)가 같은 길 */
+export function webVendor(name: unknown): { text: string } {
+  if (typeof name !== 'string' || !/^[\w.-]+\.js$/.test(name)) throw new CoreError(ERR.badRequest, 'bad vendor name');
+  try { return { text: fs.readFileSync(path.join(WEB_DIR, 'vendor', name), 'utf8') }; }
+  catch { throw new CoreError(ERR.badRequest, `no vendor file ${name}`); }
 }
 
 /** 웹 정적 파일 (loadWeb 이 고정한 web/) — 세션 웹과 서비스 웹이 같이 쓴다. 경로는 상대(경로 접두사 아래에서도 — relay /svc).
@@ -472,6 +481,7 @@ export async function serveSession(opts: ServeOptions): Promise<ServeHandle> {
         }
         case 'file.complete': return fileComplete((m.params as { path?: unknown } | undefined)?.path);
         case 'web.files': return webFiles(web, P.dir, kind);
+        case 'web.vendor': return webVendor((m.params as { name?: unknown } | undefined)?.name);
         case 'file.get': return fileGet((m.params as { path?: unknown } | undefined)?.path);
         case 'file.list': return fileList((m.params as { path?: unknown } | undefined)?.path);
         case 'file.resolve': return fileResolve((m.params as { path?: unknown } | undefined)?.path);
