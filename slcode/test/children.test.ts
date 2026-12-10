@@ -150,6 +150,13 @@ test('team new 는 superlite 안이면 팀원 카드를 리더 아래에 연다 
   assert.equal(iso.code, 0, iso.err); assert.deepEqual(read(), []);
   const on = await cli(dir, lid, ['team', 'new', '--cwd', work, '-d', '--', 'no-call'], { ...shim, SLCODE_ISOLATE: undefined });
   assert.equal(on.code, 0, on.err); assert.deepEqual(read(), [`slcode.resume --id ${on.out.trim()} --parent ${lid}`]);
+  assert.doesNotMatch(on.err, /card did not open/);
+  // 카드를 열지 못하면(업데이트 전부터 산 세션의 죽은 소켓) 팀원은 그대로 두고 사유를 경고로 (ticket teammate-card-group-after-restart)
+  const dead = tmp('slcode-shim-');
+  fs.writeFileSync(path.join(dead, 'superlite'), `#!/bin/sh\necho 'superlite: 데몬 접속 실패 /tmp/gone.sock: No such file or directory (os error 2)' >&2\nexit 3\n`, { mode: 0o755 });
+  const off = await cli(dir, lid, ['team', 'new', '--cwd', work, '-d', '--', 'no-call'], { SUPERLITE_SOCK: '/tmp/gone.sock', PATH: `${dead}:${process.env.PATH}`, SLCODE_ISOLATE: undefined });
+  assert.equal(off.code, 0, off.err);
+  assert.match(off.err, new RegExp(`warning: teammate ${off.out.trim()} is running but its card did not open: superlite: 데몬 접속 실패 /tmp/gone\\.sock`));
 });
 
 test('subagent 는 Claude 서브에이전트처럼: --wait 면 답이 메시지 대신 명령 출력으로 오고, 답하면 닫히고, 다시 시키면 다시 뜬다. 기다리던 명령이 끊기면 답은 메시지로 간다', async (t) => {

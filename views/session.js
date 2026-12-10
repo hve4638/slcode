@@ -137,7 +137,6 @@ export function mount(el, ctx) {
   const flat = { on: false }; // 이 문서에 화면을 그렸다 (enterFlat)
   const owner = ctx.card ?? c.key; // 서비스 owner — 코어가 카드 제거 때 이 값으로 owned 서비스를 끝낸다
   el.style.position = 'relative'; el.style.height = '100%'; el.style.overflow = 'hidden';
-  void ctx.post({ type: 'tab', key: c.key });
   const countLive = () => void ctx.post({ type: 'count' });
 
   // ---- 세션 id → 카드 key (storage 'owners') — 같은 세션을 다시 열 때 다른 브라우저가 연 그 카드를 renderer 가 활성화한다
@@ -584,6 +583,7 @@ export function mount(el, ctx) {
   // renderer 가 보낸 것 (renderer.js 머리말)
   ctx.onMessage((m) => {
     switch (m?.type) {
+      case 'hello': void ctx.post({ type: 'tab', key: c.key }); return; // renderer 가 새로 떴다 — mount 때 보낸 tab 은 renderer 가 듣기 전이었을 수 있다
       case 'revive': // 닫힌 세션의 카드를 다시 열었다 — 다시 띄운다
         if (m.key === c.key && c.state === 'exited' && !c.conn && !c.starting && c.id) { c.state = null; c.error = null; dot(); render(); void ensure(); }
         return;
@@ -597,6 +597,9 @@ export function mount(el, ctx) {
       case 'seen': if (m.key === c.key) { if (c.attached) seenNow(); else c.seen = true; } return; // 아직 붙기 전(숨긴 deck 을 다시 연 카드)이면 붙은 뒤에
     }
   });
+  // 이 창의 탭 id 를 renderer 에 — 위의 구독 뒤에 보낸다. superlite 는 renderer 가 듣기 전에 온 것을 버리고 카드·renderer 의 메시지를 섞어 처리해서, 함께 뜬 renderer 가
+  // 이것을 놓치고 hello 를 구독 전의 카드에 보내면 둘 다 빠졌다. 구독이 먼저면 이것이 닿거나 renderer 의 hello 가 닿는다 (ticket teammate-card-group-after-restart)
+  void ctx.post({ type: 'tab', key: c.key });
 
   // 화면이 보낸 것 — serve 교체·링크 열기, 옛 iframe 화면이면 포트 청하기·다시 그리기. 링크(slcode.open)는 superlite 의 open 동사(웹 주소는 URL 탭, 파일은 에디터),
   // slcode.download 는 download 동사(로컬 파일을 Download 뷰 대기열에 — 사용자가 확인하면 이 PC 로) (ticket slcode-append-system-prompt)

@@ -404,6 +404,7 @@ const textOf = (el: any): string => [el.textContent, ...el.children.map(textOf)]
 async function mountCard(state: unknown, hostImpl: (method: string, ...a: unknown[]) => unknown = async () => 'cmd', opt: { gone: unknown } = { gone: null }) {
   const opens: any[] = [], notes: string[] = [], failed: unknown[][] = [], sent: unknown[][] = [], reqs: any[] = [], verbs: unknown[][] = [];
   const posts: any[] = [], replace: unknown[][] = [], states: unknown[] = []; // renderer 에 보낸 것, views.open·교체 확정·취소, setState
+  const order: string[] = []; // renderer 와 주고받는 차례 — 구독(sub)과 보낸 것(post:<type>)
   let onMsg: (m: unknown) => void = () => {};
   let fromRenderer: (m: unknown) => void = () => {};
   const g = globalThis as any;
@@ -413,7 +414,7 @@ async function mountCard(state: unknown, hostImpl: (method: string, ...a: unknow
   const el = fakeEl();
   const ctx = {
     state, card: 'card-1', tabId: 't1', storage: { get: async () => ({}), set: async () => {} },
-    post: async (m: unknown) => { posts.push(m); }, onMessage: (cb: typeof fromRenderer) => { fromRenderer = cb; return () => {}; }, setTitle: async () => {}, setState: async (v: unknown) => { states.push(v); },
+    post: async (m: any) => { posts.push(m); order.push(`post:${m?.type}`); }, onMessage: (cb: typeof fromRenderer) => { fromRenderer = cb; order.push('sub'); return () => {}; }, setTitle: async () => {}, setState: async (v: unknown) => { states.push(v); },
     views: { open: async (...a: unknown[]) => { replace.push(['open', ...a]); } },
     commitReplace: async () => { replace.push(['commit']); }, cancelReplace: async () => { replace.push(['cancel']); }, cancelStaged: async () => { replace.push(['cancelStaged']); },
     // 알림 (ticket slcode-notify-presets) — notes 는 상자에 오를 글만, sent 는 동그라미(preset)·clear 까지 모두
@@ -429,7 +430,7 @@ async function mountCard(state: unknown, hostImpl: (method: string, ...a: unknow
   };
   (cardMod.default ?? cardMod).mount(el, ctx);
   await tick();
-  return { el, opens, notes, sent, failed, reqs, verbs, opt, posts, replace, states, ctx, renderer: (m: unknown) => fromRenderer(m), msg: (m: unknown) => onMsg(m), exit: async (e: string | null = '서비스 종료') => { for (const cb of opens.at(-1).closers) cb(e); await tick(); }, restore: async () => { (cardMod.default ?? cardMod).unmount(); await tick(); g.document = saved.document; g.window = saved.window; } };
+  return { el, opens, notes, sent, failed, reqs, verbs, opt, posts, order, replace, states, ctx, renderer: (m: unknown) => fromRenderer(m), msg: (m: unknown) => onMsg(m), exit: async (e: string | null = '서비스 종료') => { for (const cb of opens.at(-1).closers) cb(e); await tick(); }, restore: async () => { (cardMod.default ?? cardMod).unmount(); await tick(); g.document = saved.document; g.window = saved.window; } };
 }
 
 test('카드: {fatal} 을 내고 끝나면 다시 띄우지 않고 그 오류와 다시 시도를 보인다, slcode.new 동사에도 실패로 알린다', async () => {
@@ -706,6 +707,34 @@ test('renderer: 카드 없는 살아 있는 팀원은 리더 카드 아래에 �
   await tick();
   assert.deepEqual(hostCalls.filter((c) => c[0] === 'closeTeammate'), [['closeTeammate', 'lost']]);
   assert.equal(store.cards.lost, undefined); assert.equal(store.cards.has, 'card-has');
+});
+
+// ---- renderer 와 카드가 함께 뜰 때 (ticket teammate-card-group-after-restart) — superlite 는 renderer 가 듣기 전에 온 카드의 메시지를 버리고 두 프레임의 메시지를
+// 섞어 처리한다. 저마다 구독한 뒤에 보내야 카드의 tab 이 닿거나 renderer 의 hello 가 닿아 tabs 에 리더 카드가 남는다
+test('renderer: 구독한 뒤 떠 있는 카드에 hello 를 보낸다 — 그 답 tab 으로 리더 카드를 찾아 팀원 카드를 그 아래에 묶는다', async () => {
+  const order: string[] = [], opens: any[][] = [];
+  let onMsg: (m: any, from: any) => void = () => {}, cards: any;
+  const noop = () => {};
+  const api = {
+    main: { call: async () => [] }, notify: noop, storage: { get: async (k: string) => (k === 'owners' ? { lead: 'kLead' } : {}) },
+    expose: (name: string, impl: unknown) => { if (name === 'cards') cards = impl; },
+    sidebar: { register: noop, setBadge: noop }, events: { on: noop }, commands: { register: noop }, services: { list: async () => [] },
+    views: { open: async (...a: unknown[]) => { opens.push(a); }, post: (m: any) => { order.push(`post:${m.type}`); }, onMessage: (cb: typeof onMsg) => { onMsg = cb; order.push('sub'); }, active: () => null },
+  };
+  (rendererMod.default ?? rendererMod).activate(api);
+  const sub = order.indexOf('sub'), hello = order.indexOf('post:hello');
+  assert.ok(sub >= 0 && hello > sub, `구독 뒤에 hello: ${order.join(' ')}`);
+  onMsg({ type: 'tab', key: 'kLead' }, { tabId: 'tLead' }); // 카드의 답
+  await cards.open({ id: 'mate', parent: 'lead' });
+  assert.deepEqual(opens.map((o) => [o[1].id, o[2].opener, o[2].child]), [['mate', 'tLead', true]]);
+});
+test('카드: 구독한 뒤 tab 을 알리고, renderer 의 hello 에 tab 으로 다시 답한다', async () => {
+  const card = await mountCard({ key: 'kLead', id: 's1' });
+  const sub = card.order.indexOf('sub'), tab = card.order.indexOf('post:tab');
+  assert.ok(sub >= 0 && tab > sub, `구독 뒤에 tab: ${card.order.join(' ')}`);
+  card.renderer({ type: 'hello' });
+  assert.deepEqual(card.posts.filter((m) => m.type === 'tab'), [{ type: 'tab', key: 'kLead' }, { type: 'tab', key: 'kLead' }]);
+  await card.restore();
 });
 
 // ---- 승인 요청은 카드 알림으로만 (사용자 2026-10-24) — main 은 승인 알림을 받지도 띄우지도 않는다

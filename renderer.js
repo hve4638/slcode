@@ -4,7 +4,7 @@
 //   카드 → tab(이 창의 탭 id 를 알림)·known(세션 id 를 알았다 — 기록)·count(목록 다시 세기)·handoffFailed(핸드오프의 숨긴 새 카드가 뜨지 못함 — 옛 카드에 사유를)
 //   사이드바 → refresh·open(id 또는 spawn {cwd}, 둘 다 없으면 시작 화면)·forceClose·goTo(다른 superlite 세션 탭의 카드로 {id, root})
 //   카드 → goto(같은 가족의 세션 카드로 {id})
-//   카드로 → revive(닫힌 세션의 카드를 다시 띄움)·close(세션 종료)·closing·closed·handoffFailed·seen(사이드바가 눌러 앞에 보였다), 사이드바로 → rows
+//   카드로 → hello(renderer 가 새로 떴다 — tab 을 다시 알림)·revive(닫힌 세션의 카드를 다시 띄움)·close(세션 종료)·closing·closed·handoffFailed·seen(사이드바가 눌러 앞에 보였다), 사이드바로 → rows
 
 const VIEW = 'session';
 const SIDEBAR = 'sessions';
@@ -187,6 +187,9 @@ export function activate(api) {
       case 'handoffFailed': void api.views.post({ type: 'handoffFailed', key: m.key, reason: m.reason }); return;
     }
   });
+  // 카드는 mount 때 구독한 뒤 tab 을 한 번 알리는데, renderer 가 듣기 전에 온 것은 superlite 가 버린다 — 창 새로고침 등으로 renderer 와 카드가 함께 뜨면
+  // 그 카드(대개 보이던 리더 카드)가 tabs 에서 빠져 그 뒤 팀원 카드가 리더 아래로 묶이지 않았다. 듣기 시작한 뒤 떠 있는 카드에 다시 알려 달라고 한다 (ticket teammate-card-group-after-restart)
+  void api.views.post({ type: 'hello' });
   // 카드 제거 — 코어가 owned 서비스를 끝낸다. 끝나는 세션은 프로세스가 내려가야(SIGTERM 3초 뒤 SIGKILL) 목록에서 빠진다 — 그 뒤에 다시 센다
   api.events.on({ kind: 'card.removed', pred: (ev) => ev.pluginId === 'slcode' }, (ev) => {
     if (ev.reason === 'close' || ev.reason === 'deck-close') void removed(ev.card).catch(() => {});

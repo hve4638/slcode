@@ -501,7 +501,12 @@ async function teamNew(args: string[], role?: Role): Promise<void> {
   }
   const where = `${cwd}${wt ? ` on branch ${wt.branch}` : ''}${flow !== undefined ? ` with flow ${role ?? flags.flow ?? def!.flow}` : ''}`;
   // 카드는 리더 카드 아래에 묶인다 (--parent, ticket slcode-builtin-orchestrate 사용자 2026-12-01)
-  if (inSuperlite()) spawnSync('superlite', ['slcode.resume', '--id', id, '--parent', me], { encoding: 'utf8' });
+  // 카드를 열지 못해도 팀원은 돈다 — 조용히 넘기면 사람은 카드가 없는 줄 모른다. 사유를 리더에게 (ticket teammate-card-group-after-restart, 사용자 2026-12-11:
+  // superlite 업데이트 전부터 산 세션은 SUPERLITE_SOCK 이 사라진 소켓을 가리켜 늘 실패했다)
+  if (inSuperlite()) {
+    const r = spawnSync('superlite', ['slcode.resume', '--id', id, '--parent', me], { encoding: 'utf8' });
+    if (r.error || r.status !== 0) err(`warning: teammate ${id} is running but its card did not open: ${r.error?.message ?? (r.stderr.trim() || `superlite exit ${r.status}`)}`);
+  }
   if (flags.wait) {
     // id 는 기다리기 전에 stderr 로 — MCP 도구가 멈출 때(Esc) 팀원의 턴도 멈추려고 읽는다
     err(`teammate ${id} started in ${where} — waiting for its answer`);
