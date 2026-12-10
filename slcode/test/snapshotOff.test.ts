@@ -28,7 +28,8 @@ async function fakeApi() {
     req.on('end', () => {
       let j: any = null; try { j = JSON.parse(body); } catch {}
       if (req.url?.startsWith('/v1/messages') && !req.url.includes('count_tokens')) {
-        if (j?.stream && (j.messages?.length ?? 0) > 1) systems.push(JSON.stringify(j.system)); // 본 대화 요청만 (제목 짓기 등 한 줄짜리는 뺀다)
+        // 본 대화 요청만 (제목 짓기 등 한 줄짜리는 뺀다). 과금 표지 줄은 cch·cc_prompt_id 가 요청마다 달라 '턴마다 같다' 비교에서 뺀다 (ticket preview-billing-header-test)
+        if (j?.stream && (j.messages?.length ?? 0) > 1) systems.push(JSON.stringify(j.system.filter((s: { text?: string }) => !s.text?.startsWith('x-anthropic-billing-header:'))));
         if (j?.stream) res.writeHead(200, { 'content-type': 'text/event-stream' }).end(sse);
         else res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(msg));
       } else res.writeHead(200, { 'content-type': 'application/json' }).end(req.url?.includes('count_tokens') ? '{"input_tokens":5}' : '{}');

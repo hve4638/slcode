@@ -8,6 +8,7 @@ import { SLCODE_PROMPT } from './prompt.js';
 import { capturePrompt } from './promptCapture.js';
 import { addVersion, checkPromptName, copyPrompt, createPrompt, firstSpec, latestVersion, promptNames, readDescription, readVersion, writeDescription, type PromptVersion } from './promptLibrary.js';
 import { BUILTIN_PIECES } from './promptPieces.js';
+import { unitOptions } from './units.js';
 import { CoreError, ERR } from './protocol.js';
 import { normOf, segment, specOf, type EditedItem, type PromptItem } from './systemPrompt.js';
 
@@ -74,9 +75,11 @@ export async function promptMethod(dir: string, cwd: string, method: PromptMetho
     // recommended false 는 블록만 나누고 모두 켠 채 둔다 (가져오기 창의 "slcode 권장 설정 적용", 사용자 2026-11-21)
     case 'prompt.fetch': {
       const name = nameOf(p.name), latest = latestOf(dir, name);
-      const env = stripEnv(process.env), norm = normOf(env, cwd, os.homedir()), model = typeof p.model === 'string' && p.model ? p.model : null;
+      const units = getProfile(DEFAULT_PROFILE, dir)!.units ?? {}, env = stripEnv(process.env), norm = normOf(env, cwd, os.homedir()), model = typeof p.model === 'string' && p.model ? p.model : null;
+      // 원격 기능 플래그도 default 프로필을 따른다 — 플래그가 Claude Code 의 글을 바꿔, 플래그를 끈 default 세션이 보내지 않는 글을 받아 두었다 (ticket preview-billing-header-test, 사용자 2026-12-11)
+      if ('claude.featureFlags' in units) for (const [k, v] of Object.entries(unitOptions({ 'claude.featureFlags': units['claude.featureFlags'] }, true).env)) if (v === null) delete env[k]; else env[k] = v;
       let cap;
-      try { cap = await capturePrompt({ cwd, env, load: claudeLoad(loadSpec(getProfile(DEFAULT_PROFILE, dir)!.units), cwd, env, []), ...(model ? { model } : {}) }); }
+      try { cap = await capturePrompt({ cwd, env, load: claudeLoad(loadSpec(units), cwd, env, []), ...(model ? { model } : {}) }); }
       catch (e) { throw bad((e as Error).message); }
       const prev = readVersion(dir, name, latest), blocks = cap.blocks.map(norm);
       let fetchedBefore = false;

@@ -159,8 +159,11 @@ test('claude: session.promptPreview 는 세션이 실제로 보내는 system 과
     const early = await c.request('session.sources', { id }) as { skills: { name: string; source: string }[] };
     assert.deepEqual(early.skills.find((k) => k.name === 'my-skill')?.source, 'user', '첫 턴 전 출처');
     assert.equal(fs.existsSync(ran), false, '목록 실행도 훅을 돌리지 않는다');
-    // 세션이 실제로 보내는 글과 같다 — 조각을 이으면 받은 system 의 글이 모두 들어 있다(조각 사이 빈 줄만 뺀다)
+    // 세션이 실제로 보내는 글과 같다 — 조각을 이으면 받은 system 의 글이 모두 들어 있다(조각 사이 빈 줄만 뺀다).
+    // 과금 표지 줄은 견주지 않는다: cch·cc_prompt_id 가 요청마다 달라 같은 설정이어도 늘 다르다 (ticket preview-billing-header-test, units.ts pieces() 와 같은 기준). 지시문 탭에는 그대로 보인다
     const n = (t: string) => t.replace(/\s+/g, '');
+    const bill = (t: string) => !t.startsWith('x-anthropic-billing-header:');
+    assert.ok(pv.blocks.some((b) => !bill(b.text)), '과금 표지 줄도 미리 보기에 있다');
     const before = api.systems.length;
     let done!: () => void;
     const end = new Promise<void>((r) => (done = r));
@@ -171,7 +174,7 @@ test('claude: session.promptPreview 는 세션이 실제로 보내는 system 과
     for (let i = 0; i < 50 && cached()[0].at === at0; i++) await new Promise((r) => setTimeout(r, 100));
     assert.deepEqual([cached().length, cached()[0].at > at0], [1, true], '첫 턴이 같은 키를 고친다');
     const sent = api.systems.slice(before).at(-1)!;
-    assert.equal(n(pv.blocks.map((b) => b.text).join('')), n(sent.join('')), '미리 본 글 = 첫 턴이 보낸 글');
+    assert.equal(n(pv.blocks.map((b) => b.text).filter(bill).join('')), n(sent.filter(bill).join('')), '미리 본 글 = 첫 턴이 보낸 글');
     // messages 에 붙은 글도 같다 — 첫 턴의 messages 에서 우리가 친 글만 뺀 것
     const texts = api.messages.slice(before).at(-1)!.flatMap((m) => (typeof m.content === 'string' ? [m.content] : m.content.filter((b) => b.type === 'text').map((b) => b.text ?? ''))).filter((t) => t !== 'one' && t.trim());
     assert.deepEqual(pv.context, texts, '미리 본 context = 첫 턴 messages 에 붙은 글');
