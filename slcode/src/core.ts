@@ -37,7 +37,7 @@ import { enabledClaudePlugins, MARKETPLACE } from 'slcode-plugin/agentExport';
 import { pluginOverlaps } from './pluginOverlap.js';
 import { claudeLoad, DEFAULT_PROFILE, getProfile, listProfiles, loadSpec, profileSummary, sessionProfile, type Profile, type Units } from './profiles.js';
 import { promptOption } from './promptCapture.js';
-import { cachedEffect, dropSections, effect, isUnitKey, join, pieces, saveEffect, slcodeSection, unitDef, unitOptions, UNITS, type UnitDef } from './units.js';
+import { dropSections, effect, isUnitKey, join, pieces, slcodeSection, unitDef, unitOptions, UNITS, type UnitDef } from './units.js';
 import { gitStatusText, pinBasis, pinnedBlocks, readPinned, writePinned } from './pinnedPrompt.js';
 import { normalizer } from './systemPrompt.js';
 import { listEntry, readList, writeList, type ListEntry, type ListNames } from './listCache.js';
@@ -914,7 +914,8 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       catch (e) { throw new CoreError(ERR.badRequest, (e as Error).message); }
     },
     // 프롬프트 칸 항목 하나의 영향 (ticket slcode-session-config-session-tab 2차) — slcode 절은 글 그대로, Claude 항목은 지금 미리 보기와 그 항목만 뒤집은 미리 보기를 견준다.
-    // 해시 기록이 맞으면 뒤집은 쪽을 돌리지 않는다. 원문은 디스크에 남기지 않는다 (사용자 2026-11-30)
+    // 미리 보기는 세션이 받아 둔 것을 쓴다 — Claude Code 실행 횟수를 늘리지 않는다 (사용자 2026-12-11). 그래서 받아 둔 뒤 원격에서 바뀐 글(claude.ai 동기화 스킬 등)이
+    // 항목의 영향에 섞일 수 있지만, 줄로 견주므로 바뀐 줄만 보인다 (ticket unit-preview-skill-list-noise). 원문도 견준 결과도 디스크에 남기지 않는다 (사용자 2026-11-30·12-06)
     // units 는 이 실행에 실린 값, saved 는 지금 meta·프로필로 다시 띄우면 달라질 값(세션 구성 창의 '적용 대기'), own 은 이 세션만 바꾼 것(meta.units)
     'session.units': (_c, p) => {
       const s = mine(p?.id);
@@ -952,15 +953,9 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
         : 'tools' in u ? (now ? { disallow: u.tools } : { allow: u.tools })
         : 'setting' in u ? { settings: { [u.setting]: now ? u.off : !u.off } }
         : { load: claudeLoad({ ...spec, [u.spec]: !now }, cwd, env, (agent?.loaded ?? []).map((l, i) => ({ name: l.name, path: agent!.plugins[i].path })), copiesOff) };
-      const file = path.join(P.dir, 'unit-effects.json');
       try {
-        const base = pieces(await s.systemPreview());
-        let got = cachedEffect(file, p.unit, now, base);
-        if (!got) {
-          const other = pieces(await s.variantPreview(p.unit, change));
-          got = now ? effect(base, other) : effect(other, base);
-          saveEffect(file, p.unit, base, got.on, got.off);
-        }
+        const base = pieces(await s.systemPreview()), other = pieces(await s.variantPreview(p.unit, change));
+        const got = now ? effect(base, other) : effect(other, base);
         return { now, on: join(got.on), off: join(got.off) };
       } catch (e) { throw new CoreError(ERR.badRequest, (e as Error).message); }
     },

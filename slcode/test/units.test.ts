@@ -1,5 +1,5 @@
-// 세션 탭 프롬프트 칸 항목의 영향 (ticket slcode-session-config-session-tab 2차) — 문단 견주기·해시 기록(units.ts), 그리고 실제 claude CLI 를 가짜 Messages API 로 돌려(가짜 키, 비용 없음)
-// session.unitEffect 가 항목을 뒤집었을 때 들어가고 빠지는 글을 주는지, 해시 기록으로 다시 돌리지 않는지, 기록에 원문이 없는지 본다.
+// 세션 탭 프롬프트 칸 항목의 영향 (ticket slcode-session-config-session-tab 2차) — 문단·줄 견주기(units.ts), 그리고 실제 claude CLI 를 가짜 Messages API 로 돌려(가짜 키, 비용 없음)
+// session.unitEffect 가 항목을 뒤집었을 때 들어가고 빠지는 글을 주는지, 받아 둔 미리 보기 뒤에 바뀐 글이 줄로만 섞이는지, 디스크에 아무것도 남기지 않는지 본다.
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { cachedEffect, effect, join, pieces, saveEffect, slcodeSection } from '../src/units.ts';
+import { effect, join, pieces, slcodeSection } from '../src/units.ts';
 
 const tmp = (p: string) => fs.mkdtempSync(path.join(os.tmpdir(), `slcode-un-${p}-`));
 
@@ -24,21 +24,19 @@ test('pieces·effect·join: 문단으로 나눠 한쪽에만 있는 것을 찾�
   assert.deepEqual(effect(pieces({ system: [bill('aaaaa'), 'A\n\nB'], tools: [], context: [] }), pieces({ system: [bill('bbbbb'), 'A'], tools: [], context: [] })), { on: [{ where: 'system', text: 'B' }], off: [] });
 });
 
-test('cachedEffect: 켜져 있고 지금 글이 기록할 때와 똑같고 껐을 때만의 글이 없을 때만 기록으로 찾는다, 기록에는 원문이 없다', () => {
-  const file = path.join(tmp('c'), 'unit-effects.json');
-  const base = pieces({ system: ['A\n\nSECRET-B'], tools: [], context: [] });
-  assert.equal(cachedEffect(file, 'u', true, base), null, '기록 없음');
-  saveEffect(file, 'u', base, [{ where: 'system', text: 'SECRET-B' }], []);
-  assert.ok(!fs.readFileSync(file, 'utf8').includes('SECRET'), '원문을 남기지 않는다');
-  assert.deepEqual(cachedEffect(file, 'u', true, base), { on: [{ where: 'system', text: 'SECRET-B' }], off: [] });
-  assert.equal(cachedEffect(file, 'u', false, base), null, '꺼져 있으면 켠 쪽 글을 알 수 없어 다시');
-  assert.equal(cachedEffect(file, 'u', true, pieces({ system: ['A'], tools: [], context: [] })), null, '글이 바뀌었으면 다시');
-  // 영향이 없다고 기록한 뒤 글이 늘면(CLAUDE.md 를 새로 만든 것) 다시 받는다 — 빈 기록이 계속 맞는 것으로 남지 않는다
-  saveEffect(file, 'e', pieces({ system: ['A'], tools: [], context: [] }), [], []);
-  assert.deepEqual(cachedEffect(file, 'e', true, pieces({ system: ['A'], tools: [], context: [] })), { on: [], off: [] });
-  assert.equal(cachedEffect(file, 'e', true, base), null);
-  saveEffect(file, 'v', base, [{ where: 'system', text: 'SECRET-B' }], [{ where: 'system', text: 'D' }]);
-  assert.equal(cachedEffect(file, 'v', true, base), null, '껐을 때만의 글이 있으면 다시 돌려야 한다');
+test('effect: 같은 곳에 양쪽 다 남은 문단은 줄로 다시 견줘 다른 줄만 남긴다 (ticket unit-preview-skill-list-noise)', () => {
+  const list = (...xs: string[]) => ['The following skills are available:', xs.map((x) => `- ${x}: about ${x}`).join('\n')].join('\n\n');
+  const on = pieces({ system: ['A'], tools: [], context: [list('a', 'b', 'c', 'd')] });
+  const off = pieces({ system: ['A'], tools: [], context: [list('a', 'c', 'd', 'e')] });
+  assert.deepEqual(effect(on, off), { on: [{ where: 'context', text: '- b: about b' }], off: [{ where: 'context', text: '- e: about e' }] });
+  // 한쪽에만 있는 곳의 문단은 통째로 — 줄로 나누지 않는다
+  assert.deepEqual(effect(pieces({ system: ['A\n\nB1\nB2'], tools: [], context: [list('a')] }), pieces({ system: ['A'], tools: [], context: [list('a')] })), { on: [{ where: 'system', text: 'B1\nB2' }], off: [] });
+  // git 상태의 받을 때마다 바뀌는 문단은 양쪽에 다 있으면 견주지 않고, 한쪽에만 있으면(claude.git) 그대로 (사용자 2026-12-11)
+  const git = (head: string, st: string) => `# gitStatus\nsnapshot\n\nCurrent branch: ${head}\n\nMain branch (you will usually use this for PRs): main\n\nStatus:\n${st}\n\nRecent commits:\n${head}1 one\n${head}0 zero`;
+  assert.deepEqual(effect(pieces({ system: ['A'], tools: [], context: [git('a', '(clean)'), 'X'] }), pieces({ system: ['A'], tools: [], context: [git('b', 'M f.ts')] })), { on: [{ where: 'context', text: 'X' }], off: [] });
+  assert.deepEqual(join(effect(pieces({ system: ['A'], tools: [], context: [git('a', '(clean)')] }), pieces({ system: ['A'], tools: [], context: [] })).on).map((p) => p.text), [git('a', '(clean)')]);
+  // 줄이 모두 다른 문단에 있으면(문단만 다시 나뉜 것) 남기지 않는다
+  assert.deepEqual(effect(pieces({ system: ['X\nY'], tools: [], context: [] }), pieces({ system: ['X\n\nY'], tools: [], context: [] })), { on: [], off: [] });
 });
 
 test('slcodeSection: SLCODE_PROMPT 의 절 하나', () => {
@@ -74,7 +72,7 @@ async function fakeApi() {
   return { srv, reqs, url: `http://127.0.0.1:${(srv.address() as { port: number }).port}` };
 }
 
-test('claude: session.units 는 지금 값을, session.unitEffect 는 항목 하나를 뒤집었을 때 들어가고 빠지는 글을 주고, 다시 뜬 core 도 해시 기록으로 다시 돌리지 않는다', { timeout: 240000 }, async () => {
+test('claude: session.units 는 지금 값을, session.unitEffect 는 항목 하나를 뒤집었을 때 들어가고 빠지는 글을 줄까지 견줘 준다', { timeout: 240000 }, async () => {
   const api = await sharedApi();
   const saved = { ...process.env };
   const home = tmp('home'), dir = tmp('state'), work = tmp('work');
@@ -85,14 +83,14 @@ test('claude: session.units 는 지금 값을, session.unitEffect 는 항목 하
   const { runCore } = await import('../src/core.ts');
   const { connectSession } = await import('../src/client.ts');
   type Eff = { now: boolean; on: { where: string; text: string }[]; off: { where: string; text: string }[] };
-  const open = async (resume?: string) => {
-    const h = await runCore({ dir, cwd: work, permissionMode: 'bypassPermissions', ...(resume ? { resume } : {}) });
+  const open = async () => {
+    const h = await runCore({ dir, cwd: work, permissionMode: 'bypassPermissions' });
     const c = await connectSession(h.sock);
     await c.request('core.own', { pid: process.pid });
     await c.request('session.attach', { id: h.session.id });
     return { h, c, id: h.session.id, eff: (unit: string) => c.request('session.unitEffect', { id: h.session.id, unit }) as Promise<Eff> };
   };
-  let s = await open();
+  const s = await open();
   try {
     // 지금 값은 글을 받지 않고 — slcode 는 auto memory 를 늘 끈다, 프로필 default 는 slcode 와 겹치는 Claude 도구를 막는다 (ticket slcode-profile-builtin-revamp)
     const { units } = await s.c.request('session.units', { id: s.id }) as { units: Record<string, boolean> };
@@ -129,8 +127,14 @@ test('claude: session.units 는 지금 값을, session.unitEffect 는 항목 하
     const agent = await s.eff('claude.agent');
     assert.equal(agent.now, false);
     assert.ok(agent.on.some((p) => p.where === 'tool:Agent'), JSON.stringify(agent.on.map((p) => p.where)));
-    const rec = fs.readFileSync(path.join(dir, 'unit-effects.json'), 'utf8');
-    assert.ok(!rec.includes('USER-MD-BODY') && !rec.includes('# mine'), '해시만 남는다');
+    // 미리 보기를 받아 둔 뒤 설정과 상관없이 바뀐 글(claude.ai 동기화 스킬이 들고 나는 것 같은)은 섞이지만, 스킬 목록 전체가 아니라 그 줄만 보인다 (ticket unit-preview-skill-list-noise)
+    await s.c.request('session.promptPreview', { id: s.id });
+    fs.mkdirSync(path.join(home, '.claude/skills/late'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.claude/skills/late/SKILL.md'), '---\nname: late\ndescription: LATE-SKILL-DESC\n---\nbody\n');
+    const think = await s.eff('claude.thinking');
+    assert.deepEqual(think.on, [], JSON.stringify(think));
+    assert.deepEqual(think.off.map((p) => p.text), ['- late: LATE-SKILL-DESC'], JSON.stringify(think));
+    assert.ok(!fs.existsSync(path.join(dir, 'unit-effects.json')), '디스크에 남기지 않는다');
     // slcode 도구는 도구 설명 그대로 — 프롬프트 고정은 글이 없다
     const tools = await s.eff('slcode.tools');
     assert.equal(tools.now, true);
@@ -138,18 +142,6 @@ test('claude: session.units 는 지금 값을, session.unitEffect 는 항목 하
     await assert.rejects(s.eff('slcode.pin'), /no preview/);
     await assert.rejects(s.eff('nope'), /unknown item/);
     await assert.rejects(s.eff('__proto__'), /unknown item/);
-    // 다시 뜬 core — 켜진 항목은 기록으로 지금 글에서 찾는다(뒤집은 실행 없음). 기록을 한 문단으로 줄여 두면 그 문단만 나온다
-    const hashes = JSON.parse(rec);
-    assert.ok(hashes['claude.userMd'].on.length >= 2);
-    hashes['claude.userMd'].on = hashes['claude.userMd'].on.slice(-1);
-    fs.writeFileSync(path.join(dir, 'unit-effects.json'), JSON.stringify(hashes));
-    const id = s.id;
-    s.c.close(); await s.h.close('test');
-    s = await open(id);
-    const again = await s.eff('claude.userMd');
-    assert.equal(again.now, true);
-    assert.equal(again.on.length, 1);
-    assert.ok(again.on[0].text.includes('USER-MD-BODY') && md.on[0].text.length > again.on[0].text.length, '기록으로 찾았다');
   } finally {
     s.c.close();
     await s.h.close('test');

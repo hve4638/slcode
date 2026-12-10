@@ -3,7 +3,7 @@ import { ClaudeLoadSpec } from './profiles'
 import { UnitPiece } from './protocol'
 import { SLCODE_PROMPT } from './prompt'
 
-role: 세션 탭 프롬프트 칸의 항목 (ticket slcode-session-config-session-tab 2차, 사용자 2026-11-30) — 항목 하나를 바꾸면 모델이 받는 글이 어떻게 바뀌는지 미리 본다. 항목은 Claude Code env 하나(값 '1' 이면 꺼짐, enable 항목은 '1' 이 켬), 프로필 Claude 로드 키 하나, slcode 가 덧붙이는 절 하나(team 은 팀 지시 전체), 막을 도구 묶음(disallowedTools), Claude Code 설정 키 하나(off 값이면 꺼짐) 중 하나다. 도구 묶음·설정 키·일부 env 는 글보다 기능을 끈다(기능 무리, 사용자 2026-12-01). 받은 글(captureSystem)은 system·도구 설명(도구마다, 인자 설명 포함)·첫 메시지를 문단으로 나눠 견준다. 원문은 디스크에 남기지 않는다(사용자 2026-11-30) — 상태 폴더의 unit-effects.json 에는 항목마다 켜졌을 때만·꺼졌을 때만 들어가는 문단의 해시만 남겨, 지금 실행의 글에서 그 문단을 찾을 수 있으면 다시 돌리지 않는다
+role: 세션 탭 프롬프트 칸의 항목 (ticket slcode-session-config-session-tab 2차, 사용자 2026-11-30) — 항목 하나를 바꾸면 모델이 받는 글이 어떻게 바뀌는지 미리 본다. 항목은 Claude Code env 하나(값 '1' 이면 꺼짐, enable 항목은 '1' 이 켬), 프로필 Claude 로드 키 하나, slcode 가 덧붙이는 절 하나(team 은 팀 지시 전체), 막을 도구 묶음(disallowedTools), Claude Code 설정 키 하나(off 값이면 꺼짐) 중 하나다. 도구 묶음·설정 키·일부 env 는 글보다 기능을 끈다(기능 무리, 사용자 2026-12-01). 받은 글(captureSystem)은 system·도구 설명(도구마다, 인자 설명 포함)·첫 메시지를 문단으로 나눠 견주고, 양쪽에 남은 문단은 줄로 다시 견준다. 원문은 디스크에 남기지 않는다(사용자 2026-11-30) — 견준 결과도 남기지 않는다(해시 기록 unit-effects.json 은 사용자 2026-12-06 없앴다). 켠 쪽과 끈 쪽을 받은 때가 다르면 claude.ai 동기화 스킬처럼 설정과 상관없이 몇 분 사이에 바뀌는 글이 항목의 영향에 섞인다 — Claude Code 실행 횟수를 늘리지 않으려고 기준 글은 세션이 받아 둔 것을 쓰고, 섞인 것은 줄로 보이게 둔다 (ticket unit-preview-skill-list-noise, 사용자 2026-12-11)
 
 type UnitDef
 export val UNITS
@@ -27,14 +27,8 @@ export fn pieces(cap) -> UnitPiece[] {
   role: 받은 글을 문단으로 — system 은 'system', 도구는 'tool:<이름>'(설명 문단과 인자마다 '<인자>: <설명>'), 첫 메시지에 붙은 글은 'context'. system 의 과금 표지 블록(x-anthropic-billing-header, cch·cc_prompt_id 가 요청마다 다르다)은 빼서 켜고 끈 차이·합계·지문에 들어가지 않는다 (ticket unit-preview-volatile-header)
 }
 export fn effect(on, off) {
-  role: 켠 쪽과 끈 쪽 문단을 견줘(같은 곳·같은 글끼리 짝을 지운다) 한쪽에만 있는 문단을 순서대로
+  role: 켠 쪽과 끈 쪽 문단을 견줘(같은 곳·같은 글끼리 짝을 지운다) 한쪽에만 있는 문단을 순서대로. 같은 곳에 양쪽 다 남은 문단은 줄로 다시 견줘 다른 줄만 남긴다 — 빈 줄 없는 긴 문단(스킬 목록 약 2만 자)은 한 줄만 달라도 통째로 바뀐 것으로 보였다. 양쪽에 다 git 상태가 있으면 그 안의 받을 때마다 바뀌는 문단(Current branch·Status·Recent commits — Claude Code gitStatus, 고정한 글 끝의 pinnedPrompt.gitStatusText 도 같은 꼴)은 견주지 않는다 — 받아 둔 기준 글 뒤의 커밋이 항목의 영향으로 보였다 (사용자 2026-12-11). 한쪽에만 있으면(claude.git) 그대로
 }
 export fn join(ps) -> UnitPiece[] {
   role: 같은 곳에서 이어진 문단을 한 조각으로 — 창에 보일 때
-}
-export fn cachedEffect(file, unit, now, base) {
-  role: 해시 기록으로 지금 글(base, now 는 이 항목이 켜져 있는가)에서 이 항목의 영향을 찾는다 — 켜져 있고, 기록할 때의 글이 지금 글과 똑같고, 껐을 때만 들어가는 글이 없었을 때만. 아니면 null(다시 돌려야 한다). 꺼져 있으면 켠 쪽 글이 바뀌었는지 알 수 없어 늘 null
-}
-export fn saveEffect(file, unit, base, on, off) {
-  role: 지금 글(base)의 지문과 이 항목의 켜졌을 때만·꺼졌을 때만 문단 해시를 기록한다 (원문 없이)
 }

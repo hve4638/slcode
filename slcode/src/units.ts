@@ -1,7 +1,7 @@
 // 세션 탭 프롬프트 칸의 항목 (ticket slcode-session-config-session-tab 2차, 사용자 2026-11-30) — 항목 하나를 바꾸면 모델이 받는 글이 어떻게 바뀌는지 미리 본다.
-// 받은 글(captureSystem)을 문단으로 나눠 켠 쪽과 끈 쪽을 견준다. 원문은 디스크에 남기지 않는다(사용자 2026-11-30) — unit-effects.json 에는 문단 해시만.
-import crypto from 'node:crypto';
-import fs from 'node:fs';
+// 받은 글(captureSystem)을 문단으로 나눠 켠 쪽과 끈 쪽을 견주고, 양쪽에 남은 문단은 줄로 다시 견준다. 원문도 견준 결과도 디스크에 남기지 않는다(사용자 2026-11-30, 해시 기록은 2026-12-06 없앴다).
+// 두 쪽을 받은 때가 다르면 claude.ai 동기화 스킬처럼 설정과 상관없이 몇 분 사이에 바뀌는 글이 섞인다 (ticket unit-preview-skill-list-noise, 2026-12-06 실측: 90초 간격 캡처에서
+// 동기화 스킬 한 줄이 들어왔다 빠졌다 했다). 실행 횟수를 늘리지 않으려고 기준 글은 받아 둔 것을 쓰고, 섞인 것은 줄로 보이게 둔다 (사용자 2026-12-11)
 import type { SystemCapture } from './promptCapture.js';
 import type { ClaudeLoadSpec } from './profiles.js';
 import type { UnitPiece } from './protocol.js';
@@ -110,7 +110,7 @@ export function slcodeSection(title: string, text = SLCODE_PROMPT): string {
 
 const paras = (where: string, text: string): UnitPiece[] => text.split(/\n{2,}/).map((t) => t.trim()).filter(Boolean).map((t) => ({ where, text: t }));
 /** 받은 글을 문단으로 — where 는 system, tool:<이름>(설명 문단과 인자 설명), context(첫 메시지에 붙은 글).
- *  system 의 과금 표지 블록은 뺀다: cch·cc_prompt_id 가 요청마다 달라 늘 바뀐 것으로 보이고, 지문도 늘 달라 해시 기록이 맞지 않았다 (ticket unit-preview-volatile-header) */
+ *  system 의 과금 표지 블록은 뺀다: cch·cc_prompt_id 가 요청마다 달라 늘 바뀐 것으로 보였다 (ticket unit-preview-volatile-header) */
 export function pieces(cap: SystemCapture): UnitPiece[] {
   return [
     ...cap.system.filter((t) => !t.startsWith('x-anthropic-billing-header:')).flatMap((t) => paras('system', t)),
@@ -120,8 +120,7 @@ export function pieces(cap: SystemCapture): UnitPiece[] {
 }
 
 const keyOf = (p: UnitPiece) => `${p.where}\0${p.text}`;
-const hash = (p: UnitPiece) => crypto.createHash('sha256').update(keyOf(p)).digest('hex').slice(0, 16);
-/** a 에만 있는 문단 (같은 글이 여러 번이면 수만큼 짝을 지운다) — 순서대로 */
+/** a 에만 있는 것 (같은 글이 여러 번이면 수만큼 짝을 지운다) — 순서대로 */
 function only(a: UnitPiece[], b: UnitPiece[]): UnitPiece[] {
   const left = new Map<string, number>();
   for (const p of b) left.set(keyOf(p), (left.get(keyOf(p)) ?? 0) + 1);
@@ -133,31 +132,24 @@ export function join(ps: UnitPiece[]): UnitPiece[] {
   for (const p of ps) { const last = out.at(-1); if (last?.where === p.where) last.text += `\n\n${p.text}`; else out.push({ ...p }); }
   return out;
 }
-/** 켰을 때만·껐을 때만 들어가는 문단 */
+/** Claude Code 첫 메시지의 git 상태(gitStatus) 중 받을 때마다 바뀔 수 있는 문단 — 현재 브랜치·Status·Recent commits. 프롬프트를 고정한 세션에서 slcode 가 system 끝에 붙이는 것(pinnedPrompt.gitStatusText)도 같은 꼴 */
+const gitSnapshot = (p: UnitPiece) => /^(Current branch: .*|Status:(\n[\s\S]*)?|Recent commits:(\n[\s\S]*)?)$/.test(p.text);
+/** 켰을 때만·껐을 때만 들어가는 글 — 문단으로 견주고, 같은 곳에 양쪽 다 남은 문단은 줄로 다시 견줘 다른 줄만 남긴다.
+ *  빈 줄 없는 긴 문단(스킬 목록 약 2만 자)은 한 줄만 달라도 통째로 바뀐 것으로 보였다 (ticket unit-preview-skill-list-noise) */
 export function effect(on: UnitPiece[], off: UnitPiece[]): { on: UnitPiece[]; off: UnitPiece[] } {
-  return { on: only(on, off), off: only(off, on) };
-}
-
-type Hashes = Record<string, { base: string; on: string[]; off: string[] }>;
-const read = (file: string): Hashes => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return {}; } };
-/** 글 전체의 지문 — 문단이 하나라도 다르면 달라진다 */
-const digest = (ps: UnitPiece[]) => crypto.createHash('sha256').update(ps.map(hash).join('')).digest('hex').slice(0, 16);
-
-/** 해시 기록으로 지금 글(base)에서 영향을 찾는다 — 항목이 켜져 있고, 기록할 때의 글이 지금 글과 똑같고, 껐을 때만 들어가는 글이 없었을 때만. 아니면 null.
- *  꺼져 있으면 켠 쪽 글이 그 사이 바뀌었는지(CLAUDE.md 를 새로 만든 것 등) 지금 글로는 알 수 없어 다시 받는다 — 빈 기록이 "바뀌지 않음" 으로 남던 것을 막는다 */
-export function cachedEffect(file: string, unit: string, now: boolean, base: UnitPiece[]): { on: UnitPiece[]; off: UnitPiece[] } | null {
-  const h = read(file)[unit];
-  if (!now || !h || h.base !== digest(base) || h.off.length) return null;
-  const left = new Map<string, number>();
-  for (const x of h.on) left.set(x, (left.get(x) ?? 0) + 1);
-  return { on: base.filter((p) => { const n = left.get(hash(p)) ?? 0; if (n) left.set(hash(p), n - 1); return !!n; }), off: [] };
-}
-
-/** 지금 글(base)의 지문과, 이 항목의 켰을 때만·껐을 때만 문단(effect 의 것) 해시를 남긴다 — 원문 없이 */
-export function saveEffect(file: string, unit: string, base: UnitPiece[], on: UnitPiece[], off: UnitPiece[]): void {
-  const all = read(file);
-  all[unit] = { base: digest(base), on: on.map(hash), off: off.map(hash) };
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(all));
-  fs.renameSync(tmp, file);
+  // 양쪽에 다 git 상태가 있으면 그 안의 때마다 바뀌는 문단은 견주지 않는다 — 기준 글을 받아 둔 뒤 커밋이 생기면 그 줄이 항목의 영향으로 보였다 (사용자 2026-12-11).
+  // 한쪽에만 있으면(git 상태를 빼는 claude.git) 그대로 견준다
+  if (on.some(gitSnapshot) && off.some(gitSnapshot)) { on = on.filter((p) => !gitSnapshot(p)); off = off.filter((p) => !gitSnapshot(p)); }
+  const a = only(on, off), b = only(off, on);
+  const both = new Set(a.filter((p) => b.some((q) => q.where === p.where)).map((p) => p.where));
+  const lines = (ps: UnitPiece[]) => ps.map((p) => (both.has(p.where) ? p.text.split('\n').map((text) => ({ where: p.where, text })) : []));
+  const narrow = (x: UnitPiece[], y: UnitPiece[]) => {
+    const lx = lines(x), keep = new Set(only(lx.flat(), lines(y).flat()));
+    return x.flatMap((p, i) => {
+      if (!both.has(p.where)) return [p];
+      const text = lx[i].filter((l) => keep.has(l)).map((l) => l.text).join('\n');
+      return text ? [{ where: p.where, text }] : [];
+    });
+  };
+  return { on: narrow(a, b), off: narrow(b, a) };
 }
