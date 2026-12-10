@@ -38,7 +38,8 @@ import { promptOption } from './promptCapture.js';
 import { cachedEffect, dropSections, effect, isUnitKey, join, pieces, saveEffect, slcodeSection, unitDef, unitOptions, UNITS, type UnitDef } from './units.js';
 import { gitStatusText, pinBasis, pinnedBlocks, readPinned, writePinned } from './pinnedPrompt.js';
 import { normalizer } from './systemPrompt.js';
-import { labelSystem, listHooks, listStyles, originOf, type LoadSources } from './preview.js';
+import { listEntry, readList, writeList, type ListEntry, type ListNames } from './listCache.js';
+import { labelSystem, listHooks, listStyles, type LoadSources } from './preview.js';
 import { SYSTEM_PROMPT_DYNAMIC_BOUNDARY } from '@anthropic-ai/claude-agent-sdk';
 import { readScripts } from 'slcode-plugin/agentHooks';
 import { BUILD_FILES } from 'slcode-plugin/agentBuild';
@@ -364,6 +365,27 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   let agentLoaded: Loaded[] = agent?.loaded ?? [];
   // flow 를 싣는 플러그인 (ticket slcode-flow-plugin) — 지금 실린 플러그인의 세션 링크. 다시 싣기 뒤에는 새 목록. flow 엔진과 세션 지시의 flow 목록이 같이 본다
   function flowPlugins(): FlowPlugin[] { return agentLoaded.map((l) => ({ name: l.name, dir: path.join(linksDir, SESSION_LINKS, l.name) })); }
+  // 세션 구성 창의 목록과 출처 (session.sources·session.catalog) — 출처를 찾는 설정 범위·폴더, 실린 Claude Code 플러그인(plugins)과 에이전트 플러그인
+  function loadSrc(plugins: { name: string; path: string }[]): LoadSources {
+    const vEnv = { ...env, ...agent?.env, ...load?.env };
+    return {
+      settingSources: load?.settingSources ?? ['user', 'project', 'local'],
+      configDir: path.resolve(vEnv.CLAUDE_CONFIG_DIR || path.join(vEnv.HOME || os.homedir(), '.claude')), cwd, plugins, agent: agentLoaded.map((l) => l.name),
+      scripts: agentLoaded.map((l) => ({ plugin: l.name, regs: readScripts(path.join(agentPaths(P.dir).build, l.build, BUILD_FILES.scripts)).flatMap((x) => x.regs?.claude ?? []) })),
+    };
+  }
+  const lastReady = () => [...logFile.all].reverse().find((e) => e.ev.kind === 'session.ready')?.ev as Extract<CoreEventBody, { kind: 'session.ready' }> | undefined;
+  const readyNames = (r: Extract<CoreEventBody, { kind: 'session.ready' }> | undefined): ListNames =>
+    ({ tools: r?.tools ?? [], skills: r?.skills ?? [], agents: r?.agents ?? [], plugins: r?.plugins ?? [], mcp: (r?.mcp ?? []).map((m) => ({ name: m.name, status: m.status })) });
+  /** 목록 캐시 (listCache, 사용자 2026-12-10) — 이 세션의 옵션으로 만든 키로 받아 둔 것, 없으면 미리 보기 실행(systemPreview 와 같은 실행)으로 받아 쓴다 */
+  async function catalog(s: ClaudeSession): Promise<ListEntry> {
+    const key = s.listKey(), hit = readList(P.dir, key);
+    if (hit) return hit;
+    const { names, sources } = await s.previewNames();
+    const e = listEntry(names, sources, loadSrc(names.plugins));
+    writeList(P.dir, key, e);
+    return e;
+  }
   // team new --flow (ticket slcode-team-new-flow, 사용자 2026-11-30) — 플러그인 flow 도 찾게 플러그인을 실은 뒤, 벤더를 띄우기 전에 거절을 가린다. 거절이면 팀원은 뜨지 않는다
   let entering: Prepared | null = null;
   if (!opts.resume && opts.flow) {
@@ -447,6 +469,16 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   const activity = Activity.open(logFile.dir);
   activity.agent(session.state);
   session.onEvent((e) => { if (e.ev.kind === 'session.state') activity.agent(e.ev.state); });
+  // 첫 턴의 init 으로 목록 캐시를 고친다 — 키에 넣지 못하는 변화(원격 기능 플래그 등)를 실제 실행이 바로잡는다. 이 core 에서 한 번만 (init 은 턴마다 온다)
+  if (session instanceof ClaudeSession) {
+    const cs = session;
+    const off = cs.onEvent((e) => {
+      if (e.ev.kind !== 'session.ready') return;
+      off();
+      const r = e.ev;
+      void cs.sources().then((got) => { if (got) writeList(P.dir, cs.listKey(), listEntry(readyNames(r), got, loadSrc(r.plugins))); }, () => {});
+    });
+  }
   if (lostVendor) session.notice(`이전 Claude 대화(${lostVendor})를 찾지 못해 새 대화로 시작합니다 — 위의 지난 턴은 모델이 기억하지 못합니다`);
   if (inspectFailed) session.notice(`inspect 를 켜지 않았습니다: ${inspectFailed}`);
   if (promptFailed) session.notice(`벤더 기본 system prompt 로 띄웠습니다: ${promptFailed}`);
@@ -921,25 +953,20 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
         return { now, on: join(got.on), off: join(got.off) };
       } catch (e) { throw new CoreError(ERR.badRequest, (e as Error).message); }
     },
+    'session.catalog': async (_c, p) => {
+      const s = mine(p?.id);
+      if (!(s instanceof ClaudeSession)) return null;
+      const { ready, mcp } = await catalog(s);
+      return { ready, mcp };
+    },
     'session.sources': async (_c, p) => {
       const s = mine(p?.id);
       if (!claude) return { supported: false, hooks: [], skills: [], agents: [], memory: [], styles: [] };
-      const ready = [...s.log.all].reverse().find((e) => e.ev.kind === 'session.ready')?.ev as Extract<CoreEventBody, { kind: 'session.ready' }> | undefined;
-      const vEnv = { ...env, ...agent?.env, ...load?.env };
-      const src: LoadSources = {
-        settingSources: load?.settingSources ?? ['user', 'project', 'local'],
-        configDir: path.resolve(vEnv.CLAUDE_CONFIG_DIR || path.join(vEnv.HOME || os.homedir(), '.claude')), cwd,
-        plugins: ready?.plugins ?? [], agent: agentLoaded.map((l) => l.name),
-        scripts: agentLoaded.map((l) => ({ plugin: l.name, regs: readScripts(path.join(agentPaths(P.dir).build, l.build, BUILD_FILES.scripts)).flatMap((x) => x.regs?.claude ?? []) })),
-      };
-      // 스킬·서브에이전트는 session.ready 의 이름마다 — Claude Code 가 출처를 주지 않은 것은 내장(내장 서브에이전트는 주지 않는다). 플러그인 스킬은 'a:b' 로 온다
-      const got = await s.sources(), ag = src.agent;
-      const of = (list: NonNullable<typeof got>['skills'], names: string[]) => names.map((name) => {
-        const k = list.find((x) => x.name === name || (x.plugin && `${x.plugin}:${x.name}` === name));
-        return k ? { name, source: originOf(k.source, k.plugin, ag), plugin: k.plugin, path: k.path } : { name, source: 'builtin' as const, plugin: null, path: null };
-      });
-      return { supported: true, hooks: listHooks(src), skills: got ? of(got.skills, ready?.skills ?? []) : [], agents: got ? of(got.agents, ready?.agents ?? []) : [],
-        memory: (got?.memory ?? []).map((m) => ({ path: m.path, source: originOf(m.type, null, ag) })), styles: listStyles(src) };
+      // 스킬·서브에이전트는 session.ready 의 이름마다, 출처는 실행 중 query 의 getContextUsage (listEntry). 첫 턴 전(session.ready 가 없다)이나 query 가 없으면 목록 캐시 (사용자 2026-12-10)
+      const r = lastReady(), got = r ? await s.sources() : null;
+      const e = r && got ? listEntry(readyNames(r), got, loadSrc(r.plugins)) : await catalog(s as ClaudeSession);
+      const src = loadSrc(e.ready.plugins);
+      return { supported: true, hooks: listHooks(src), skills: e.skills, agents: e.agents, memory: e.memory, styles: listStyles(src) };
     },
     // 바꾸면 세션에 적고 core 를 다시 띄운다(같은 대화를 resume). 턴 중이면 끝난 뒤에 — core.retire 와 같은 길
     'session.setSystemPrompt': (conn, p) => {

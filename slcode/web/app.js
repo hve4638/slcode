@@ -4,7 +4,7 @@
 // 세션 목록·새 세션은 이 화면에 없다 — 새 세션은 새 `slcode` 명령(또는 superlite 의 새 카드).
 // transport = { request(method, params), onEvent(fn), onStatus(fn) } (rpc.js 표면).
 import { fileLink, renderMarkdown } from './markdown.js';
-import { DEFAULTS, applySettings, closeOnBackdrop, ctxLevel, glyph, settingsDialog } from './settings.js';
+import { DEFAULTS, applySettings, closeOnBackdrop, ctxLevel, glyph, h, settingsDialog } from './settings.js';
 import { inspectDialog } from './inspect.js';
 import { rawView } from './raw.js';
 import { activityPanel } from './activity.js';
@@ -17,12 +17,6 @@ import { providersPanel } from './providers.js';
 import { failLabel, toolIcon, toolLabel, toolName, toolView } from './tools.js';
 
 export const STATE_LABEL = { starting: '시작 중', idle: '대기', running: '실행 중', requires_action: '응답 필요', exited: '종료', disconnected: '연결 끊김' };
-const h = (tag, attrs = {}, ...children) => {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) { if (k === 'class') el.className = v; else if (k.startsWith('on')) el[k] = v; else if (v !== null && v !== undefined) el.setAttribute(k, v); }
-  for (const c of children.flat()) if (c !== null && c !== undefined) el.append(c.nodeType ? c : document.createTextNode(String(c)));
-  return el;
-};
 const short = (s, n = 120) => { s = String(s ?? ''); return s.length > n ? s.slice(0, n) + '…' : s; };
 const fmtTok = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(n % 1e6 ? 1 : 0)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
 
@@ -581,7 +575,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   el.append(act.dialog);
   // 세션 구성 (ticket slcode-sidebar-revamp) — 사이드바의 한 줄로 여는 창. 모델을 바꾸면 system prompt 를 다시 받는다
   const pv = previewDialog(h, rpc, () => ({ id: current, ready, vendor: info?.vendor ?? ready?.vendor, key: `${current}|${modelKey}`,
-    mcp: mcpList(), agentPlugins: plugs?.plugins.map((p) => p.name) ?? [], translator: opts.translator, copyBtn: (text) => iconBtn('copy', '복사', copyOf(text)), parts: { prompt: promptPart, plugins: plugPart, mcp: mcpPart }, session: sessionView, profiles: info?.locked || (info?.vendor ?? ready?.vendor) === 'antigravity' ? null : profilesNow && { ...profilesNow, want: profWant, turned }, act: { saveConfig, setProfile: switchProfile } }));
+    mcp: mcpList(), agentPlugins: plugs?.plugins.map((p) => p.name) ?? [], translator: opts.translator, copyBtn: (text) => iconBtn('copy', '복사', copyOf(text)), parts: { prompt: promptPart, plugins: plugPart, mcp: mcpPart }, session: sessionView, profiles: info?.locked || (info?.vendor ?? ready?.vendor) === 'antigravity' ? null : profilesNow && { ...profilesNow, want: profWant, turned }, act: { saveConfig, setProfile: switchProfile, reloadProfiles: loadProfiles } }));
   el.append(pv.dialog);
   // 스킬 미리보기 (ticket skill-hover-preview, 사용자 2026-12-09 B안) — 말풍선·입력창 맨 앞 명령에 마우스를 올리면 이름·설명·본문 전체(카드 안 스크롤)
   // 이름·설명은 commands(session.commands), 본문은 session.sources 의 SKILL.md 경로를 file.get 으로 읽는다 — 지금 디스크의 판이다(그 턴에 주입된 글이 아니다).

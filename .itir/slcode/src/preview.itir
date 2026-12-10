@@ -15,3 +15,6 @@ export fn listStyles(s) -> PreviewSkill[] {
 export fn originOf(raw, plugin, agentPlugins) -> Origin {
   role: Claude Code 가 준 출처 글(스킬·서브에이전트의 userSettings·built-in·plugin, 지시 파일의 User·Project, MCP 의 sdk·user·project …)을 Origin 으로. plugin 이 에이전트 플러그인 이름이면 agent, sdk·dynamic(SDK 를 부른 쪽이 옵션으로 넣은 MCP)은 slcode, claudeai 는 claude.ai 커넥터, policy·managed·enterprise 는 managed, 모르는 글은 other (사용자 2026-11-26 — 스킬 파일을 이름으로 뒤져 출처를 짐작하던 listSkills 를 대신한다)
 }
+export fn skillOrigin(name, s) -> PreviewSkill {
+  role: Claude Code 가 출처를 주지 않은 스킬의 출처 — 출처는 모델이 받는 스킬 목록(getContextUsage skillFrontmatter)에서 찾는데 슬래시 명령용 스킬(플러그인·사용자 commands 등)은 거기 없다. 이름이 '<플러그인>:<x>' 이고 그 플러그인이 실렸으면 그 플러그인(에이전트 플러그인이면 agent, 위치는 skills/<x>/SKILL.md 나 commands/<x>.md), 실린 범위(user·project)의 skills/·commands/ 에 있으면 그 범위, 없으면 내장. core 의 session.sources 와 profileCatalog 가 쓴다 (사용자 2026-12-10 — 플러그인 명령이 'Claude Code 내장' 으로 보였다)
+}

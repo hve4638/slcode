@@ -5,7 +5,7 @@
 // SDK 0.3.322 실측(2026-11-17): 요청의 system 은 [과금 표지, 정체성 한 줄, 정적 블록(전역 캐시), 동적 블록]. systemPrompt 를 string[] 로 주면
 // SYSTEM_PROMPT_DYNAMIC_BOUNDARY 앞이 정적 블록, 뒤가 동적 블록이 되고, CLI 플래그 --append-system-prompt 를 함께 주면 정체성 한 줄이 preset 때와 같다.
 import http from 'node:http';
-import { query, SYSTEM_PROMPT_DYNAMIC_BOUNDARY, type Options } from '@anthropic-ai/claude-agent-sdk';
+import { query, SYSTEM_PROMPT_DYNAMIC_BOUNDARY, type Options, type Query, type SDKSystemMessage } from '@anthropic-ai/claude-agent-sdk';
 import { inspectEnv } from './inspect.js';
 import type { ClaudeLoad } from './profiles.js';
 
@@ -114,7 +114,8 @@ const PROBE = 'x';
 /** 세션의 query 옵션(ClaudeSession.loadOptions) 그대로 Claude Code 를 한 번 돌려 첫 본 요청의 system 글들과 messages 에 붙은 글을 받는다 (ticket slcode-sidebar-revamp, 세션 구성).
  *  요금·대화 기록 없음. 사용자 훅이 이 실행에서 돌지 않게 끈다 — 그래서 SessionStart 훅이 넣는 글은 context 에 없다.
  *  SDK 0.3.322 실측(2026-11-26): output style·MCP 안내는 system 이 아니라 첫 사용자 메시지 뒤 system 역할 메시지에 들어간다 */
-export async function captureSystem(options: Options, timeoutMs = 60000): Promise<SystemCapture> {
+/** more — 프로필 창의 목록(profileCatalog)이 더 받는 것: init 은 첫 system init 메시지(도구·스킬·서브에이전트·플러그인 이름), after 는 본 요청을 받은 뒤 끊기 전에 같은 query 로 더 묻는다(getContextUsage 의 출처) */
+export async function captureSystem(options: Options, timeoutMs = 60000, more?: { init?: (m: SDKSystemMessage) => void; after?: (q: Query) => Promise<void> }): Promise<SystemCapture> {
   let got: SystemCapture | null = null;
   let done!: () => void;
   const first = new Promise<void>((r) => (done = r));
@@ -128,9 +129,10 @@ export async function captureSystem(options: Options, timeoutMs = 60000): Promis
   let timer: NodeJS.Timeout | undefined;
   try {
     const q = query({ prompt: PROBE, options: { ...options, persistSession: false, abortController: ac, settings: { ...(options.settings as object | undefined), disableAllHooks: true } as any, env: inspectEnv(options.env ?? process.env, url) } });
-    const run = (async () => { for await (const _ of q) { /* 응답은 쓰지 않는다 */ } })().then(() => { throw new Error('Claude Code ended before sending a request'); });
+    const run = (async () => { for await (const m of q) if (m.type === 'system' && m.subtype === 'init') more?.init?.(m); /* 응답은 쓰지 않는다 */ })().then(() => { throw new Error('Claude Code ended before sending a request'); });
     const timeout = new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error('timed out waiting for Claude Code')), timeoutMs); });
     await Promise.race([first, run, timeout]);
+    if (more?.after) await Promise.race([more.after(q), timeout]);
   } catch (e) {
     if (!got) throw new Error(`could not read the system prompt: ${(e as Error).message}`);
   } finally {

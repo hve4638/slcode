@@ -30,6 +30,7 @@ import { exportBundle } from './bundle.js';
 import { EventLog } from './eventLog.js';
 import { cleanInspect, inspectUsage } from './inspectDb.js';
 import { providerMethod, PROVIDER_METHODS } from './providerMethods.js';
+import { profileMethod, PROFILE_METHODS } from './profileMethods.js';
 import { listPlugins, scriptWarnings } from 'slcode-plugin/agentPlugins';
 
 export const WEB_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'web');
@@ -43,7 +44,7 @@ const CONTROL_ONLY = new Set(['core.own', 'serve.register', 'core.retire']);
 /** serve 가 답하는 메서드 (ServeMethods) — core 로 넘기지 않는다 */
 /** dual chat 짝의 모델 (ticket slcode-dual-chat) — agy 목록에 없으면 어댑터가 알리고 벤더 기본으로 돈다 */
 const PAIR_MODEL = 'gemini-4-neon';
-const SERVE_METHODS = new Set(['settings.get', 'settings.set', 'serve.info', 'serve.sessions', 'update.run', 'serve.restart', 'start.back', 'inspect.usage', 'inspect.clean', 'web.files', 'file.get', 'file.list', 'file.resolve', 'serve.fork', 'serve.pair', 'serve.export', 'serve.exportName', 'file.complete', ...PROVIDER_METHODS]);
+const SERVE_METHODS = new Set(['settings.get', 'settings.set', 'serve.info', 'serve.sessions', 'update.run', 'serve.restart', 'start.back', 'inspect.usage', 'inspect.clean', 'web.files', 'file.get', 'file.list', 'file.resolve', 'serve.fork', 'serve.pair', 'serve.export', 'serve.exportName', 'file.complete', ...PROVIDER_METHODS, ...PROFILE_METHODS]);
 /** 프레임의 요청·응답 id — 앞머리만 본다 (첨부가 실린 큰 프레임을 해석하지 않게). 화면·core 는 id 를 맨 앞에 쓴다 ({id, method, params}·{id, result}). 아니면 null */
 const idOf = (line: string): string | null => /^\{"id":(-?\d+|"(?:[^"\\]|\\.)*")[,}]/.exec(line)?.[1] ?? null;
 /** 인증 전 줄 세워 둘 수 있는 요청 수 — 인증 안 된 원격 클라이언트가 serve 메모리를 키우지 못하게 */
@@ -495,6 +496,8 @@ export async function serveSession(opts: ServeOptions): Promise<ServeHandle> {
         }
         // 프로바이더 관리 (ticket slcode-custom-provider) — 모델 메뉴의 "프로바이더 관리". 시작 화면과 같은 요청이다 (providerMethods.ts)
         case 'provider.list': case 'provider.save': case 'provider.remove': case 'provider.models': return providerMethod(P.dir, m.method, m.params);
+        // 세션 구성 창의 '새 프로필로 저장'·'현재 프로필에 덮어쓰기' (ticket slcode-profile-builtin-revamp 할 것 3) — 시작 화면과 같은 함수
+        case 'profile.list': case 'profile.add': case 'profile.set': case 'profile.remove': case 'profile.rename': case 'profile.catalog': return profileMethod(P.dir, m.method, m.params);
       }
     };
     answer().then((result) => send(JSON.stringify({ id: m.id, result })), (e) => send(JSON.stringify({ id: m.id, error: { code: (e as CoreError).code, message: (e as Error).message } })));

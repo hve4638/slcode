@@ -5,7 +5,7 @@ import { BUILTIN_DIR } from './client.js';
 import { addProfile, listProfiles, profileSummary, removeProfile, renameProfile, setProfile } from './profiles.js';
 import { CoreError, ERR } from './protocol.js';
 
-export const PROFILE_METHODS = ['profile.list', 'profile.add', 'profile.set', 'profile.remove', 'profile.rename'] as const;
+export const PROFILE_METHODS = ['profile.list', 'profile.add', 'profile.set', 'profile.remove', 'profile.rename', 'profile.catalog'] as const;
 export type ProfileMethod = (typeof PROFILE_METHODS)[number];
 
 const bad = (m: string) => new CoreError(ERR.badRequest, m);
@@ -20,6 +20,11 @@ export async function profileMethod(dir: string, method: ProfileMethod, params: 
       // part 의 on·옵션의 value 는 플러그인 자체 설정(plugin set) — 프로필이 정하지 않으면 이 값을 따른다
       plugins: listPlugins(dir, BUILTIN_DIR).map((x) => ({ name: x.name, version: x.version, ...(x.builtin ? { builtin: true } : {}), parts: x.parts.map(({ name, on, required, default: d }) => ({ name, on, required, default: d })), options: x.options.map(({ name, type, value, default: d, label }) => ({ name, type, value, default: d, label })) })),
     };
+  }
+  // 프로필 창의 도구·스킬 목록 (ticket slcode-profile-builtin-revamp 할 것 3) — claude 를 돌리는 무거운 모듈이라 쓸 때 import 한다 (start-call 이 요청마다 이 모듈을 싣는다)
+  if (method === 'profile.catalog') {
+    const { profileCatalog } = await import('./profileCatalog.js');
+    try { return await profileCatalog(dir, p.fresh === true); } catch (e) { throw bad((e as Error).message); }
   }
   try {
     switch (method) {

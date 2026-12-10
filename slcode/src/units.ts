@@ -12,8 +12,8 @@ import { SLCODE_PROMPT } from './prompt.js';
 export type UnitDef = { env: string; enable?: true } | { spec: keyof ClaudeLoadSpec } | { section: string } | { tools: string[] } | { setting: string; off: boolean }
   /** slcode 의 실행 요소 (ticket slcode-profile-builtin-revamp, 사용자 2026-12-04) — mcp 는 slcode MCP 서버(끄면 싣지 않는다, Claude·ACP), pin 은 프롬프트 고정(끄면 하지 않는다, Claude 만, 프로필 전용) */
   | { slcode: 'mcp' | 'pin' }
-  /** 줄 하나가 항목인 것 (키 'claude.<종류>:<이름>') — skill 은 스킬 목록에서 빼기(desc 면 설명만), agent 는 서브에이전트 하나 막기, sys 는 고정한 프롬프트의 '# <이름>' 절 빼기 */
-  | { skill: string; desc?: true } | { agent: string } | { sys: string };
+  /** 줄 하나가 항목인 것 (키 'claude.<종류>:<이름>') — skill 은 스킬 목록에서 빼기, agent 는 서브에이전트 하나 막기, sys 는 고정한 프롬프트의 '# <이름>' 절 빼기 */
+  | { skill: string } | { agent: string } | { sys: string };
 // env 는 조사서 prompt-units-survey.html 에서 글이 바뀐 것 (Claude Code 2.1.322 실측)
 export const UNITS: Record<string, UnitDef> = {
   'claude.git': { env: 'CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS' },
@@ -41,6 +41,8 @@ export const UNITS: Record<string, UnitDef> = {
   'claude.attachments': { env: 'CLAUDE_CODE_DISABLE_ATTACHMENTS' },
   'claude.fileMentions': { env: 'CLAUDE_CODE_DISABLE_FILE_MENTIONS' },
   'claude.autoCompact': { setting: 'autoCompactEnabled', off: false },
+  // 원격 기능 플래그(GrowthBook — 단계 공개·A/B 시험). 끄면 그 판에 든 기본값으로 돌아 같은 판이면 도구·프롬프트가 같다 (사용자 2026-12-10, 측정 2.1.322: 켜면 advisor·PushNotification 도구와 프롬프트 문단 셋이 더해진다)
+  'claude.featureFlags': { env: 'CLAUDE_CODE_DISABLE_FEATURE_FLAGS' },
   'claude.apiSkill': { env: 'CLAUDE_CODE_DISABLE_CLAUDE_API_SKILL' },
   'claude.ccSkill': { env: 'CLAUDE_CODE_DISABLE_CLAUDE_CODE_SKILL' },
   'claude.policySkills': { env: 'CLAUDE_CODE_DISABLE_POLICY_SKILLS' },
@@ -54,14 +56,14 @@ export const UNITS: Record<string, UnitDef> = {
   'slcode.pin': { slcode: 'pin' },
 };
 
-/** 키의 항목 — 표에 없으면 줄 하나가 항목인 것: 'claude.tool:<도구>'(그 도구 하나를 막는다, 도구 탭 줄의 스위치, 사용자 2026-12-01), 'claude.skill:<스킬>'·'claude.skillDesc:<스킬>'·
- *  'claude.agent:<서브에이전트>'·'claude.sys:<절 제목>' */
+/** 키의 항목 — 표에 없으면 줄 하나가 항목인 것: 'claude.tool:<도구>'(그 도구 하나를 막는다, 도구 탭 줄의 스위치, 사용자 2026-12-01), 'claude.skill:<스킬>'·
+ *  'claude.agent:<서브에이전트>'·'claude.sys:<절 제목>'. 설명만 빼는 'claude.skillDesc:' 는 없앴다 — 슬래시 명령용 스킬은 모델이 받는 목록에 없어 바뀌는 것이 없다(사용자 2026-12-10). 저장된 그 키는 모르는 키라 싣지 않는다 */
 export function unitDef(key: string): UnitDef | null {
   if (Object.hasOwn(UNITS, key)) return UNITS[key];
-  const m = /^claude\.(tool|skill|skillDesc|agent|sys):(.+)$/.exec(key);
+  const m = /^claude\.(tool|skill|agent|sys):(.+)$/.exec(key);
   if (!m || (m[1] !== 'sys' && !/^[\w:.-]+$/.test(m[2]))) return null;
   const n = m[2];
-  return m[1] === 'tool' ? { tools: [n] } : m[1] === 'skill' ? { skill: n } : m[1] === 'skillDesc' ? { skill: n, desc: true } : m[1] === 'agent' ? { agent: n } : { sys: n };
+  return m[1] === 'tool' ? { tools: [n] } : m[1] === 'skill' ? { skill: n } : m[1] === 'agent' ? { agent: n } : { sys: n };
 }
 export const isUnitKey = (key: string): boolean => unitDef(key) !== null;
 
@@ -79,7 +81,7 @@ export function unitOptions(units: Record<string, boolean>, claude: boolean): Un
     else if ('env' in u) o.env[u.env] = on === !!u.enable ? '1' : null;
     else if ('tools' in u) { if (!on) o.disallow.push(...u.tools); }
     else if ('setting' in u) o.settings[u.setting] = on ? !u.off : u.off;
-    else if ('skill' in u) { if (!on && (!u.desc || skills[u.skill] !== 'off')) skills[u.skill] = u.desc ? 'name-only' : 'off'; }
+    else if ('skill' in u) { if (!on) skills[u.skill] = 'off'; }
     else if ('agent' in u) { if (!on) deny.push(`Agent(${u.agent})`); }
     else if ('sys' in u) { if (!on) o.sys.push(u.sys); }
   }

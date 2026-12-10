@@ -30,6 +30,13 @@ const GLYPHS = {
   undo: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>', // rotate-ccw
 };
 /** 글자 크기(1em)를 따르는 선 아이콘 — style.css svg.gi */
+/** 요소 생성기 — 대화 화면(app.js)과 시작 화면의 프로필 창(profiles.js 가 세션 구성 창 preview.js 를 같이 쓴다)이 같은 것을 쓴다. on* 는 속성으로, null·undefined 는 빼고 '' 는 빈 속성 */
+export const h = (tag, attrs = {}, ...children) => {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) { if (k === 'class') el.className = v; else if (k.startsWith('on')) el[k] = v; else if (v !== null && v !== undefined) el.setAttribute(k, v); }
+  for (const c of children.flat()) if (c !== null && c !== undefined) el.append(c.nodeType ? c : document.createTextNode(String(c)));
+  return el;
+};
 export const glyph = (name) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'gi'); s.setAttribute('aria-hidden', 'true'); s.innerHTML = GLYPHS[name]; return s; };
 
 /** 바깥(배경)을 누르면 닫는다 — 누른 곳과 뗀 곳이 둘 다 배경일 때만. click 은 둘의 공통 조상에서 나므로, 창 안에서 끌다가 밖에서 떼도 target 이 dialog 라 닫혔다 (사용자 2026-10-20) */

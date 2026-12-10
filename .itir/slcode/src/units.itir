@@ -8,14 +8,14 @@ role: 세션 탭 프롬프트 칸의 항목 (ticket slcode-session-config-sessio
 type UnitDef
 export val UNITS
 export fn unitDef(key) -> UnitDef? {
-  role: 키의 항목 — UNITS 에는 env·로드·절·도구 묶음·설정 키 항목과 slcode 의 실행 요소 둘이 있다: slcode.tools(끄면 slcode MCP 서버를 싣지 않는다 — Claude 는 in-process 서버와 그 승인 면제, Antigravity 는 stdio 서버 mcpMain. Codex 는 원래 CLI 라 바뀌는 것이 없다. 꺼지면 팀 지시는 도구 대신 CLI 꼴로 알린다), slcode.pin(끄면 Claude Code 프롬프트를 고정하지 않는다 — pinnedPrompt, Claude 만. 세션 탭에는 보이지 않고 프로필로만 정한다) (ticket slcode-profile-builtin-revamp, 사용자 2026-12-04). UNITS 에 없으면 줄 하나가 항목인 것: 'claude.tool:<도구>'(그 도구 하나를 막는다), 'claude.skill:<스킬>'·'claude.skillDesc:<스킬>'(스킬 목록에서 빼기·설명만 빼기), 'claude.agent:<이름>', 'claude.sys:<절 제목>'. 그 밖은 null
+  role: 키의 항목 — UNITS 에는 env·로드·절·도구 묶음·설정 키 항목과 slcode 의 실행 요소 둘이 있다: slcode.tools(끄면 slcode MCP 서버를 싣지 않는다 — Claude 는 in-process 서버와 그 승인 면제, Antigravity 는 stdio 서버 mcpMain. Codex 는 원래 CLI 라 바뀌는 것이 없다. 꺼지면 팀 지시는 도구 대신 CLI 꼴로 알린다), slcode.pin(끄면 Claude Code 프롬프트를 고정하지 않는다 — pinnedPrompt, Claude 만. 세션 탭에는 보이지 않고 프로필로만 정한다) (ticket slcode-profile-builtin-revamp, 사용자 2026-12-04). claude.featureFlags 는 Claude Code 가 Anthropic 서버에서 받는 원격 기능 플래그(GrowthBook — 단계 공개·A/B 시험)를 받는가: 끄면 CLAUDE_CODE_DISABLE_FEATURE_FLAGS=1 로 그 판에 든 기본값으로 돌아 같은 판이면 도구·프롬프트가 같다. 켠 채로는 같은 판이어도 바뀐다 — 측정(2026-12-10, 2.1.322, 저장된 플래그로): 켜면 advisor·PushNotification 도구, /advisor·/import·/skill-doctor, 도구 입력 스트리밍·inline-tools 베타, 프롬프트 문단 셋(붙여 넣은 글·개인 정보·WebSearch mode)이 더해지고 끄면 문단 하나(바로 행동하라)가 대신 든다. 프롬프트를 고정해도 WebSearch 문단(덮어쓴 글 뒤에 붙는다)과 도구·베타는 플래그를 따른다 (사용자 2026-12-10). 사용자 정의 프로바이더 세션은 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC 로 이미 받지 않는다 UNITS 에 없으면 줄 하나가 항목인 것: 'claude.tool:<도구>'(그 도구 하나를 막는다), 'claude.skill:<스킬>'(스킬 목록에서 빼기), 'claude.agent:<이름>', 'claude.sys:<절 제목>'. 그 밖은 null. 설명만 빼는 'claude.skillDesc:<스킬>'(name-only)은 없앴다 (사용자 2026-12-10 — 스킬의 대부분인 슬래시 명령용 스킬은 모델이 받는 목록에 실리지 않아 바뀌는 것이 없다). 이미 저장된 그 키는 모르는 키라 싣지 않고, 프로필 set 은 거절한다(0.x — 옮기지 않는다)
 }
 export fn isUnitKey(key) -> Bool {
-  role: 아는 항목 키인가 — 표(UNITS)의 것, 줄 하나가 항목인 'claude.tool|skill|skillDesc|agent|sys:<이름>'. 키는 하네스 이름으로 시작한다(claude.* 는 Claude 세션만, slcode.* 는 모든 하네스, 사용자 2026-12-02)
+  role: 아는 항목 키인가 — 표(UNITS)의 것, 줄 하나가 항목인 'claude.tool|skill|agent|sys:<이름>'. 키는 하네스 이름으로 시작한다(claude.* 는 Claude 세션만, slcode.* 는 모든 하네스, 사용자 2026-12-02)
 }
 type UnitOptions
 export fn unitOptions(units, claude) -> UnitOptions {
-  role: 항목 값(프로필 units 위에 세션 meta.units)을 실행 옵션으로 — 이 하네스의 키만. env 는 덮을 값(null 은 지운다), disallow 는 막을 도구, settings 는 Claude Code 설정 키(skill 은 skillOverrides off·name-only, 서브에이전트는 permissions.deny 'Agent(<이름>)'), sections 는 뺄 slcode 절, sys 는 고정한 글에서 뺄 절
+  role: 항목 값(프로필 units 위에 세션 meta.units)을 실행 옵션으로 — 이 하네스의 키만. env 는 덮을 값(null 은 지운다), disallow 는 막을 도구, settings 는 Claude Code 설정 키(skill 은 skillOverrides off, 서브에이전트는 permissions.deny 'Agent(<이름>)'), sections 는 뺄 slcode 절, sys 는 고정한 글에서 뺄 절
 }
 export fn dropSections(text, titles) -> Text {
   role: text 에서 '# <제목>' 절들을 뺀다 — 코드 울타리 안의 # 줄은 제목이 아니다(웹 origin.js splitHeads 와 같은 규칙). slcode 절·팀 지시·고정한 글에 쓴다

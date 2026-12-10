@@ -159,9 +159,11 @@ async function openPlugins() {
 }
 
 /** 프로필 관리 (ticket slcode-profile-manager, 사용자 2026-11-18: 시작 화면의 "system prompt" 단추 자리를 "프로필" 로) — 모듈을 읽는 길은 openPlugins 와 같다 */
+// 오른쪽 칸은 세션 구성 창(preview.js)을 그대로 쓴다 (ticket slcode-profile-builtin-revamp 할 것 3) — 카드에서는 startPageHtml 이 이어 붙여 넣은 globalThis.slcodePreview
 async function openProfiles() {
   const { profilesPanel } = globalThis.slcodeProfiles ?? await import('./profiles.js');
-  state.profiles = profilesPanel(call, { openPrompt: (name) => void openPrompt(name) });
+  const { previewDialog, h } = globalThis.slcodePreview ?? { ...await import('./preview.js'), ...await import('./settings.js') };
+  state.profiles = profilesPanel(call, { openPrompt: (name) => void openPrompt(name), previewDialog, h });
   draw();
   state.profiles.load();
 }
@@ -186,7 +188,7 @@ function draw() {
   const l = state.list;
   if (state.prompt) {
     root.replaceChildren(el('style', {}, STYLE), el('div', { class: 'st pl sp' },
-      el('div', { class: 'phead' }, el('button', { class: 'more', title: '프로필', on: { click: () => state.prompt.leave(() => { state.prompt = null; draw(); void state.profiles?.show(null, 'prompt'); }) } }, glyph('back')), el('h1', {}, 'system prompt'), state.prompt.name),
+      el('div', { class: 'phead' }, el('button', { class: 'more', title: '프로필', on: { click: () => state.prompt.leave(() => { state.prompt = null; draw(); void state.profiles?.show(null); }) } }, glyph('back')), el('h1', {}, 'system prompt'), state.prompt.name),
       state.prompt.el));
     return;
   }

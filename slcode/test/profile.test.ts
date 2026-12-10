@@ -44,7 +44,7 @@ test('기본 제공: default 는 slcode 추천(겹치는 Claude 도구 끔), bar
   const def = getProfile('default', dir)!, bare = getProfile('bare', dir)!;
   assert.equal(def.rest, true);
   const d = unitOptions(def.units!, true);
-  assert.deepEqual([d.disallow, d.env, d.sections, d.tools, d.pin], [['Agent', 'ListAgents', 'SendMessage', 'EnterWorktree', 'ExitWorktree'], { CLAUDE_CODE_DISABLE_WORKFLOWS: '1' }, [], true, true]);
+  assert.deepEqual([d.disallow, d.env, d.sections, d.tools, d.pin], [['Agent', 'ListAgents', 'SendMessage', 'EnterWorktree', 'ExitWorktree'], { CLAUDE_CODE_DISABLE_WORKFLOWS: '1', CLAUDE_CODE_DISABLE_FEATURE_FLAGS: '1' }, [], true, true]);
   // bare — 플러그인 없음, Claude 설정은 그대로 읽고, auto memory 끄기 env 는 지워 설정에 맡긴다. slcode 절·도구·고정 없음
   assert.equal(bare.rest, false);
   assert.deepEqual(loadSpec(bare.units), { user: true, project: true, userMd: true, projectMd: true, builtinSkills: true });
@@ -76,9 +76,11 @@ test('사용자 프로필: from 의 값으로 시작하고, set 은 플러그인
   assert.deepEqual(loadSpec(r.profile.units), { user: true, project: true, userMd: true, projectMd: false, builtinSkills: true });
   const { 'slcode.display': _, ...rest } = BARE;
   assert.deepEqual((await setProfile('basic', [], dir, ['claude.git', 'claude.tool:WebFetch', 'slcode.display'])).profile.units, { ...rest, 'claude.project': true, 'claude.projectMd': false }, 'unset 은 키를 지운다 — 그 항목의 기본(켬)으로');
-  for (const bad of [['core.base=off'], ['nope=on'], ['core=maybe'], ['claude.user=yes'], ['core.proactive=1'], ['claude.nope=off']]) {
+  for (const bad of [['core.base=off'], ['nope=on'], ['core=maybe'], ['claude.user=yes'], ['core.proactive=1'], ['claude.nope=off'], ['claude.skillDesc:pdf=off']]) {
     await assert.rejects(setProfile('basic', ['other-plugins=on', ...bad], dir), undefined, bad[0]);
   }
+  // 없앤 claude.skillDesc:(설명만 빼기, 사용자 2026-12-10)가 config.json 에 남아 있으면 지우지 않고 싣지 않는다
+  assert.deepEqual(unitOptions({ 'claude.skillDesc:pdf': false, 'claude.skill:x': false }, true).settings, { skillOverrides: { x: 'off' } });
   assert.equal(getProfile('basic', dir)!.rest, false, '틀린 set 은 앞의 값도 남기지 않는다');
   assert.deepEqual(Object.keys(readConfig(agentPaths(dir)).profiles!), ['basic'], 'config.json 의 profiles 에 남는다');
   assert.deepEqual(await removeProfile('basic', dir), { name: 'basic', removed: true });
@@ -346,10 +348,12 @@ test('화면 요청(profile.*): 웹 api·카드 start-call 이 CLI 와 같은 �
   // 카드 html 에 화면 모듈
   const card = (await run(dir, ['start-page', os.tmpdir()])).stdout;
   assert.ok(card.includes('globalThis.slcodeProfiles = { profilesPanel }') && !card.includes('export function profilesPanel'), '카드에 프로필 화면 모듈');
+  // 프로필 창이 쓰는 세션 구성 창 — 모듈 넷을 한 스크립트로 이어 붙인다 (ticket slcode-profile-builtin-revamp 할 것 3)
+  assert.ok(card.includes('globalThis.slcodePreview = { previewDialog, h }') && !/^import .*from '\.\/settings\.js';$/m.test(card), '카드에 세션 구성 창');
 });
 
 test('요약 줄은 끈 항목을 이름으로 — 도구는 도구 이름, slcode 절은 하나로 묶고 셋 넘으면 외 N (ticket profile-start-friction)', () => {
   const dir = tmp('state');
-  assert.equal(profileSummary(getProfile('default', dir)!), '플러그인 전부 · Claude 사용자 설정 · 프로젝트 설정 · 끈 항목 Agent, Workflow, ListAgents 외 3');
+  assert.equal(profileSummary(getProfile('default', dir)!), '플러그인 전부 · Claude 사용자 설정 · 프로젝트 설정 · 끈 항목 Agent, Workflow, ListAgents 외 4');
   assert.equal(profileSummary({ plugins: {}, rest: true, units: { 'claude.web': false, 'claude.git': false } }), '플러그인 전부 · Claude 사용자 설정 · 프로젝트 설정 · 끈 항목 WebFetch·WebSearch, git');
 });

@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { labelSystem, listHooks, listStyles, originOf } from '../src/preview.ts';
+import { labelSystem, listHooks, listStyles, originOf, skillOrigin } from '../src/preview.ts';
 import { fileList } from '../src/serve.ts';
 
 const tmp = (p: string) => fs.mkdtempSync(path.join(os.tmpdir(), `slcode-pv-${p}-`));
@@ -62,6 +62,22 @@ test('listStyles: 실린 설정 범위의 output-styles 파일 — 이름은 fro
     { name: 'plain', source: 'project', plugin: null, path: path.join(cwd, '.claude/output-styles/plain.md') },
   ]);
   assert.deepEqual(listStyles({ ...base, settingSources: ['project'] }).map((x) => x.name), ['plain'], '싣지 않은 범위는 뺀다');
+});
+
+test('skillOrigin: 출처를 주지 않은 스킬(슬래시 명령용) — 실린 플러그인 이름이면 그 플러그인(에이전트 플러그인이면 agent), 실린 범위의 skills/·commands/ 면 그 범위, 아니면 내장', () => {
+  const config = tmp('cfg'), cwd = tmp('cwd'), core = tmp('core'), orch = tmp('orch');
+  for (const [f, body] of [[path.join(core, 'commands/b.md'), 'b'], [path.join(core, 'skills/r/SKILL.md'), 'r'], [path.join(config, 'commands/mine.md'), 'm'], [path.join(cwd, '.claude/skills/proj/SKILL.md'), 'p']]) {
+    fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, body);
+  }
+  const s = { settingSources: ['user', 'project', 'local'] as const, configDir: config, cwd, plugins: [{ name: 'core', path: core }, { name: 'orch', path: orch }], agent: ['orch'], scripts: [] };
+  const of = (n: string, x = s) => { const k = skillOrigin(n, { ...x, settingSources: [...x.settingSources] }); return [k.source, k.plugin, k.path]; };
+  assert.deepEqual(of('core:b'), ['plugin', 'core', path.join(core, 'commands/b.md')]);
+  assert.deepEqual(of('core:r'), ['plugin', 'core', path.join(core, 'skills/r/SKILL.md')]);
+  assert.deepEqual(of('orch:go'), ['agent', 'orch', null], '파일을 못 찾아도 실린 플러그인 이름이면 그 플러그인');
+  assert.deepEqual(of('mine'), ['user', null, path.join(config, 'commands/mine.md')]);
+  assert.deepEqual(of('proj'), ['project', null, path.join(cwd, '.claude/skills/proj/SKILL.md')]);
+  assert.deepEqual(of('proj', { ...s, settingSources: ['user'] as never }), ['builtin', null, null], '싣지 않은 범위는 보지 않는다');
+  assert.deepEqual([of('deep-research'), of('nope:x')], [['builtin', null, null], ['builtin', null, null]]);
 });
 
 test('file.list: 폴더 아래 파일을 하위 폴더까지 상대 경로로 — 숨김 항목·링크된 폴더는 빼고, 폴더가 아니면 던진다', () => {
@@ -134,6 +150,15 @@ test('claude: session.promptPreview 는 세션이 실제로 보내는 system 과
     assert.equal(fs.existsSync(ran), false, '미리 보기는 훅을 돌리지 않는다');
     assert.deepEqual(pv.blocks.filter((b) => b.source === 'slcode').map((b) => b.text), [SLCODE_PROMPT.trim()], 'slcode 지시는 한 조각');
     assert.ok(pv.blocks.some((b) => b.source === 'vendor' && /You are Claude Code/.test(b.text)), '벤더 글');
+    // 첫 턴 전 목록 (session.catalog — 목록 캐시, 사용자 2026-12-10): 캐시가 없어 미리 보기 실행으로 받고 상태 폴더에 키로 남긴다. 출처(session.sources)도 첫 턴 전에 같은 것으로
+    const cat = await c.request('session.catalog', { id }) as { ready: { tools: string[]; skills: string[]; agents: string[] }; mcp: unknown[] };
+    assert.ok(cat.ready.tools.includes('Bash') && cat.ready.skills.includes('my-skill') && cat.ready.agents.includes('my-agent'), '첫 턴 전에도 도구·스킬·서브에이전트');
+    const cached = () => Object.values(JSON.parse(fs.readFileSync(path.join(dir, 'list-cache.json'), 'utf8'))) as { at: number }[];
+    assert.equal(cached().length, 1, '키 하나로 캐시');
+    const at0 = cached()[0].at;
+    const early = await c.request('session.sources', { id }) as { skills: { name: string; source: string }[] };
+    assert.deepEqual(early.skills.find((k) => k.name === 'my-skill')?.source, 'user', '첫 턴 전 출처');
+    assert.equal(fs.existsSync(ran), false, '목록 실행도 훅을 돌리지 않는다');
     // 세션이 실제로 보내는 글과 같다 — 조각을 이으면 받은 system 의 글이 모두 들어 있다(조각 사이 빈 줄만 뺀다)
     const n = (t: string) => t.replace(/\s+/g, '');
     const before = api.systems.length;
@@ -142,6 +167,9 @@ test('claude: session.promptPreview 는 세션이 실제로 보내는 system 과
     c.onEvent((m: any) => { if (m.event === 'session.event' && m.params.ev.kind === 'turn.end') done(); });
     await c.request('session.send', { id, text: 'one' });
     await end;
+    // 첫 턴의 init 으로 같은 키를 다시 쓴다 — 키에 넣지 못하는 변화를 실제 실행이 바로잡는다
+    for (let i = 0; i < 50 && cached()[0].at === at0; i++) await new Promise((r) => setTimeout(r, 100));
+    assert.deepEqual([cached().length, cached()[0].at > at0], [1, true], '첫 턴이 같은 키를 고친다');
     const sent = api.systems.slice(before).at(-1)!;
     assert.equal(n(pv.blocks.map((b) => b.text).join('')), n(sent.join('')), '미리 본 글 = 첫 턴이 보낸 글');
     // messages 에 붙은 글도 같다 — 첫 턴의 messages 에서 우리가 친 글만 뺀 것

@@ -369,7 +369,10 @@ export type Methods = {
   'session.units': { params: { id: string }; result: { units: Record<string, boolean>; saved: Record<string, boolean>; own: Record<string, boolean> } };
   /** 프롬프트 칸 항목 하나의 영향 (ticket slcode-session-config-session-tab 2차) — on: 켜졌을 때만, off: 꺼졌을 때만 들어가는 글, now: 지금 켜져 있는가 */
   'session.unitEffect': { params: { id: string; unit: string }; result: { now: boolean; on: UnitPiece[]; off: UnitPiece[] } };
-  /** 이 세션에 실린 것의 출처 (ticket slcode-sidebar-revamp) — 훅(설정 파일·플러그인·에이전트 플러그인 js 훅을 core 가 읽는다), 스킬·서브에이전트·지시 파일(Claude Code 가 준다, 벤더가 안 떠 있으면 빈 목록),
+  /** 첫 턴 전의 도구·스킬·서브에이전트·플러그인·MCP 서버 이름 (목록 캐시 listCache, 사용자 2026-12-10) — session.ready 가 오기 전 세션 구성 창이 채운다.
+   *  이 세션의 옵션에서 만든 키로 받아 둔 것, 없으면 Claude Code 를 가짜 API 에 한 번 돌려 받는다(요금 없음). 바깥 MCP 서버의 도구는 없다. Claude 세션만 — 그 밖은 null */
+  'session.catalog': { params: { id: string }; result: { ready: { tools: string[]; skills: string[]; agents: string[]; plugins: { name: string; path: string }[] }; mcp: { name: string; status: string }[] } | null };
+  /** 이 세션에 실린 것의 출처 (ticket slcode-sidebar-revamp) — 훅(설정 파일·플러그인·에이전트 플러그인 js 훅을 core 가 읽는다), 스킬·서브에이전트·지시 파일(Claude Code 가 준다, 벤더가 안 떠 있으면 목록 캐시 — session.catalog 와 같은 것),
    *  styles 는 사용자·프로젝트 설정 폴더의 output style 파일(core 가 읽는다).
    *  Codex 는 supported false */
   'session.sources': { params: { id: string }; result: { supported: boolean; hooks: PreviewHook[]; skills: PreviewSkill[]; agents: PreviewSkill[]; memory: PreviewMemory[]; styles: PreviewSkill[] } };

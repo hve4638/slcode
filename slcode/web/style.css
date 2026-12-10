@@ -1429,10 +1429,45 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .prpanel .add { margin-top: 8px; height: 32px; padding: 0 10px; border: 0; border-radius: 6px; background: none; color: var(--acf-muted); text-align: left; font-size: 13px; }
 .prpanel .add:hover { background: var(--acf-soft); color: var(--acf-fg); }
 .prpanel .pdetail { min-width: 0; padding: 16px 0 24px 32px; }
+/* 프로필 창 (ticket slcode-profile-builtin-revamp 할 것 3) — 왼쪽 목록(.prpanel), 오른쪽은 이름 머리줄과 세션 구성 창(preview.js, inline). 세션 구성 창은 .prpanel 밖의 .acf 에 둔다 — 같은 class 이름을 두 화면이 따로 꾸민다 */
+.prpage { display: grid; grid-template-columns: 200px minmax(0, 1fr); min-height: 60vh; }
+.prpage > .pright { min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: 12px 0 24px 24px; }
+.prpage .phd .dim { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--acf-muted); }
+.acf.pvhost { display: block; height: auto; min-height: 0; font: 14px/1.5 var(--acf-sans); }
+.acf .pvd.pvin { display: flex; flex-direction: column; height: max(480px, calc(100vh - 150px)); border: 1px solid var(--acf-line); border-radius: 10px; overflow: hidden; }
+/* 세션 탭의 '프로필에 저장' 줄 (ticket slcode-profile-builtin-revamp 할 것 3) */
+.acf .pvd .pvprof { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 18px; }
+.acf .pvd .pvprof .dim { font-size: 12.5px; color: var(--acf-muted); }
+.acf .pvd dialog.confirm .pvname { display: block; width: 100%; box-sizing: border-box; height: 30px; margin: 0 0 6px; padding: 0 8px; border: 1px solid var(--acf-line); border-radius: 6px; background: var(--acf-bg); color: var(--acf-fg); font: inherit; }
+.acf .pvd dialog.confirm .err { min-height: 18px; margin: 0 0 10px; font-size: 12px; color: var(--acf-err); }
+.acf .pvd .prpart { max-width: 760px; }
+.acf .pvd .prpart section { margin: 20px 0 0; padding: 0; }
+.acf .pvd .prpart section > h3 { margin: 0 0 2px; font-size: 13px; font-weight: 600; color: var(--acf-muted); }
+.acf .pvd .prpart .row { padding: 8px 0; }
+.acf .pvd .prpart .row .tx { flex: 1; }
+.acf .pvd .prpart .row .pend { display: flex; align-items: center; gap: 6px; flex: none; } /* 정한 값 지우기와 스위치·값 */
+.acf .pvd .prpart input.sw::before { content: none; } /* .prpanel .sw(단추 꼴 스위치)의 트랙이 겹쳐 그려졌다 */ /* .acf .pvb .tx(번역 상자)가 flex: none 으로 덮는다 */
 .prpanel .phd { display: flex; align-items: center; gap: 12px; min-height: 28px; }
 .prpanel .phd h2 { display: block; margin: 0; padding: 0; border: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; font-weight: 600; line-height: 28px; } /* 시작 화면의 .st h2(목록 머리) 꼴을 걷는다 */
 .prpanel .phd .btn, .prpanel .phd .lock { flex-shrink: 0; }
 .prpanel .phd .lock { font-size: 12px; color: var(--acf-muted); }
+.prpanel .phd button.more, .prpanel .phd button.back { width: 28px; height: 28px; flex: none; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--acf-muted); display: grid; place-items: center; cursor: pointer; }
+.prpanel .phd button.more:hover, .prpanel .phd button.back:hover { background: var(--acf-soft); color: var(--acf-fg); }
+.prpanel .phd button.more svg.gi, .prpanel .phd button.back svg.gi { width: 16px; height: 16px; }
+/* 전체 보기 — 세션 구성 창 탭 줄 끝 (profiles.js 가 parts.head 로 건넨다) */
+.acf .pvd > header .pvsave button.full { width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--acf-muted); display: grid; place-items: center; cursor: pointer; }
+.acf .pvd > header .pvsave button.full:hover { background: var(--acf-soft); color: var(--acf-fg); }
+.acf .pvd > header .pvsave button.full svg.gi { width: 16px; height: 16px; }
+/* 관리 메뉴 — 머리줄 ⋮ 의 팝오버 */
+.prmenu { position: fixed; inset: auto; margin: 0; padding: 4px; min-width: 140px; flex-direction: column; background: var(--acf-panel); color: var(--acf-fg); border: 1px solid var(--acf-line); border-radius: 9px; box-shadow: 0 6px 20px var(--acf-shadow); font: 13px/20px var(--acf-sans); }
+.prmenu:popover-open { display: flex; }
+.prmenu button { padding: 6px 10px; border: 0; border-radius: 6px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.prmenu button:hover, .prmenu button:focus-visible { background: var(--acf-soft); }
+.prmenu button.danger { color: var(--acf-err); }
+/* 전체 보기 — 오른쪽 칸이 창을 덮고 세션 구성 창이 남은 높이를 다 쓴다 */
+.prpage > .pright.full { position: fixed; inset: 0; z-index: 40; padding: 12px 16px 16px; background: var(--acf-bg); }
+.prpage > .pright.full > .acf.pvhost { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.prpage > .pright.full .pvd.pvin { flex: 1; min-height: 0; height: auto; }
 .prpanel .tabs { display: flex; gap: 24px; margin-top: 12px; border-bottom: 1px solid var(--acf-line); }
 .prpanel .tab { margin-bottom: -1px; padding: 8px 0; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--acf-muted); font-size: 13px; white-space: nowrap; }
 .prpanel .tab:hover { color: var(--acf-fg); }
@@ -1446,7 +1481,6 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .prpanel .grp { border-top: 1px solid var(--acf-line); }
 .prpanel section > h3 + .grp { border-top: 0; }
 .prpanel .row { display: flex; align-items: center; gap: 12px; padding: 10px 0; }
-.prpanel .row.child { padding: 0 0 10px 20px; min-height: 38px; }
 .prpanel .row .tx { flex: 1; min-width: 0; }
 .prpanel .row .nm { display: flex; align-items: baseline; gap: 8px; }
 .prpanel .row .meta { font-size: 12px; color: var(--acf-muted); font-variant-numeric: tabular-nums; }
@@ -1475,18 +1509,6 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .prpanel .sw:disabled { opacity: .5; cursor: default; }
 .prpanel .sw:focus-visible { outline: 2px solid var(--acf-accent); outline-offset: -2px; }
 /* 플러그인 탭 — 위 고정 "나머지 플러그인", 검색·걸러 보기, 안쪽 목록(32px 줄) + 고른 플러그인의 part·옵션 */
-.prpanel .pbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 12px 0 8px; border-top: 1px solid var(--acf-line); }
-.prpanel .pbar input { width: 200px; height: 26px; margin-right: 8px; padding: 0 8px; border: 1px solid var(--acf-line); border-radius: 6px; background: var(--acf-bg); color: inherit; font: inherit; font-size: 13px; }
-.prpanel .pbar .tbtn[aria-pressed=true] { color: var(--acf-fg); }
-.prpanel .pbar .tbtn .n { margin-left: 4px; font-variant-numeric: tabular-nums; }
-.prpanel .pcols { display: grid; grid-template-columns: 304px minmax(0, 1fr); }
-.prpanel .plugs { display: flex; flex-direction: column; gap: 2px; max-height: max(240px, calc(100vh - 330px)); padding-right: 8px; overflow-y: auto; border-right: 1px solid var(--acf-line); }
-.prpanel .plug { display: flex; align-items: center; gap: 8px; flex: none; height: 32px; padding: 0 4px 0 10px; border-radius: 6px; cursor: pointer; }
-.prpanel .plug:hover, .prpanel .plug[aria-current=true] { background: var(--acf-soft); }
-.prpanel .plug .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.prpanel .plug.off .nm { color: var(--acf-muted); }
-.prpanel .plug .mark { font-size: 11px; color: var(--acf-muted); white-space: nowrap; }
-.prpanel .plugs div.none { padding: 8px 10px; }
 .prpanel .pd { min-width: 0; padding: 0 0 0 24px; }
 .prpanel .pd .row:first-child { padding-top: 4px; }
 .prpanel .pd h4 { margin: 16px 0 0; font-size: 12px; font-weight: 600; color: var(--acf-muted); }
@@ -1694,6 +1716,7 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 /* 목록에는 상태만, 스위치는 오른쪽 칸 줄 머리에 (사용자 2026-12-02 — 줄 끝·줄 앞 안을 버림) */
 .acf .pvb.doc section .lb .lbend { margin-left: auto; display: flex; align-items: center; gap: 6px; } .acf .pvb.doc section .lb .lbend button.lnk { align-self: center; } .acf .pvb.doc section .lb .lbend + button.ico { margin-left: 0; }
 .acf .pvl .it .tag { max-width: 45%; overflow: hidden; text-overflow: ellipsis; font-size: 12px; font-weight: 400; color: var(--acf-muted); white-space: nowrap; }
+.acf .pvl .it .rsw { flex: none; display: flex; align-items: center; cursor: default; } /* 도구 탭 줄 끝의 스위치 */
 .acf .pvl .it .tag:hover { color: var(--acf-fg); text-decoration: underline; }
 .acf .pvl .filter { display: flex; align-items: center; gap: 8px; margin: 2px 2px 4px; padding: 4px 4px 4px 10px; border-radius: 8px; background: var(--acf-soft); font-size: 12.5px; }
 .acf .pvl .filter button { margin-left: auto; }
@@ -1715,6 +1738,9 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .pvb.doc section .lb { display: flex; gap: 8px; padding: 0 2px; font-size: 12px; color: var(--acf-muted); user-select: none; }
 .acf .pvb.doc section .lb .nm { font-weight: 600; color: var(--acf-fg); }
 .acf .pvb.doc section .lb .nm + span:not(.lbend)::before { content: "· "; }
+/* 도구·서브에이전트 — 이름 줄에 스위치가 있어 이름이 머리, 그 아래 항목 제목은 작게 (사용자 2026-12-10) */
+.acf .pvb.doc section.unit .lb .nm { font-size: 15px; }
+.acf .pvb.doc section.unit .uhead b { font-size: 13px; font-weight: 500; line-height: 20px; }
 .acf .pvb.doc section .lb { align-items: center; min-height: 22px; }
 .acf .pvb.doc section.cut pre { color: var(--acf-muted); text-decoration: line-through; } .acf .pvb.doc section.cut .lb .nm { color: var(--acf-muted); text-decoration: line-through; } /* 꺼서 빠질 조각 — 자리에 둔 채로 (사용자 2026-12-01) */
 .acf .pvb.doc section .lb button.ico { margin-left: auto; width: 22px; height: 22px; padding: 0; border: 0; background: transparent; color: var(--acf-muted); border-radius: 5px; display: grid; place-items: center; cursor: pointer; }
@@ -1751,6 +1777,7 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .pvb .uhead { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
 .acf .pvb .uhead .ut2 { display: flex; flex-direction: column; gap: 3px; min-width: 0; } .acf .pvb .uhead b { font-size: 15px; line-height: 22px; } .acf .pvb .uhead .ukey { white-space: normal; overflow-wrap: anywhere; font-size: 12px; }
 .acf .pvb .uhead input.sw { margin-top: 3px; }
+.acf .pvb .uhead .uend { display: flex; align-items: center; gap: 6px; flex: none; } /* 정한 값 지우기(프로필 창)와 스위치 */
 .acf .pvb .sxr .uidle { margin: auto 0; align-self: center; text-align: center; display: flex; flex-direction: column; gap: 6px; max-width: 320px; } .acf .pvb .sxr .uidle b { font-size: 14px; }
 .acf .pvb .utot { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; align-items: center; margin: -4px 0 4px; font-size: 13px; }
 .acf .pvb .utot dt { color: var(--acf-muted); }

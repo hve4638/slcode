@@ -96,8 +96,9 @@ test('claude: session.units 는 지금 값을, session.unitEffect 는 항목 하
   try {
     // 지금 값은 글을 받지 않고 — slcode 는 auto memory 를 늘 끈다, 프로필 default 는 slcode 와 겹치는 Claude 도구를 막는다 (ticket slcode-profile-builtin-revamp)
     const { units } = await s.c.request('session.units', { id: s.id }) as { units: Record<string, boolean> };
-    assert.equal(Object.keys(units).length, 39, '표의 35 + default 가 막는 도구 줄 4');
+    assert.equal(Object.keys(units).length, 40, '표의 36 + default 가 막는 도구 줄 4');
     assert.equal(units['claude.memory'], false);
+    assert.equal(units['claude.featureFlags'], false, 'default 는 원격 기능 플래그를 끈다 (사용자 2026-12-10)');
     assert.deepEqual([units['claude.agent'], units['claude.workflow'], units['claude.tool:SendMessage'], units['claude.tool:EnterWorktree'], units['slcode.tools'], units['slcode.pin']], [false, false, false, false, true, true]);
     // 기능 무리 — 켜는 env(할 일 도구)는 꺼져 있고, 설정 키는 기본값
     assert.equal(units['claude.todo'], false);

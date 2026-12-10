@@ -1,0 +1,25 @@
+import { LoadSources } from './preview'
+import { PreviewMemory, PreviewSkill } from './protocol'
+
+role: 세션 구성 창·프로필 창의 목록 캐시 (ticket slcode-profile-builtin-revamp, 사용자 2026-12-10 "프로필 구성에 대해 해시를 구성하고, 그 해시를 키로 캐싱") — Claude 세션의 도구·스킬·서브에이전트·플러그인·MCP 서버 목록과 출처는 첫 턴의 init 에서야 와 세션 구성 창이 첫 턴 전에 비어 있었다. 목록을 정하는 결정적인 입력을 해시해 키로 쓰고, 그 키로 받아 둔 목록을 먼저 보인다. 동적인 것은 싣지 않는다: Claude Code 기본 system prompt 글과 첫 메시지 글(날짜·git 상태·원격 기능 플래그로 바뀐다), 바깥 MCP 서버의 도구와 상태(서버가 붙을 때 준다 — 서버 이름만 싣는다). slcode 자체 MCP 서버(slcode)의 도구는 싣는다. 키에 넣지 못하는 변화(원격 기능 플래그, 같은 판 플러그인 폴더 안의 파일, 하위 폴더의 스킬 파일)는 실제 실행이 고친다 — 첫 턴의 init 이 오면 그 세션의 키로 늘 다시 쓴다. 캐시는 이름과 출처만, 프롬프트 원문은 디스크에 남기지 않는다(unit-effects.json 과 같은 결정, 사용자 2026-11-30). 프로필 창의 profile-catalog.json 도 이 파일로 옮긴다(0.x — 옛 파일은 읽지 않는다)
+
+type ListEntry
+export val FILE
+export fn listKey(input) -> String {
+  role: 목록을 정하는 결정적인 입력의 해시(sha256 앞 16자). 넣는 것: Claude Code 판(SDK 판)·slcode 판·모델·작업 폴더, 실행 옵션(settingSources·claudeMdExcludes·skills 허용 목록·항목의 env·disallowedTools·설정 키·slcode MCP 서버 싣기), 실린 에이전트 플러그인(이름·빌드), 설정 파일과 폴더의 수정 시각(사용자·프로젝트의 settings.json·settings.local.json, plugins/installed_plugins.json, .mcp.json, skills·commands·agents 폴더), ~/.claude.json 의 MCP 서버 정의(최상위 mcpServers 와 이 폴더의 projects[cwd].mcpServers — 파일 전체는 턴마다 바뀌어 넣지 않는다), 작업 폴더와 그 위 폴더·사용자 폴더의 CLAUDE.md 가 있는가. 원격 기능 플래그는 넣지 않는다(값 1790개 가운데 관계없는 것도 자주 바뀐다 — 넣으면 늘 어긋난다)
+}
+export fn readList(dir, key) -> ListEntry? {
+  role: 상태 폴더의 list-cache.json 에서 그 키 — 없으면 null
+}
+export fn listEntry(names, got, src) -> ListEntry {
+  role: init 의 이름과 Claude Code 가 준 출처(getContextUsage)로 한 칸 — 출처를 주지 않은 스킬은 skillOrigin, 서브에이전트는 내장. core 의 session.sources 와 profileCatalog 가 같이 쓴다
+}
+export fn writeList(dir, key, entry) {
+  role: 그 키로 쓴다. 바깥 MCP 서버 도구(mcp__<서버>__*, slcode 것은 빼고)는 버린다(이번 응답에는 남는다). 받은 때(at)가 오래된 것부터 지워 32개까지 둔다
+}
+
+// 쓰는 곳
+// - core 의 새 요청 session.catalog {id} — Claude 세션만(Codex·ACP 는 null). 이 세션의 키(ClaudeSession.listKey)로 캐시를, 없으면 이 세션의 옵션으로 Claude Code 를 가짜 API 에 한 번 돌려(systemPreview 와 같은 실행 — previewNames 가 init·getContextUsage 도 받는다) 캐시를 쓰고 준다(이름만 — 출처는 session.sources 가 같은 칸에서). session.sources 도 첫 턴 전(session.ready 가 없다)이면 같은 칸을 쓴다. 첫 턴의 session.ready 가 오면 core 가 그 init 과 getContextUsage 로 이 세션의 키를 다시 쓴다(core 마다 한 번)
+// - 세션 구성 창(web/preview.js) — session.ready 가 아직 없으면 session.catalog 로 목록을 채운다: 캐시가 있으면 그것을 보이고 다시 돌리지 않는다(첫 턴이 고친다), 없으면 core 가 한 번 돌린다(약 2초, 요금 없음 — 사용자 2026-12-10). session.ready 가 오면 그 목록으로 바꾼다
+// - 프로필 창(profileCatalog) — 빈 폴더·모든 항목을 켠 옵션의 키로 같은 파일을 쓴다. 캐시를 먼저 보이고 뒤에서 다시 받는 것은 지금과 같다(프로필 창에는 고쳐 줄 첫 턴이 없다)
+// - 프롬프트 탭은 바꾸지 않는다 — 열면 지금처럼 가짜 API 로 받고, system prompt 글은 캐시하지 않는다

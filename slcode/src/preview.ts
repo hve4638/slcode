@@ -96,3 +96,17 @@ export function originOf(raw: string | undefined, plugin: string | null, agentPl
   if (/^(policy|managed|enterprise)/.test(r)) return 'managed';
   return 'other';
 }
+
+/** Claude Code 가 출처를 주지 않은 스킬 — 출처는 모델이 받는 스킬 목록(getContextUsage)에서 찾는데, 슬래시 명령용 스킬(플러그인·사용자 commands 등)은 그 목록에 없다.
+ *  이름이 '<플러그인>:<x>' 이고 그 플러그인이 실렸으면 그 플러그인, 실린 설정 범위(user·project)의 skills/·commands/ 에 있으면 그 범위, 없으면 내장 (사용자 2026-12-10 — 플러그인 명령이 내장으로 보였다) */
+export function skillOrigin(name: string, s: LoadSources): PreviewSkill {
+  const at = (root: string, x: string) => [path.join(root, 'skills', x, 'SKILL.md'), path.join(root, 'commands', `${x.replaceAll(':', '/')}.md`)].find((f) => fs.existsSync(f)) ?? null;
+  const i = name.indexOf(':'), p = i > 0 ? s.plugins.find((x) => x.name === name.slice(0, i)) : undefined;
+  if (p) return { name, source: originOf('plugin', p.name, s.agent), plugin: p.name, path: at(p.path, name.slice(i + 1)) };
+  const roots = { user: s.configDir, project: path.join(s.cwd, '.claude') } as const;
+  for (const source of ['user', 'project'] as const) {
+    const f = s.settingSources.includes(source) ? at(roots[source], name) : null;
+    if (f) return { name, source, plugin: null, path: f };
+  }
+  return { name, source: 'builtin', plugin: null, path: null };
+}

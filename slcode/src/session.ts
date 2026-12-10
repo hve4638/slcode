@@ -1,7 +1,7 @@
 // Claude 어댑터 — 세션 하나 = SDK query() 하나 (streaming input, 상시 프로세스, t3code ClaudeAdapter 와 같은 꼴).
 // SDK 메시지를 protocol.ts 의 벤더 중립 이벤트로 정규화해 EventLog 에 남기고 구독자에게 낸다.
 // 승인(canUseTool)은 Deferred 로 무기한 기다린다 — interrupt·close·프로세스 종료만 cancelled 로 푼다 (사용자 결정 2026-09-26).
-import { query, type Options, type Query, type SDKMessage, type SDKUserMessage, type PermissionResult, type PermissionUpdate } from '@anthropic-ai/claude-agent-sdk';
+import { query, type Options, type Query, type SDKMessage, type SDKSystemMessage, type SDKUserMessage, type PermissionResult, type PermissionUpdate } from '@anthropic-ai/claude-agent-sdk';
 import { captureOriginal, captureSystem, type Capture, type SystemCapture } from './promptCapture.js';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -9,6 +9,7 @@ import path from 'node:path';
 import type { AgentCommandEvent, AgentHookEvent, ApprovalDecision, ApprovalRequest, Attachment, CoreEvent, Usage, Limits, LimitWindow, McpStatus } from './protocol.js';
 import { EventLog, unrewound } from './eventLog.js';
 import { AgentSession, CLAUDE_EFFORTS, effortMisfit, type ApproveOpts, type Command, type ModelsResult, type VendorSources } from './base.js';
+import { listKey, type ListNames } from './listCache.js';
 import { originOf } from './preview.js';
 import { SLCODE_PROMPT } from './prompt.js';
 import type { UnitOptions } from './units.js';
@@ -136,7 +137,7 @@ export class ClaudeSession extends AgentSession {
   /** close(quiet) — core 교체로 내렸다. 끝난 뒤의 exited 도 남기지 않는다 */
   private quiet = false;
   private opts: SessionOptions;
-  private preview: { key: string; p: Promise<SystemCapture> } | null = null;
+  private preview: { key: string; p: Promise<SystemCapture>; names: Promise<{ names: ListNames; sources: VendorSources }> } | null = null;
   /** variantPreview 가 받은 것 — <모델|모드>|<이름> */
   private variants = new Map<string, Promise<SystemCapture>>();
   private running: Promise<void> = Promise.resolve();
@@ -217,14 +218,7 @@ export class ClaudeSession extends AgentSession {
   /** 실린 스킬·서브에이전트·지시 파일의 출처 — SDK getContextUsage(summary, 토큰 세는 요청 없이). 서브에이전트는 Claude Code 내장이 아닌 것만 온다 */
   async sources(): Promise<VendorSources> {
     if (!this.q) return null;
-    try {
-      const c = await this.q.getContextUsage({ detail: 'summary' });
-      return {
-        memory: c.memoryFiles.map((m) => ({ path: m.path, type: m.type })),
-        skills: (c.skills?.skillFrontmatter ?? []).map((k) => ({ name: k.name, source: k.source, plugin: k.pluginName ?? null, path: k.path ?? null })),
-        agents: c.agents.map((a) => ({ name: a.agentType, source: a.source, plugin: a.pluginId?.replace(/@.*$/, '') ?? null, path: a.path ?? null })),
-      };
-    } catch { return null; }
+    try { return sourcesOf(await this.q.getContextUsage({ detail: 'summary' })); } catch { return null; }
   }
 
   /** MCP 서버 상태 — SDK mcpServerStatus (failed 면 error 에 사유, source 는 실린 곳). 벤더가 안 떠 있으면 [] */
@@ -369,6 +363,11 @@ export class ClaudeSession extends AgentSession {
     const allow = this.opts.load?.skills;
     return allow ? skills.filter((s) => allow.includes(s)) : skills;
   }
+  /** init 의 이름들 (목록 캐시 listCache — 첫 턴의 session.ready 와 미리 보기 실행이 같이 쓴다) */
+  private namesOf(s: any): ListNames {
+    return { tools: s.tools ?? [], skills: this.shownSkills(s.skills ?? []), agents: s.agents ?? [], plugins: (s.plugins ?? []).map((p: { name: string; path: string }) => ({ name: p.name, path: p.path })),
+      mcp: (s.mcp_servers as { name: string; status: string }[] ?? []).map((m) => ({ name: m.name, status: m.status })) };
+  }
 
   /** js/ts 훅의 기록 (hookRunner) */
   emitHook(ev: AgentHookEvent | AgentCommandEvent) { if (!this.ended) this.emit(ev); }
@@ -438,15 +437,26 @@ export class ClaudeSession extends AgentSession {
 
   /** 이 세션이 보내는 system 글들과 messages 에 붙는 글 (ticket slcode-sidebar-revamp, 세션 구성) — 지금 실행의 옵션으로 Claude Code 를 가짜 API 에 한 번 돌려 받는다.
    *  모델·권한 모드마다 한 번 받아 둔다(모델별 문단, 모드별 안내가 다르다). 요금·대화 기록 없음, 훅은 끄고 돈다 */
-  systemPreview(): Promise<SystemCapture> {
+  systemPreview(): Promise<SystemCapture> { return this.previewRun().p; }
+  /** 같은 미리 보기 실행의 init 이름들과 출처(getContextUsage) — 첫 턴 전 세션 구성 창의 목록 (listCache, 사용자 2026-12-10) */
+  previewNames(): Promise<{ names: ListNames; sources: VendorSources }> { return this.previewRun().names; }
+  private previewRun() {
     const key = this.previewKey();
     if (this.preview?.key !== key) {
-      const p = this.capture(this.loadOptions(this.opts, true));
-      this.preview = { key, p };
+      const seen: { init?: SDKSystemMessage; sources?: VendorSources } = {};
+      const p = this.capture(this.loadOptions(this.opts, true), {
+        init: (m) => { seen.init ??= m; },
+        after: async (q) => { seen.sources = await q.getContextUsage({ detail: 'summary' }).then(sourcesOf, () => null); },
+      });
+      const names = p.then(() => ({ names: this.namesOf(seen.init ?? {}), sources: seen.sources ?? null }));
+      names.catch(() => {});
+      this.preview = { key, p, names };
       p.catch(() => { if (this.preview?.p === p) this.preview = null; }); // 실패는 다음에 다시
     }
-    return this.preview!.p;
+    return this.preview!;
   }
+  /** 목록 캐시의 키 (listCache) — 미리 보기 옵션에서 결정적인 것만. slcode MCP 서버는 만들지 않고 싣는가만 */
+  listKey(): string { return listKey(this.loadOptions({ ...this.opts, mcpServers: undefined }, true), { slcodeMcp: !!this.opts.mcpServers }); }
 
   /** 옵션 하나를 바꾼 systemPreview (ticket slcode-session-config-session-tab 2차, 프롬프트 칸 항목의 영향) — env 는 덮어쓸 값(null 은 지운다), load 는 바꾼 로드 설정. name 마다 받아 둔다 */
   variantPreview(name: string, change: { env?: Record<string, string | null>; load?: ClaudeLoad; disallow?: string[]; allow?: string[]; settings?: Record<string, unknown> }): Promise<SystemCapture> {
@@ -484,9 +494,9 @@ export class ClaudeSession extends AgentSession {
   }
 
   /** 권한 모드와 승인 콜백도 실행처럼 — 콜백이 없으면 Claude Code 가 EnterPlanMode 같은 도구를 빼서 messages 의 도구 목록이 달라진다. 가짜 API 라 도구를 부르지 않는다 */
-  private capture(o: Options): Promise<SystemCapture> {
+  private capture(o: Options, more?: Parameters<typeof captureSystem>[2]): Promise<SystemCapture> {
     const mode = this.log.meta.permissionMode ?? this.opts.permissionMode ?? null;
-    return captureSystem({ ...o, ...(mode ? { permissionMode: mode as any } : {}), allowDangerouslySkipPermissions: true, canUseTool: async () => ({ behavior: 'deny', message: 'preview' }) });
+    return captureSystem({ ...o, ...(mode ? { permissionMode: mode as any } : {}), allowDangerouslySkipPermissions: true, canUseTool: async () => ({ behavior: 'deny', message: 'preview' }) }, undefined, more);
   }
 
   private async run(opts: SessionOptions) {
@@ -645,4 +655,13 @@ function sessionScoped(suggestions: PermissionUpdate[], toolName: string): Permi
     .map((s: any) => ({ ...s, destination: 'session' })) as PermissionUpdate[];
   if (scoped.length) return scoped;
   return [{ type: 'addRules', rules: [{ toolName }], behavior: 'allow', destination: 'session' } as PermissionUpdate];
+}
+
+/** getContextUsage 의 출처 글 (세션 구성 창) — 실행 중 query 와 미리 보기 실행이 같이 쓴다 */
+function sourcesOf(c: Awaited<ReturnType<Query['getContextUsage']>>): VendorSources {
+  return {
+    memory: c.memoryFiles.map((m) => ({ path: m.path, type: m.type })),
+    skills: (c.skills?.skillFrontmatter ?? []).map((k) => ({ name: k.name, source: k.source, plugin: k.pluginName ?? null, path: k.path ?? null })),
+    agents: c.agents.map((a) => ({ name: a.agentType, source: a.source, plugin: a.pluginId?.replace(/@.*$/, '') ?? null, path: a.path ?? null })),
+  };
 }
