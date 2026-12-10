@@ -28,12 +28,12 @@ export type Units = Record<string, boolean>;
 export type Profile = PluginLayer & { prompt?: string; units?: Units };
 export const DEFAULT_PROFILE = 'default';
 // 기본 제공 (ticket slcode-profile-builtin-revamp, 사용자 2026-12-04, 조사 ws docs/report/slcode-profile-builtin-revamp/profile-units.html).
-// default 는 slcode 가 추천하는 세팅 — 전부 싣고, Claude Code 도구 중 slcode 와 겹치는 것(Agent·Workflow ↔ Subagent·teammate·flow, ListAgents·SendMessage ↔ slcode mail)과
+// default 는 slcode 가 추천하는 세팅 — 플러그인·slcode 요소를 전부 싣고, Claude 사용자·프로젝트 설정은 읽지 않는다(필요하면 claude.user·claude.project 를 켜 통째로 — 하나씩 싣는 우회로는 두지 않는다, 사용자 2026-12-11). Claude Code 도구 중 slcode 와 겹치는 것(Agent·Workflow ↔ Subagent·teammate·flow, ListAgents·SendMessage ↔ slcode mail)과
 // slcode 안에서 부작용이 있는 것(EnterWorktree·ExitWorktree — Claude 작업 폴더만 바뀌고 slcode 세션 폴더는 그대로)을 뺀다. 원격 기능 플래그도 끈다(claude.featureFlags — A/B 시험으로 같은 판의 도구·프롬프트가 세션마다 바뀌지 않게, 사용자 2026-12-10).
 // bare 는 slcode 요소를 최대한 뺀다 — 에이전트 플러그인(내장 포함)·slcode 절·slcode 도구·프롬프트 고정 없음. Claude 쪽은 값을 넘기지 않아 ~/.claude·프로젝트 설정을 따른다:
 // 늘 끄는 auto memory 도 claude.memory 켬으로 끄기 env 를 지워 설정에 맡긴다(설정이 없으면 Claude 기본, 켬)
 export const BUILTIN_PROFILES: Record<string, Profile> = {
-  default: { plugins: {}, rest: true, units: { 'claude.agent': false, 'claude.workflow': false, 'claude.tool:ListAgents': false, 'claude.tool:SendMessage': false, 'claude.tool:EnterWorktree': false, 'claude.tool:ExitWorktree': false, 'claude.featureFlags': false } },
+  default: { plugins: {}, rest: true, units: { 'claude.user': false, 'claude.project': false, 'claude.agent': false, 'claude.workflow': false, 'claude.tool:ListAgents': false, 'claude.tool:SendMessage': false, 'claude.tool:EnterWorktree': false, 'claude.tool:ExitWorktree': false, 'claude.featureFlags': false } },
   bare: { plugins: {}, rest: false, units: { 'claude.memory': true, 'slcode.display': false, 'slcode.messaging': false, 'slcode.background': false, 'slcode.flow': false, 'slcode.flows': false, 'slcode.team': false, 'slcode.tools': false, 'slcode.pin': false } },
 };
 /** Claude 로드 설정의 항목 키 */

@@ -38,11 +38,12 @@ async function installed() {
   return dir;
 }
 
-test('기본 제공: default 는 slcode 추천(겹치는 Claude 도구 끔), bare 는 slcode 요소 없음 — 고치거나 지울 수 없고, 없는 이름(옛 minimal 포함)은 default 로 띄우며 원래 이름을 알린다', async () => {
+test('기본 제공: default 는 slcode 추천(Claude 설정 읽지 않음, 겹치는 Claude 도구 끔), bare 는 slcode 요소 없음 — 고치거나 지울 수 없고, 없는 이름(옛 minimal 포함)은 default 로 띄우며 원래 이름을 알린다', async () => {
   const dir = tmp('state');
   assert.deepEqual(listProfiles(dir).map((r) => [r.name, r.builtin]), [['default', true], ['bare', true]]);
   const def = getProfile('default', dir)!, bare = getProfile('bare', dir)!;
   assert.equal(def.rest, true);
+  assert.deepEqual(loadSpec(def.units), { user: false, project: false, userMd: true, projectMd: true, builtinSkills: true }, 'Claude 사용자·프로젝트 설정은 읽지 않는다 (사용자 2026-12-11)');
   const d = unitOptions(def.units!, true);
   assert.deepEqual([d.disallow, d.env, d.sections, d.tools, d.pin], [['Agent', 'ListAgents', 'SendMessage', 'EnterWorktree', 'ExitWorktree'], { CLAUDE_CODE_DISABLE_WORKFLOWS: '1', CLAUDE_CODE_DISABLE_FEATURE_FLAGS: '1' }, [], true, true]);
   // bare — 플러그인 없음, Claude 설정은 그대로 읽고, auto memory 끄기 env 는 지워 설정에 맡긴다. slcode 절·도구·고정 없음
@@ -161,7 +162,7 @@ test('CLI: profile add·set·list, new --profile 은 없는 이름을 열기 전
   assert.equal(set.code, 0, set.stderr);
   assert.match(set.stdout, /^basic\n  plugins  core\n  claude   user off · project on · builtin skills hidden\n  items    claude\.memory=on slcode\.display=off /m);
   const list = await run(dir, ['profile', 'list']);
-  assert.match(list.stdout, /^default \(built-in\)\n  plugins  all\n  claude   user on · project on · builtin skills shown\n  items    claude\.agent=off claude\.workflow=off /m);
+  assert.match(list.stdout, /^default \(built-in\)\n  plugins  all\n  claude   user off · project off · builtin skills shown\n  items    claude\.agent=off claude\.workflow=off /m);
   assert.match(list.stdout, /^bare \(built-in\)\n  plugins  none\n  claude   user on · project on · builtin skills shown\n/m);
   const nope = await run(dir, ['new', '.', '--profile', 'nope']);
   assert.equal(nope.code, 2);
@@ -354,6 +355,6 @@ test('화면 요청(profile.*): 웹 api·카드 start-call 이 CLI 와 같은 �
 
 test('요약 줄은 끈 항목을 이름으로 — 도구는 도구 이름, slcode 절은 하나로 묶고 셋 넘으면 외 N (ticket profile-start-friction)', () => {
   const dir = tmp('state');
-  assert.equal(profileSummary(getProfile('default', dir)!), '플러그인 전부 · Claude 사용자 설정 · 프로젝트 설정 · 끈 항목 Agent, Workflow, ListAgents 외 4');
+  assert.equal(profileSummary(getProfile('default', dir)!), '플러그인 전부 · Claude 설정 끔 · 끈 항목 Agent, Workflow, ListAgents 외 4');
   assert.equal(profileSummary({ plugins: {}, rest: true, units: { 'claude.web': false, 'claude.git': false } }), '플러그인 전부 · Claude 사용자 설정 · 프로젝트 설정 · 끈 항목 WebFetch·WebSearch, git');
 });

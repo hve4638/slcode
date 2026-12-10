@@ -83,8 +83,10 @@ test('claude: session.units 는 지금 값을, session.unitEffect 는 항목 하
   const { runCore } = await import('../src/core.ts');
   const { connectSession } = await import('../src/client.ts');
   type Eff = { now: boolean; on: { where: string; text: string }[]; off: { where: string; text: string }[] };
+  // default 는 Claude 사용자·프로젝트 설정을 읽지 않는다(사용자 2026-12-11) — 설정을 읽는 프로필로 띄운다
+  await (await import('../src/profiles.ts')).addProfile('reads', 'default', dir, ['claude.user=on', 'claude.project=on']);
   const open = async () => {
-    const h = await runCore({ dir, cwd: work, permissionMode: 'bypassPermissions' });
+    const h = await runCore({ dir, cwd: work, permissionMode: 'bypassPermissions', profile: 'reads' });
     const c = await connectSession(h.sock);
     await c.request('core.own', { pid: process.pid });
     await c.request('session.attach', { id: h.session.id });

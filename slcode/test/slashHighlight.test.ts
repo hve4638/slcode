@@ -106,7 +106,10 @@ test('웹: 입력창·말풍선 맨 앞의 아는 슬래시 명령만 강조한�
   fs.writeFileSync(path.join(cwd, '.claude/skills/hl-demo/SKILL.md'), '---\nname: hl-demo\ndescription: test skill\n---\nhi\n');
   const { serveSession } = await import('../src/serve.ts');
   const { connectSession } = await import('../src/client.ts');
-  const h = await serveSession({ dir: tmp('slcode-slash-'), cwd, web: true, permissionMode: 'default' });
+  const sdir = tmp('slcode-slash-');
+  // default 는 Claude 사용자·프로젝트 설정을 읽지 않는다(사용자 2026-12-11) — 설정을 읽는 프로필로 띄운다
+  await (await import('../src/profiles.ts')).addProfile('reads', 'default', sdir, ['claude.user=on', 'claude.project=on']);
+  const h = await serveSession({ dir: sdir, cwd, web: true, permissionMode: 'default', profile: 'reads' });
   const c = await connectSession(h.sock);
   const id = h.session.id;
   let ends = 0;
@@ -411,7 +414,10 @@ test('웹: 사이드바는 고정 글 줄·활동 기록·"세션 구성" 한 �
   Object.assign(process.env, { HOME: home, ANTHROPIC_API_KEY: 'sk-ant-api03-FAKEKEYFAKEKEY', ANTHROPIC_BASE_URL: api.url, SLCODE_GRACE_SECS: '1' });
   const { serveSession } = await import('../src/serve.ts');
   const { connectSession } = await import('../src/client.ts');
-  const h = await serveSession({ dir: tmp('slcode-side-'), cwd: tmp('slcode-side-work-'), web: true, permissionMode: 'default' });
+  const sdir = tmp('slcode-side-');
+  // default 는 Claude 사용자·프로젝트 설정을 읽지 않는다(사용자 2026-12-11) — 설정을 읽는 프로필로 띄운다
+  await (await import('../src/profiles.ts')).addProfile('reads', 'default', sdir, ['claude.user=on', 'claude.project=on']);
+  const h = await serveSession({ dir: sdir, cwd: tmp('slcode-side-work-'), web: true, permissionMode: 'default', profile: 'reads' });
   const c = await connectSession(h.sock);
   try {
     await b.send('Emulation.setDeviceMetricsOverride', { width: 1300, height: 800, deviceScaleFactor: 1, mobile: false });

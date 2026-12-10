@@ -68,7 +68,9 @@ test('claude: 첫 프롬프트 전의 id 는 남기지 않는다, 기록이 없�
   const handles: { close: (r?: string) => Promise<void> }[] = [];
   /** 테스트가 소유자다 — 소유자가 없으면 core 는 기동 10초 뒤 'owner gone' 으로 닫혀 부하에서 턴이 끊겼다 (ticket slcode-tests-flaky-under-load). 연결은 core 가 닫힐 때 끊긴다 */
   const own = async (sock: string) => { const c = await connectSession(sock); await c.request('core.own', { pid: process.pid, follows: true }); return c; };
-  const open = async (o: { resume?: string } = {}) => { const h = await runCore({ dir, cwd: work, permissionMode: 'bypassPermissions', ...o }); handles.push(h); await own(h.sock); return h; };
+  // default 는 Claude 사용자·프로젝트 설정을 읽지 않는다(사용자 2026-12-11) — 설정을 읽는 프로필로 띄운다
+  await (await import('../src/profiles.ts')).addProfile('reads', 'default', dir, ['claude.user=on', 'claude.project=on']);
+  const open = async (o: { resume?: string } = {}) => { const h = await runCore({ dir, cwd: work, permissionMode: 'bypassPermissions', ...(o.resume ? {} : { profile: 'reads' }), ...o }); handles.push(h); await own(h.sock); return h; };
   try {
     // 빈 세션 — 훅이 돌아도 남기지 않고, 다시 띄우면 닫히지 않고 첫 턴이 돈다
     let h = await open();

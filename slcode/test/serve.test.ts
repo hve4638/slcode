@@ -475,7 +475,9 @@ test('MCP 상태: failed 는 사유가 붙고, 다시 연결은 그 서버만 �
   fs.writeFileSync(path.join(work, '.mcp.json'), JSON.stringify({ mcpServers: { broken: { command: path.join(work, 'no-such-node') } } }));
   fs.mkdirSync(path.join(work, '.claude'));
   fs.writeFileSync(path.join(work, '.claude', 'settings.local.json'), JSON.stringify({ enableAllProjectMcpServers: true }));
-  const h = await serveSession({ dir, cwd: work, web: false });
+  // default 는 Claude 사용자·프로젝트 설정을 읽지 않는다(사용자 2026-12-11) — 설정을 읽는 프로필로 띄운다
+  await (await import('../src/profiles.ts')).addProfile('reads', 'default', dir, ['claude.user=on', 'claude.project=on']);
+  const h = await serveSession({ dir, cwd: work, web: false, profile: 'reads' });
   const c = await connectSession(h.sock);
   let list: any[] = [];
   for (let t0 = Date.now(); Date.now() - t0 < 15000; await sleep(200)) { // 연결 시도가 끝날 때까지 (pending → failed)
