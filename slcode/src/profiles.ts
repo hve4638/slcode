@@ -255,7 +255,7 @@ export function listProfiles(stateDir?: string): ProfileRow[] {
 }
 
 /** Claude SDK 에 넘길 로드 설정 — settingSources·claudeMdExcludes(플래그 settings)·skills 허용 목록(null 이면 거르지 않는다)·벤더 env */
-export type ClaudeLoad = { settingSources: ('user' | 'project' | 'local')[]; claudeMdExcludes: string[]; skills: string[] | null; env: Record<string, string> };
+export type ClaudeLoad = { settingSources: ('user' | 'project' | 'local')[]; claudeMdExcludes: string[]; skills: string[] | null; env: Record<string, string>; pluginsOff: string[] };
 
 const subdirs = (d: string) => { try { return fs.readdirSync(d, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name); } catch { return []; } };
 
@@ -265,7 +265,7 @@ const subdirs = (d: string) => { try { return fs.readdirSync(d, { withFileTypes:
  *  모델 요청에서 뺀다 — 이름은 디렉터리 이름, 플러그인 것은 <플러그인>:<skill>. 사용자가 ~/.claude 에 설치한 Claude 플러그인의 skill 은 미리 알 수 없어
  *  내장 skill 을 숨기면 함께 빠진다. claude.ai 계정의 MCP 커넥터(Gmail·Drive 등)는 settingSources 와 상관없이 실려(실측) 사용자 설정을 끌 때
  *  ENABLE_CLAUDEAI_MCP_SERVERS=false 로 함께 끈다 */
-export function claudeLoad(c: ClaudeLoadSpec, cwd: string, env: NodeJS.ProcessEnv, plugins: { name: string; path: string }[]): ClaudeLoad {
+export function claudeLoad(c: ClaudeLoadSpec, cwd: string, env: NodeJS.ProcessEnv, plugins: { name: string; path: string }[], pluginsOff: string[] = []): ClaudeLoad {
   const config = path.resolve(env.CLAUDE_CONFIG_DIR || path.join(env.HOME || os.homedir(), '.claude'));
   const settingSources: ClaudeLoad['settingSources'] = [...(c.user ? ['user' as const] : []), ...(c.project ? ['project' as const, 'local' as const] : [])];
   const claudeMdExcludes: string[] = [];
@@ -284,5 +284,5 @@ export function claudeLoad(c: ClaudeLoadSpec, cwd: string, env: NodeJS.ProcessEn
     ...(c.user ? subdirs(path.join(config, 'skills')) : []),
     ...(c.project ? subdirs(path.join(cwd, '.claude/skills')) : []),
   ];
-  return { settingSources, claudeMdExcludes, skills, env: c.user ? {} : { ENABLE_CLAUDEAI_MCP_SERVERS: 'false' } };
+  return { settingSources, claudeMdExcludes, skills, env: c.user ? {} : { ENABLE_CLAUDEAI_MCP_SERVERS: 'false' }, pluginsOff };
 }

@@ -28,7 +28,9 @@ const instructionsHook = (h: ExportHarness) => ({ type: 'command', command: `cat
 
 /** export 판의 report.json — excluded 는 이 하네스 단독 실행에서 빠지거나 다르게 도는 것 */
 export type ExportReport = { harness: ExportHarness; name: string; version: string; build: string; values: string; excluded: string[]; source?: string };
-export type ExportResult = { name: string; harness: ExportHarness; removed: boolean; build: string | null; link: string | null; excluded: string[]; notes: string[] };
+/** warning — export 한 뒤 ~/.claude 에 이 플러그인과 이름이 같은 다른 Claude 플러그인이 켜져 있으면(Claude 만, ticket profile-plugin-conflict: 일반 claude 에서 한 이름공간에 섞인다 — 막지 않고 알린다).
+ *  text 와 되돌리는 명령 undo — 문구는 Gemini Neon 안(사용자 2026-12-10), CLI 는 'warning: <text>' 아래 'undo: <undo>' */
+export type ExportResult = { name: string; harness: ExportHarness; removed: boolean; build: string | null; link: string | null; excluded: string[]; notes: string[]; warning?: { text: string; undo: string } };
 
 export const exportLink = (ap: AgentPaths, h: ExportHarness, name: string) => path.join(ap.export, h, name);
 const readJson = (f: string): any => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return undefined; } };
@@ -47,10 +49,35 @@ function addScriptHooks(ap: AgentPaths, cbuild: string, plugin: string, h: Expor
 }
 
 /** Claude 가 export 한 플러그인에 주는 데이터 폴더 — <설정 폴더>/plugins/data/<이름>-slcode (agentPlugins.claudeDataDir 의 출처만 slcode) */
+const claudeConfig = (env: NodeJS.ProcessEnv) => env.CLAUDE_CONFIG_DIR || path.join(env.HOME || os.homedir(), '.claude');
 function claudeExportData(name: string, env: NodeJS.ProcessEnv) {
-  const config = env.CLAUDE_CONFIG_DIR || path.join(env.HOME || os.homedir(), '.claude');
-  return path.join(config, 'plugins', 'data', `${name}-${MARKETPLACE}`.replace(/[^A-Za-z0-9_-]/g, '-'));
+  return path.join(claudeConfig(env), 'plugins', 'data', `${name}-${MARKETPLACE}`.replace(/[^A-Za-z0-9_-]/g, '-'));
 }
+
+/** 설정 파일로 켠 Claude 플러그인 (ticket profile-plugin-conflict — slcode 의 겹침 판정 pluginOverlap 과 export 때의 같은 이름 경고가 같이 쓴다) — id 는 <이름>@<마켓플레이스>, file 은 켠 설정 파일(홈은 ~) */
+export type ClaudePlugin = { id: string; name: string; market: string; file: string };
+
+function tilde(p: string): string { const h = os.homedir(); return p === h || p.startsWith(h + path.sep) ? `~${p.slice(h.length)}` : p; }
+
+export function enabledClaudePlugins(sources: readonly ('user' | 'project' | 'local')[], configDir: string, cwd: string | null): ClaudePlugin[] {
+  const files = [
+    ...(sources.includes('user') ? [path.join(configDir, 'settings.json')] : []),
+    ...(cwd && sources.includes('project') ? [path.join(cwd, '.claude/settings.json')] : []),
+    ...(cwd && sources.includes('local') ? [path.join(cwd, '.claude/settings.local.json')] : []),
+  ];
+  const on = new Map<string, string | null>(); // id → 켠 파일, null 은 뒤 파일이 끔
+  for (const f of files) {
+    const ep = readJson(f)?.enabledPlugins;
+    if (ep && typeof ep === 'object') for (const [id, v] of Object.entries(ep)) on.set(id, v === true ? f : null);
+  }
+  const installed = readJson(path.join(configDir, 'plugins/installed_plugins.json'))?.plugins ?? {};
+  return [...on].flatMap(([id, f]) => {
+    const at = id.lastIndexOf('@');
+    if (!f || at <= 0 || !(id in installed)) return [];
+    return [{ id, name: id.slice(0, at), market: id.slice(at + 1), file: tilde(f) }];
+  });
+}
+
 
 /** 그 하네스의 export 판 — build/<식별자>/export/<하네스>/{<이름>/, report.json}. 있으면 다시 쓰고, 없으면 옆에 만든 뒤 rename */
 /** 켜 뒀지만 조건 때문에 기본 빌드에서 빠진 part — 사유는 세션 값(param·env)이 없어서, 또는 대상 part 가 꺼져서 (ticket slcode-agent-plugin-part-when, -part-when-part).
@@ -178,7 +205,9 @@ export function exportTo(ap: AgentPaths, name: string, e: PluginEntry, h: Export
     else { fs.rmSync(link, { force: true }); writeMarketplace(ap, h, names.filter((n) => n !== name)); }
     throw err;
   }
-  return { name, harness: h, removed: false, build: b.id, link, excluded: b.report.excluded, notes: [] };
+  const same = h === 'claude' ? enabledClaudePlugins(['user'], claudeConfig(env), null).filter((c) => c.name === name && c.market !== MARKETPLACE) : [];
+  const warning = same.length ? { text: `${name}@${MARKETPLACE} conflicts with ${same.map((c) => c.id).join(', ')} (${[...new Set(same.map((c) => c.file))].join(', ')}), loaded together as ${name}`, undo: `slcode plugin export ${name} --to claude --remove` } : null;
+  return { name, harness: h, removed: false, build: b.id, link, excluded: b.report.excluded, notes: [], ...(warning ? { warning } : {}) };
 }
 
 /** 리빌드 뒤 — 링크를 새 판으로 바꾼다. Claude 는 그것으로 끝(열린 세션은 /reload-plugins), Codex 는 캐시 복사본을 다시 쓴다. 실패는 notes 로 (리빌드를 막지 않는다) */

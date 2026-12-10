@@ -36,6 +36,7 @@ export async function pluginCommand(sub: string | undefined, args: string[], fla
         : r.build ? [`${r.harness}${r.harness === 'codex' ? ' (restricted)' : ''}: ${r.name}@slcode 로 export 했습니다 (빌드 ${r.build})`] : [`${r.harness}: ${r.name} 는 export 되어 있지 않습니다`];
       if (r.build && r.harness === 'codex') lines.push('  일부 기능만 지원하며 의도대로 동작하지 않을 수 있습니다.', '  codex 를 띄울 때 나오는 훅 검토 화면에서 Trust all and continue 를 고르면 지시문과 훅이 돕니다. 플러그인을 리빌드한 뒤에도 한 번 더 묻습니다.');
       if (r.build && r.harness === 'claude') lines.push('  열린 claude 세션은 /reload-plugins 로 싣습니다. 지시문은 새 세션부터 적용됩니다.');
+      if (r.warning) lines.push(`  warning: ${r.warning.text}`, `    undo: ${r.warning.undo}`);
       if (r.excluded.length) lines.push(`  빠지거나 다르게 도는 것:`, ...r.excluded.map((x) => `    - ${x}`));
       lines.push(...r.notes.filter((n) => n !== 'not exported').map((n) => `  참고: ${n}`));
       console.log(lines.join('\n'));

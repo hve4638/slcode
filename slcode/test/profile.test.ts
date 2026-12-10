@@ -132,9 +132,9 @@ test('Claude 로드: 출처는 settingSources 로, CLAUDE.md 만 끄면 claudeMd
   write(plug, { 'skills/hello/SKILL.md': 'x' });
   const env = { HOME: home };
   const all = { user: true, project: true, userMd: true, projectMd: true, builtinSkills: true };
-  assert.deepEqual(claudeLoad(all, cwd, env, []), { settingSources: ['user', 'project', 'local'], claudeMdExcludes: [], skills: null, env: {} });
+  assert.deepEqual(claudeLoad(all, cwd, env, []), { settingSources: ['user', 'project', 'local'], claudeMdExcludes: [], skills: null, env: {}, pluginsOff: [] });
   assert.deepEqual(claudeLoad({ ...all, user: false, project: false, builtinSkills: false }, cwd, env, [{ name: 'core', path: plug }]),
-    { settingSources: [], claudeMdExcludes: [], skills: ['core:hello'], env: { ENABLE_CLAUDEAI_MCP_SERVERS: 'false' } }, '설정을 모두 끈 꼴 — slcode 플러그인 skill 만, claude.ai 커넥터도 끈다');
+    { settingSources: [], claudeMdExcludes: [], skills: ['core:hello'], env: { ENABLE_CLAUDEAI_MCP_SERVERS: 'false' }, pluginsOff: [] }, '설정을 모두 끈 꼴 — slcode 플러그인 skill 만, claude.ai 커넥터도 끈다');
   assert.deepEqual(claudeLoad({ ...all, builtinSkills: false }, cwd, env, []).skills, ['mine', 'projs'], '켠 출처의 skill 은 허용 목록에 남긴다');
   assert.deepEqual(claudeLoad({ ...all, userMd: false }, cwd, env, []).claudeMdExcludes, [path.join(cfg, 'CLAUDE.md'), path.join(cfg, 'rules/**')]);
   const proj = claudeLoad({ ...all, projectMd: false }, cwd, env, []).claudeMdExcludes;

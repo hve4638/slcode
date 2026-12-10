@@ -96,7 +96,7 @@ export function pluginsPanel(call, { onChange } = {}) {
   }
   const exp = (name, h, remove) => act(name, remove ? `${HARNESS[h]} export 해제 중` : `${HARNESS[h]} 에 export 하는 중`, async (s) => {
     const r = (await call('plugins.export', { name, to: h, remove })).results[0];
-    s.notes = r.notes.filter((n) => n !== 'not exported');
+    s.notes = [...(r.warning ? [`warning: ${r.warning.text}`, `undo: ${r.warning.undo}`] : []), ...r.notes.filter((n) => n !== 'not exported')];
   });
   /** export·해제 확인 — 하네스 설정에 쓰고 지우는 일이라 스위치가 아니라 단추 + 이 확인을 거친다 (사용자 2026-11-01, 0.5.1 데모에서 part 대신 export 스위치를 눌러 해제됐다).
    *  카드 iframe 은 sandbox 라 confirm() 이 막혀 <dialog> 로 */

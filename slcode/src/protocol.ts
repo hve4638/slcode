@@ -253,6 +253,8 @@ export type { AgentCommandEvent, AgentHookEvent, AgentHookEffects } from 'slcode
 
 /** 세션에 실은 에이전트 플러그인 하나 — build 는 실은 빌드, current 는 지금 설정으로 빌드하면 나올 식별자(같으면 다시 실을 것이 없다, 지웠으면 null) */
 export type AgentPluginState = { name: string; version: string; build: string; values: string; current?: string | null };
+/** 플러그인 겹침 하나 (pluginOverlap) — name 은 겹친 이름, ids 는 관계된 Claude 플러그인 id, text 는 화면·알림에 그대로 보이는 한 줄, fix 는 고칠 명령(없으면 null) */
+export type PluginOverlap = { name: string; kind: 'hidden' | 'mixed'; ids: string[]; text: string; fix: string | null };
 /** 고를 수 있는 시작 프로필 — summary 는 화면에 그대로 보이는 한 줄 (profiles.profileSummary) */
 export type ProfileChoice = { name: string; builtin: boolean; summary: string };
 
@@ -351,7 +353,7 @@ export type Methods = {
   /** 이 세션에 실은 slcode 에이전트 플러그인 (ticket slcode-agent-plugin) — added 는 세션이 뜬 뒤 설치해 새 세션부터 실리는 것, pending 은 다시 싣기가
    *  지금 턴이 끝나기를 기다리는 중, profile 은 시작 프로필 이름(ticket slcode-session-profile). Claude·Codex 세션 */
   /** off 는 설치했지만 지금 설정으로 싣지 않고 실려 있지도 않은 것, own 은 이 세션만의 켜짐·꺼짐(meta.agentPlugins.<이름>.on — 없으면 프로필을 따른다, ticket slcode-session-config-session-tab), profileOff 는 이 세션의 선택이 없으면 프로필이 싣지 않을 것, builtin 은 slcode 에 든 내장 플러그인 이름(ticket slcode-builtin-orchestrate) */
-  'session.plugins': { params: { id: string }; result: { profile: string; plugins: AgentPluginState[]; added: string[]; off: string[]; own: Record<string, boolean>; profileOff: string[]; builtin: string[]; pending: boolean } };
+  'session.plugins': { params: { id: string }; result: { profile: string; plugins: AgentPluginState[]; added: string[]; off: string[]; own: Record<string, boolean>; profileOff: string[]; builtin: string[]; pending: boolean; overlaps: PluginOverlap[] } };
   /** 이 세션만 에이전트 플러그인(plugins: 이름 → 싣기)과 세션 구성 항목(units: 키 → 켬, units.ts)을 바꾼다 — true·false, null 은 프로필대로. 세션 구성 창의 '저장' 한 번에 여러 개를 보낸다.
    *  실을 것이 달라지면 지금 턴이 끝난 뒤 같은 대화로 core 를 다시 띄운다(core.replaced, 지시문까지 다음 턴부터). replace 는 core 가 다시 뜨는가(이미 기다리던 교체 포함).
    *  없는 플러그인·모르는 키, ACP 세션의 plugins 는 bad_request. later 면 값만 남기고 다시 띄우지 않는다 — 다음 기동부터 (사용자 2026-12-02)

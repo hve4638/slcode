@@ -59,6 +59,8 @@ export async function pluginCommand(sub, args, flags, dir, usage, tag = 'slcode-
                 lines.push('  일부 기능만 지원하며 의도대로 동작하지 않을 수 있습니다.', '  codex 를 띄울 때 나오는 훅 검토 화면에서 Trust all and continue 를 고르면 지시문과 훅이 돕니다. 플러그인을 리빌드한 뒤에도 한 번 더 묻습니다.');
             if (r.build && r.harness === 'claude')
                 lines.push('  열린 claude 세션은 /reload-plugins 로 싣습니다. 지시문은 새 세션부터 적용됩니다.');
+            if (r.warning)
+                lines.push(`  warning: ${r.warning.text}`, `    undo: ${r.warning.undo}`);
             if (r.excluded.length)
                 lines.push(`  빠지거나 다르게 도는 것:`, ...r.excluded.map((x) => `    - ${x}`));
             lines.push(...r.notes.filter((n) => n !== 'not exported').map((n) => `  참고: ${n}`));

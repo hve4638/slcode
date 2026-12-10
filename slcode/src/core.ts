@@ -33,6 +33,8 @@ import { Background, BG_DIR, BG_STOP_TOOL, endText } from './background.js';
 import { blockInspect, CODEX_ROUTE, codexArgs, codexUpstream, inspectBlocked, inspectEnv, keepsFirstParty, sdkVersion, startInspect, turnCalls, upstreamOf, type InspectProxy } from './inspect.js';
 import { InspectStore, maybeSweep } from './inspectDb.js';
 import { Activity } from './activity.js';
+import { enabledClaudePlugins, MARKETPLACE } from 'slcode-plugin/agentExport';
+import { pluginOverlaps } from './pluginOverlap.js';
 import { claudeLoad, DEFAULT_PROFILE, getProfile, listProfiles, loadSpec, profileSummary, sessionProfile, type Profile, type Units } from './profiles.js';
 import { promptOption } from './promptCapture.js';
 import { cachedEffect, dropSections, effect, isUnitKey, join, pieces, saveEffect, slcodeSection, unitDef, unitOptions, UNITS, type UnitDef } from './units.js';
@@ -50,7 +52,7 @@ import { cachedModels, prefetchModels, saveModels } from './modelCache.js';
 import { agentPaths, currentBuilds, loadSessionPlugins, reloadSessionPlugins, sessionCandidates, sessionLoads, SESSION_LINKS, unlinkSessionPlugins, type Loaded, type SessionPlugins } from 'slcode-plugin/agentPlugins';
 import { HookRunner, type LoadedCommand } from 'slcode-plugin/hookRunner';
 import { commandTable, completeInput, fullName, resolveCommand } from './pluginCommands.js';
-import { CoreError, ERR, FILES, PERMISSION_MODES, PROTOCOL_VERSION, TEAM_PRESETS, type AgentCommandEvent, type AgentHookEvent, type ApprovalRequest, type Attachment, type LoggedEvent, type Mail, type QueueItem, type MethodName, type TeamOptions, type TeamAgent, type Methods, type RequestFrame, type SessionInfo, type CoreEventBody, type PreviewBlock, type Vendor } from './protocol.js';
+import { CoreError, ERR, FILES, PERMISSION_MODES, PROTOCOL_VERSION, TEAM_PRESETS, type AgentCommandEvent, type AgentHookEvent, type ApprovalRequest, type Attachment, type LoggedEvent, type Mail, type QueueItem, type MethodName, type TeamOptions, type TeamAgent, type Methods, type RequestFrame, type SessionInfo, type CoreEventBody, type PreviewBlock, type PluginOverlap, type Vendor } from './protocol.js';
 import { parentBranch, type Worktree } from './worktree.js';
 
 /** 벤더 자식(claude CLI·codex)에 넘기지 않을 env — 워커 Claude 세션 안에서 띄우면 그 세션의 표식(CLAUDECODE·CLAUDE_CODE_SESSION_ID·
@@ -361,7 +363,10 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   // 링크는 옛 폴더의 세션이어도 이 상태 폴더 쪽에 둔다 — 빌드 정리(gcBuilds)가 상태 폴더의 sessions 만 훑어, 옛 폴더의 링크로는 쓰는 빌드를 지키지 못한다 (옛 폴더 호환, 1.0.0 에서 지운다: ticket slcode-remove-legacy-state-dir)
   const linksDir = sessionDir(P.sessionsDir, cwd, logFile.meta.id);
   if (!acp) try { agent = loadSessionPlugins(linksDir, env, logFile.meta.agentPlugins ?? {}, P.dir, harness, prof.profile, params, BUILTIN_DIR); } catch (e) { agentFailed = (e as Error).message; }
-  const load = !claude ? undefined : claudeLoad(spec, cwd, env, (agent?.loaded ?? []).map((l, i) => ({ name: l.name, path: agent!.plugins[i].path })));
+  // 에이전트 플러그인의 export 사본(<이름>@slcode)은 bare 가 아니면 끈다 (ticket profile-plugin-conflict, 사용자 2026-12-10 B안) — 켠 플러그인은 inline 으로만, 끈 플러그인은 어느 길로도 실리지 않고
+  // 같은 이름의 다른 Claude 플러그인과 섞이지 않는다. bare 는 일반 claude 와 같게 사본도 싣는다(사용자 2026-12-09)
+  const copiesOff = prof.name === 'bare' ? [] : sessionCandidates(P.dir, BUILTIN_DIR).map((c) => `${c.name}@${MARKETPLACE}`);
+  const load = !claude ? undefined : claudeLoad(spec, cwd, env, (agent?.loaded ?? []).map((l, i) => ({ name: l.name, path: agent!.plugins[i].path })), copiesOff);
   let agentLoaded: Loaded[] = agent?.loaded ?? [];
   // flow 를 싣는 플러그인 (ticket slcode-flow-plugin) — 지금 실린 플러그인의 세션 링크. 다시 싣기 뒤에는 새 목록. flow 엔진과 세션 지시의 flow 목록이 같이 본다
   function flowPlugins(): FlowPlugin[] { return agentLoaded.map((l) => ({ name: l.name, dir: path.join(linksDir, SESSION_LINKS, l.name) })); }
@@ -385,6 +390,12 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     const e = listEntry(names, sources, loadSrc(names.plugins));
     writeList(P.dir, key, e);
     return e;
+  }
+  /** 플러그인 겹침 (pluginOverlap, ticket profile-plugin-conflict) — 지금 실린 에이전트 플러그인과 이 세션의 설정 범위로 켜지는 Claude 플러그인. Claude 세션만 */
+  function overlaps(): PluginOverlap[] {
+    if (!load) return [];
+    const src = loadSrc([]), off = load.pluginsOff;
+    return pluginOverlaps(agentLoaded.map((l) => l.name), enabledClaudePlugins(src.settingSources, src.configDir, cwd).filter((c) => !off.includes(c.id)));
   }
   // team new --flow (ticket slcode-team-new-flow, 사용자 2026-11-30) — 플러그인 flow 도 찾게 플러그인을 실은 뒤, 벤더를 띄우기 전에 거절을 가린다. 거절이면 팀원은 뜨지 않는다
   let entering: Prepared | null = null;
@@ -826,7 +837,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     },
     'session.plugins': (_c, p) => {
       mine(p?.id);
-      if (acp) return { profile: prof.name, plugins: [], added: [], off: [], own: {}, profileOff: [], builtin: [], pending: false };
+      if (acp) return { profile: prof.name, plugins: [], added: [], off: [], own: {}, profileOff: [], builtin: [], pending: false, overlaps: [] };
       const vals = logFile.meta.agentPlugins ?? {};
       const cur = currentBuilds(vals, P.dir, harness, profileNow(), params, env, BUILTIN_DIR), cand = sessionCandidates(P.dir, BUILTIN_DIR);
       const own = Object.fromEntries(Object.entries(vals).flatMap(([n, v]) => (typeof v?.on === 'boolean' ? [[n, v.on]] : [])));
@@ -834,7 +845,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       const off = cand.map((c) => c.name).filter((n) => !(n in cur) && !agentLoaded.some((l) => l.name === n));
       // profileOff — 이 세션의 선택이 없으면 싣지 않을 것. 화면이 '프로필대로' 를 저장하기 전에 켜짐·꺼짐을 보인다
       const profileOff = cand.map((c) => c.name).filter((n) => !sessionLoads({}, profileNow(), n));
-      return { profile: prof.name, plugins: agentLoaded.map((l) => ({ name: l.name, version: l.version, build: l.build, values: l.values, current: cur[l.name] ?? null })), added: Object.keys(cur).filter((n) => !agentLoaded.some((l) => l.name === n)), off, own, profileOff, builtin: cand.filter((c) => c.builtin).map((c) => c.name), pending: reloadWanted };
+      return { profile: prof.name, plugins: agentLoaded.map((l) => ({ name: l.name, version: l.version, build: l.build, values: l.values, current: cur[l.name] ?? null })), added: Object.keys(cur).filter((n) => !agentLoaded.some((l) => l.name === n)), off, own, profileOff, builtin: cand.filter((c) => c.builtin).map((c) => c.name), pending: reloadWanted, overlaps: overlaps() };
     },
     // 이 세션만 에이전트 플러그인과 세션 구성 항목을 바꾼다 (ticket slcode-session-config-session-tab, 사용자 결정 2026-11-30·12-02) — 세션 구성 창의 저장 한 번에 여러 개.
     // plugins 는 meta.agentPlugins.<이름>.on, units 는 meta.units.<키>, null 은 프로필대로. 실을 것이 달라지면 setSystemPrompt 처럼 턴이 끝난 뒤 같은 대화로 core 를 다시 띄운다
@@ -940,7 +951,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       const change = 'env' in u ? { env: { [u.env]: now === !u.enable ? '1' : null } }
         : 'tools' in u ? (now ? { disallow: u.tools } : { allow: u.tools })
         : 'setting' in u ? { settings: { [u.setting]: now ? u.off : !u.off } }
-        : { load: claudeLoad({ ...spec, [u.spec]: !now }, cwd, env, (agent?.loaded ?? []).map((l, i) => ({ name: l.name, path: agent!.plugins[i].path }))) };
+        : { load: claudeLoad({ ...spec, [u.spec]: !now }, cwd, env, (agent?.loaded ?? []).map((l, i) => ({ name: l.name, path: agent!.plugins[i].path })), copiesOff) };
       const file = path.join(P.dir, 'unit-effects.json');
       try {
         const base = pieces(await s.systemPreview());

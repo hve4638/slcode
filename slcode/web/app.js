@@ -462,6 +462,17 @@ export function mountAgentFront(root, transport, opts = {}) {
   // 팀원 세션 (ticket slcode-team-agent, 사용자 2026-11-08) — kidAsks: 리더의 입력창 위 "팀원" 승인 줄, lockOver: 입력 제어 중인 팀원의 흐린 입력 상자 위 자물쇠 (paintLock·paintKids).
   // kidAsks 는 composer 밖(dock 위)에 둔다 — 리더 자신의 승인 카드가 composer 를 가려도 남는다
   const kidAsks = h('div', { class: 'kid-asks', hidden: '' });
+  // 플러그인 겹침 띠 (ticket profile-plugin-conflict, 사용자 2026-12-10: 입력창 바로 위에 짧게 한 번, X 로 닫는다) — 값은 session.plugins 의 overlaps.
+  // 세션마다 한 번: 닫으면 그 세션에서는 다시 보이지 않는다(화면 저장소 store). 새 세션은 겹침이 남아 있으면 다시 보인다
+  const warnBar = h('div', { class: 'warnbar', hidden: '' });
+  const warnKey = () => `slcode.overlapClosed.${current}`;
+  function paintWarn() {
+    const ovs = plugs?.overlaps ?? [];
+    warnBar.hidden = !ovs.length || store.get(warnKey()) === '1';
+    if (warnBar.hidden) return;
+    warnBar.replaceChildren(h('div', { class: 'wtx' }, ...ovs.map((o) => h('div', {}, `Plugin conflict: ${o.text}`, o.fix ? [' · fix: ', h('code', {}, o.fix)] : null))),
+      h('button', { class: 'wx', title: '닫기', 'aria-label': '닫기', onclick: () => { store.set(warnKey(), '1'); warnBar.hidden = true; } }, icon('x')));
+  }
   // 입력창 위 알약 줄 (ticket slcode-sidebar-revamp) — 세션 목록과 실행 중(에이전트·팀원·background). 채우는 쪽은 paintWk.
   // 큐와 함께 composer 밖(dock 위)에 둔다 — 승인 카드가 입력창 자리에 떠도 알약이 남는다 (사용자 2026-11-29)
   const wk = h('div', { class: 'wk' });
@@ -558,7 +569,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   // 배경색은 입력 상자(승인 카드가 떠 있으면 그 카드) 윗변에서 모서리 반지름만큼 내려온 높이(--solid)부터 — 글이 잘리는 선이 상자 뒤에 숨는다
   // dual chat 의 머리 자리 (ticket slcode-dual-chat) — 웹은 화면 틀(index.html 의 dual.js)이 채운다. 카드에는 없다(짝은 /dualchat 으로 옆 카드에)
   const dualLeft = h('span', { class: 'dual-left' }), dualRight = h('span', { class: 'dual-right' });
-  const below = h('div', { class: 'below' }, kidAsks, queueTray, wk, dock, composer);
+  const below = h('div', { class: 'below' }, kidAsks, queueTray, wk, warnBar, dock, composer);
   const center = h('div', { class: 'main' }, feed, below);
   center.addEventListener('pointerdown', () => el.classList.remove('peek'));
   el.append(
@@ -724,7 +735,7 @@ export function mountAgentFront(root, transport, opts = {}) {
     if (!current) return;
     const id = current;
     [plugs, sysp, units] = await Promise.all([rpc('session.plugins', { id }).catch(() => null), rpc('session.systemPrompt', { id }).catch(() => null), rpc('session.units', { id }).catch(() => null)]);
-    renderSide();
+    renderSide(); paintWarn();
   }
   // 이 세션의 system prompt 바꾸기 — 새 판으로 올리거나 다른 프롬프트로. core 가 턴이 끝난 뒤 다시 뜬다(core.replaced). 그때까지 기다린다고 보인다
   let promptBusy = false;
