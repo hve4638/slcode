@@ -194,6 +194,18 @@ export type ApprovalRequest = {
   input: unknown;
   /** 벤더가 제안한 영구 규칙 — core 는 세션 한정으로만 되돌린다 (session.approve remember) */
   suggestions: unknown[];
+  /** 벤더가 이 요청에 실어 보낸 것 전부 — 기록용. 화면은 읽지 않고 아래 칸만 읽는다 (ticket approval-reason, 사용자 2026-12-11: 보일지와 상관없이 받은 것은 다 남긴다) */
+  vendor?: unknown;
+  /** 사람이 읽는 사유 글 (Claude decisionReason, Codex reason) */
+  reason?: string;
+  /** 사유의 갈래 — Claude decisionReasonType 값 그대로 (safetyCheck·workingDir·rule·classifier …) */
+  reasonKind?: string;
+  /** 요청을 일으킨 경로 (허용 폴더 밖 등) */
+  blockedPath?: string;
+  /** 한 키로 허용되면 안 된다 — 거절에 초점 */
+  defaultToNo?: true;
+  /** 세션 동안 허용을 내지 않는다 (Claude suppressAlwaysAllowRule) */
+  noRemember?: true;
 };
 
 /** 서브에이전트(작업) 한 단계 — task.started → progress(주기)… → ended. toolUseId 는 띄운 Agent 도구 호출 (그 카드 안에 그린다) */

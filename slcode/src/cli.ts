@@ -650,7 +650,7 @@ function render(e: LoggedEvent) {
     case 'turn.start': console.log(`\n› ${ev.text}`); break;
     case 'tool.start': console.log(`\n⚙ ${ev.name} ${JSON.stringify(ev.input).slice(0, 200)}`); break;
     case 'tool.end': console.log(`  ${ev.ok ? '✓' : '✗'} ${ev.summary.split('\n')[0].slice(0, 120)}`); break;
-    case 'approval.requested': console.log(`\n? ${ev.name === 'AskUserQuestion' ? 'question' : 'approval'} ${ev.requestId} ${ev.name} ${JSON.stringify(ev.input).slice(0, 200)}\n  → respond ${ev.requestId} ${ev.name === 'AskUserQuestion' ? '--answer <text>' : 'allow|deny'}`); break;
+    case 'approval.requested': console.log(`\n? ${ev.name === 'AskUserQuestion' ? 'question' : 'approval'} ${ev.requestId} ${ev.name} ${JSON.stringify(ev.input).slice(0, 200)}${whyLine(ev)}\n  → respond ${ev.requestId} ${ev.name === 'AskUserQuestion' ? '--answer <text>' : 'allow|deny'}`); break;
     case 'approval.resolved': console.log(`  ↳ ${ev.requestId} ${ev.decision}`); break;
     case 'review': console.log(`  ⚖ auto review ${ev.decision}${ev.risk ? ` (risk ${ev.risk})` : ''}: ${ev.action}${ev.rationale ? ` — ${ev.rationale}` : ''}`); break;
     case 'session.imported': console.log(`\n● imported from ${ev.vendor} session ${ev.vendorSessionId}`); break;
@@ -659,10 +659,12 @@ function render(e: LoggedEvent) {
   }
 }
 type Question = { question: string; header?: string; multiSelect?: boolean; options?: { label: string; description?: string }[] };
+/** 승인 사유 한 줄 — 갈래·사유 글·경로 (ticket approval-reason). 없으면 빈 글 */
+const whyLine = (r: ApprovalRequest) => { const w = [r.reasonKind, r.reason, r.blockedPath].filter(Boolean).join(' · '); return w ? `\n  why: ${w}` : ''; };
 const questionsOf = (r: ApprovalRequest): Question[] => r.name === 'AskUserQuestion' ? ((r.input as { questions?: Question[] })?.questions ?? []) : [];
 function renderPending(r: ApprovalRequest) {
   const qs = questionsOf(r);
-  if (!qs.length) { console.log(`${r.requestId}  approval  ${r.name}  ${JSON.stringify(r.input).slice(0, 300)}\n  → respond ${r.requestId} allow|deny`); return; }
+  if (!qs.length) { console.log(`${r.requestId}  approval  ${r.name}  ${JSON.stringify(r.input).slice(0, 300)}${whyLine(r)}\n  → respond ${r.requestId} allow|deny`); return; }
   console.log(`${r.requestId}  question  ${qs.length === 1 ? qs[0].question : `${qs.length} questions`}`);
   qs.forEach((q, qi) => {
     if (qs.length > 1) console.log(`  [${qi + 1}] ${q.question}`);

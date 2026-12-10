@@ -407,8 +407,9 @@ export class AcpSession extends AgentSession {
       ? { questions: [{ question: String(tc.title ?? tc.rawInput?.question ?? 'Question'), header: '', multiSelect: false, options: options.map((o) => ({ label: o.name ?? o.optionId, description: '' })) }] }
       : t.input;
     const toolUseId = question ? null : tc.toolCallId ?? null;
-    this.pending.set(requestId, { requestId, toolUseId, name, input, suggestions: [], rpcId, options, question });
-    this.emit({ kind: 'approval.requested', requestId, toolUseId, name, input, suggestions: [] }, this.rawOn ? raw : undefined);
+    // params 전체는 vendor 에 — ACP 에는 사유 칸이 없다 (ticket approval-reason)
+    this.pending.set(requestId, { requestId, toolUseId, name, input, suggestions: [], vendor: p, rpcId, options, question });
+    this.emit({ kind: 'approval.requested', requestId, toolUseId, name, input, suggestions: [], vendor: p }, this.rawOn ? raw : undefined);
     this.emit({ kind: 'session.state', state: 'requires_action' });
   }
 

@@ -56,7 +56,7 @@ test('codex: initialize→thread/start→turn/start, 델타·도구·승인(acce
   assert.ok(kinds.includes('thinking.delta'));
   assert.ok(evs.some((e) => e.kind === 'text.delta' && e.text === 'echo:hello codex'));
   const ts = evs.find((e) => e.kind === 'tool.start'); assert.equal(ts.name, 'Bash'); assert.equal(ts.toolUseId, 'exec-1'); assert.equal(ts.input.command, 'touch x');
-  const ap = evs.find((e) => e.kind === 'approval.requested'); assert.equal(ap.name, 'Bash'); assert.equal(ap.toolUseId, 'exec-1'); assert.equal(ap.input.reason, 'outside sandbox');
+  const ap = evs.find((e) => e.kind === 'approval.requested'); assert.equal(ap.name, 'Bash'); assert.equal(ap.toolUseId, 'exec-1'); assert.equal(ap.reason, 'outside sandbox'); assert.equal(ap.input.reason, undefined); assert.equal((ap.vendor as any).reason, 'outside sandbox');
   assert.ok(evs.some((e) => e.kind === 'text.delta' && e.text === 'decision=acceptForSession'), 'remember → acceptForSession');
   const te = evs.find((e) => e.kind === 'tool.end'); assert.equal(te.ok, true); assert.equal(te.summary, 'ok');
   const end = evs.find((e) => e.kind === 'turn.end'); assert.equal(end.ok, true); assert.equal(end.costUsd, null); assert.equal(end.usage.output, 50);

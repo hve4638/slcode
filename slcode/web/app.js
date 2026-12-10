@@ -1777,7 +1777,7 @@ export function mountAgentFront(root, transport, opts = {}) {
     const parentCard = req.toolUseId && toolParent.has(req.toolUseId) ? tools.get(toolParent.get(req.toolUseId)) : null;
     const from = parentCard ? h('span', { class: 'from' }, `${parentCard._agent ?? 'Agent'} 서브에이전트`) : null;
     // 칩 줄 없이 — 승인은 도구 이름, 질문은 서브에이전트 출처가 있을 때만 머리 줄 (사용자 2026-11-08)
-    const card = h('div', { class: isQ ? 'card ask' : 'card' }, !isQ || from ? h('div', { class: 'head' }, isQ ? null : h('span', {}, toolLabel(req.name)), from) : null);
+    const card = h('div', { class: isQ ? 'card ask' : 'card' }, !isQ || from ? h('div', { class: 'head' }, isQ ? null : h('span', {}, toolLabel(req.name)), isQ ? null : quietKind(req), from) : null);
     if (isQ) buildQuestion(card, req); else buildApproval(card, req);
     cards.set(req.requestId, card);
     card._req = req; card._who = parentCard ? `${parentCard._agent ?? 'Agent'} · ` : '';
@@ -1798,22 +1798,45 @@ export function mountAgentFront(root, transport, opts = {}) {
     const was = composer.hidden;
     composer.hidden = !!next;
     if (was && !next) fitInput(); // 숨은 동안 들어온 글(되돌린 요청)은 높이를 잴 수 없었다 (ticket slcode-rewind-input-height)
-    if (next) { next.classList.add('live'); if (hadFocus) next.focus({ preventScroll: true }); }
+    if (next) { next.classList.add('live'); if (hadFocus) (next._focus ?? next).focus({ preventScroll: true }); }
     else if (hadFocus) input.focus();
   }
+  // 승인 사유 (ticket approval-reason, 사용자 2026-12-11 B안 + Q1) — 노란 박스는 사용자가 꼭 알아야 할 때만: Claude Code 안전 검사(전체 액세스에서도 묻는다)와
+  // 기본 거절(자동 검토를 못 함). ask 규칙·작업 폴더 밖·Codex 가 쓴 이유처럼 의도된 승인은 갈래를 머리 줄 오른쪽 회색 글자로, 사유 글·경로는 머리 줄 아래 회색 한 줄로.
+  // 사유 글은 벤더 원문 그대로 (번역하면 미묘한 보안 사유의 뜻이 틀어진다)
+  const REASON_KINDS = { workingDir: '작업 폴더 밖', rule: 'ask 규칙', classifier: '자동 승인 검토', hook: '훅', mode: '권한 모드', sandboxOverride: '샌드박스 밖' };
+  const loudReason = (req) => req.reasonKind === 'safetyCheck' || !!req.defaultToNo;
+  function quietKind(req) {
+    const k = loudReason(req) ? null : REASON_KINDS[req.reasonKind];
+    return k ? h('span', { class: 'why-k' }, k) : null;
+  }
+  function reasonBlock(req) {
+    const path = req.blockedPath ? h('code', {}, req.blockedPath) : null;
+    if (loudReason(req)) {
+      const safety = req.reasonKind === 'safetyCheck';
+      return h('div', { class: 'why-warn' }, h('span', { class: 'k' }, icon(safety ? 'triangleAlert' : 'shieldAlert'), safety ? '안전 경고' : '자동 검토 불가'), req.reason ? h('span', { class: 't' }, req.reason) : null, path);
+    }
+    return req.reason || path ? h('div', { class: 'why' }, req.reason ? h('span', {}, req.reason) : null, path) : null;
+  }
   function buildApproval(card, req) {
+    const why = reasonBlock(req);
+    if (why) card.append(why);
     const arg = toolArg(req.name, req.input);
     if (arg) card.append(h('pre', {}, arg));
     if (!(req.input && typeof req.input === 'object' && Object.keys(req.input).length === 1 && arg)) card.append(h('details', { class: 'chev in' }, h('summary', {}, '입력'), h('pre', {}, JSON.stringify(req.input, null, 2))));
     // 거절(Esc·버튼)은 Claude Code 처럼 턴도 끝낸다 (ticket slcode-question-esc-chat, 사용자 2026-11-08)
     const decide = (decision, remember) => rpc('session.approve', { id: current, requestId: req.requestId, decision, remember, ...(decision === 'deny' ? { interrupt: true } : {}) });
     card.tabIndex = 0;
-    card.onkeydown = (e) => { if (e.target !== card) return; if (e.key === 'Enter') { e.preventDefault(); decide('allow', e.shiftKey); } else if (e.key === 'Escape') { e.preventDefault(); decide('deny', false); } };
+    // defaultToNo — 한 키로 허용되지 않게: Enter 허용 없음, 허용 강조를 빼고 거절에 초점. noRemember — 세션 동안 허용을 내지 않는다
+    const no = !!req.defaultToNo;
+    card.onkeydown = (e) => { if (e.target !== card) return; if (e.key === 'Enter' && !no) { e.preventDefault(); decide('allow', e.shiftKey && !req.noRemember); } else if (e.key === 'Escape') { e.preventDefault(); decide('deny', false); } };
+    const deny = h('button', { class: 'danger', title: 'Esc', onclick: () => decide('deny', false) }, '거절');
     card.append(h('div', { class: 'btns' },
-      h('button', { class: 'primary', title: 'Enter', onclick: () => decide('allow', false) }, '허용'),
-      h('button', { title: 'Shift+Enter', onclick: () => decide('allow', true) }, '세션 동안 허용'),
-      h('button', { class: 'danger', title: 'Esc', onclick: () => decide('deny', false) }, '거절'),
+      h('button', { class: no ? '' : 'primary', title: no ? null : 'Enter', onclick: () => decide('allow', false) }, '허용'),
+      req.noRemember ? null : h('button', { title: no ? null : 'Shift+Enter', onclick: () => decide('allow', true) }, '세션 동안 허용'),
+      deny,
     ));
+    if (no) card._focus = deny;
   }
   // 질문 카드 — Claude Code TUI 를 따른다 (사용자 2026-09-28): 질문마다 탭, 마지막 탭은 제출(답변 검토), 'Chat about this' 는 선택지 목록 맨 아래 구분선 밑 항목 (사용자 2026-11-08).
   // 질문이 하나면 탭 없이 헤더 칩만, 단일 선택은 고르는 즉시 제출.

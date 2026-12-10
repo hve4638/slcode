@@ -350,6 +350,15 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .card .head { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; }
 /* 서브에이전트가 낸 요청이면 헤더 끝에 출처 */
 .acf .card .head .from { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--acf-muted); }
+/* 승인 사유 (ticket approval-reason, 사용자 2026-12-11 B안 + Q1) — 노란 박스는 안전 경고·기본 거절만, 의도된 승인은 머리 줄 오른쪽 갈래와 그 아래 회색 한 줄 */
+.acf .card .head .why-k { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--acf-muted); }
+.acf .card .head .why-k + .from { margin-left: 0; }
+.acf .card .why { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin-top: -2px; font-size: 13px; color: var(--acf-muted); overflow-wrap: anywhere; }
+.acf .card .why-warn { display: grid; gap: 2px; padding: 6px 10px; border-radius: 8px; background: color-mix(in srgb, var(--acf-warn) 12%, transparent); font-size: 13px; overflow-wrap: anywhere; }
+.acf .card .why-warn .k { display: flex; gap: 6px; align-items: center; font-weight: 600; color: var(--acf-warn); }
+.acf .card .why-warn .k svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.acf .card .why-warn .t { font-size: 12.5px; }
+.acf .card :is(.why, .why-warn) code { justify-self: start; padding: 0 6px; border-radius: 5px; background: var(--acf-soft); font-size: 12px; }
 .acf .card pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 200px; overflow: auto; background: var(--acf-soft); border-radius: 8px; padding: 8px 10px; }
 /* 명령 미리보기는 본문 크기로, 펼친 입력 원문은 한 단계 작게 */
 .acf .card > pre { border: 1px solid var(--acf-line); padding: 6px 10px; }

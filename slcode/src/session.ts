@@ -519,10 +519,10 @@ export class ClaudeSession extends AgentSession {
         allowDangerouslySkipPermissions: true, // bypassPermissions 로 바꿀 수 있게 (그 자체로 우회하지 않는다 — 모드는 위 permissionMode)
         ...(this.log.meta.effort ? { effort: this.log.meta.effort as any } : {}),
         ...(resume ? { resume, ...(this.resumeAt ? { resumeSessionAt: this.resumeAt } : {}) } : {}),
-        canUseTool: (toolName, input, { suggestions, toolUseID }) =>
+        canUseTool: (toolName, input, { signal: _signal, ...o }) =>
           new Promise<PermissionResult>((resolve) => {
             const requestId = randomUUID().slice(0, 8);
-            const req: ApprovalRequest = { requestId, toolUseId: toolUseID ?? null, name: toolName, input, suggestions: suggestions ?? [] };
+            const req: ApprovalRequest = { requestId, toolUseId: o.toolUseID ?? null, name: toolName, input, suggestions: o.suggestions ?? [], vendor: o, ...reasonOf(o) };
             this.pending.set(requestId, { ...req, resolve });
             this.emit({ kind: 'approval.requested', ...req });
             this.emit({ kind: 'session.state', state: 'requires_action' });
@@ -651,6 +651,18 @@ export class ClaudeSession extends AgentSession {
 }
 
 /** 벤더 제안 규칙을 세션 한정으로 (t3code acceptForSession) — 제안이 없으면 도구 전체 허용 규칙 하나 */
+/** canUseTool 옵션 → 화면용 사유 칸 (ticket approval-reason). decisionReasonType 은 SDK 가 보내지만 타입에 없다 (0.3.322 실측) */
+function reasonOf(o: { decisionReason?: string; blockedPath?: string; defaultToNo?: boolean; suppressAlwaysAllowRule?: boolean }): Partial<ApprovalRequest> {
+  const kind = (o as { decisionReasonType?: unknown }).decisionReasonType;
+  return {
+    ...(o.decisionReason ? { reason: o.decisionReason } : {}),
+    ...(typeof kind === 'string' ? { reasonKind: kind } : {}),
+    ...(o.blockedPath ? { blockedPath: o.blockedPath } : {}),
+    ...(o.defaultToNo ? { defaultToNo: true as const } : {}),
+    ...(o.suppressAlwaysAllowRule ? { noRemember: true as const } : {}),
+  };
+}
+
 function sessionScoped(suggestions: PermissionUpdate[], toolName: string): PermissionUpdate[] {
   const scoped = suggestions
     .filter((s: any) => s && typeof s === 'object')

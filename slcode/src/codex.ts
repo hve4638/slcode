@@ -366,21 +366,23 @@ export class CodexSession extends AgentSession {
   // ---- 서버 요청 → 승인
   private onServerRequest(id: number | string, method: string, p: any) {
     const requestId = randomUUID().slice(0, 8);
+    // params 전체는 vendor 에 남기고 reason 은 화면용 칸으로 (ticket approval-reason)
     const put = (kind: Pending['kind'], name: string, toolUseId: string | null, input: unknown) => {
-      this.pending.set(requestId, { requestId, toolUseId, name, input, suggestions: [], rpcId: id, kind });
-      this.emit({ kind: 'approval.requested', requestId, toolUseId, name, input, suggestions: [] });
+      const req: ApprovalRequest = { requestId, toolUseId, name, input, suggestions: [], vendor: p, ...(typeof p?.reason === 'string' && p.reason ? { reason: p.reason } : {}) };
+      this.pending.set(requestId, { ...req, rpcId: id, kind });
+      this.emit({ kind: 'approval.requested', ...req });
       this.emit({ kind: 'session.state', state: 'requires_action' });
     };
     switch (method) {
       case 'item/commandExecution/requestApproval': case 'execCommandApproval':
-        return put('command', 'Bash', p.itemId ?? null, { command: p.command, cwd: p.cwd, ...(p.reason ? { reason: p.reason } : {}) });
+        return put('command', 'Bash', p.itemId ?? null, { command: p.command, cwd: p.cwd });
       case 'item/fileChange/requestApproval': case 'applyPatchApproval':
-        return put('file', 'Edit', p.itemId ?? null, { ...(p.reason ? { reason: p.reason } : {}), ...(p.grantRoot ? { grantRoot: p.grantRoot } : {}) });
+        return put('file', 'Edit', p.itemId ?? null, { ...(p.grantRoot ? { grantRoot: p.grantRoot } : {}) });
       case 'item/tool/requestUserInput':
         // AskUserQuestion 과 같은 꼴로 — 프런트의 질문 카드가 그대로 쓴다. 답은 updatedInput.answers {질문문: '답'} 로 돌아온다
         return put('question', 'AskUserQuestion', p.itemId ?? null, { questions: (p.questions ?? []).map((q: any) => ({ id: q.id, question: q.question, header: q.header, multiSelect: false, options: (q.options ?? []).map((o: any) => ({ label: o.label, description: o.description })) })) });
       case 'item/permissions/requestApproval':
-        return put('permissions', 'Permissions', p.itemId ?? null, { permissions: p.permissions, cwd: p.cwd, ...(p.reason ? { reason: p.reason } : {}) });
+        return put('permissions', 'Permissions', p.itemId ?? null, { permissions: p.permissions, cwd: p.cwd });
       case 'mcpServer/elicitation/request':
         return put('elicitation', 'Elicitation', null, p);
       default:
