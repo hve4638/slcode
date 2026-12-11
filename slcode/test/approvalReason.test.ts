@@ -108,7 +108,9 @@ test('승인 사유: 전체 액세스의 ask 규칙은 회색 갈래, 안전 검
   const { serveSession } = await import('../src/serve.ts');
   const { connectSession } = await import('../src/client.ts');
   const dir = tmp('slcode-apreason-');
-  const h = await serveSession({ dir, cwd, web: true, permissionMode: 'bypassPermissions' });
+  // default 는 프로젝트 설정(.claude/settings.json 의 ask 규칙)을 읽지 않는다 (사용자 2026-12-11) — 읽는 프로필로 띄운다
+  await (await import('../src/profiles.ts')).addProfile('reads', 'default', dir, ['claude.project=on']);
+  const h = await serveSession({ dir, cwd, web: true, permissionMode: 'bypassPermissions', profile: 'reads' });
   const c = await connectSession(h.sock);
   const id = h.session.id;
   let ended = false;

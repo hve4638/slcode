@@ -402,8 +402,8 @@ export class ClaudeSession extends AgentSession {
     // 프로필이 끄는 Claude 플러그인(에이전트 플러그인의 export 사본 — profiles.claudeLoad pluginsOff)
     const off = opts.load?.pluginsOff.length ? { enabledPlugins: { ...(opts.agent?.settings?.enabledPlugins as object | undefined), ...Object.fromEntries(opts.load.pluginsOff.map((id) => [id, false])) } } : {};
     const settings = { ...opts.agent?.settings, ...(excludes.length ? { claudeMdExcludes: excludes } : {}), ...off, remoteControlAtStartup: false, ...unitSettings, ...permissions, ...(conn ? { env: { ...(opts.agent?.settings?.env as object | undefined), ...conn } } : {}) };
-    // slcode 고정 지시, 그 뒤에 팀 지시와 에이전트 플러그인의 지시문 (ticket slcode-append-system-prompt·slcode-agent-plugin)
-    const append = [opts.slcode ?? SLCODE_PROMPT, opts.family, opts.agent?.append].filter(Boolean).join('\n\n');
+    // slcode 고정 지시, 그 뒤에 팀 지시와 에이전트 플러그인의 지시문 (ticket slcode-append-system-prompt·slcode-agent-plugin), 끝에 slcode 가 읽은 지침 파일 (ticket profile-default-trim)
+    const append = [opts.slcode ?? SLCODE_PROMPT, opts.family, opts.agent?.append, opts.load?.instructions].filter(Boolean).join('\n\n');
     const disallowedTools = [...(opts.noAsk ? ['AskUserQuestion'] : []), ...(opts.units?.disallow ?? [])];
     return {
       cwd: this.cwd,

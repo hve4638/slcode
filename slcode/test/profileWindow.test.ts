@@ -173,10 +173,13 @@ test('웹 시작 화면의 프로필 창: 세션 구성 창과 같은 탭(첫 �
     assert.equal(await b.ev(`document.querySelector('.pright').classList.contains('full')`), false);
     // 고급 설정 — 첫 무리가 Claude 설정 읽기(사용자·프로젝트 설정과 그 CLAUDE.md)
     await b.ev(`[...document.querySelectorAll('.pvd .tabs button')].find((x) => x.textContent.startsWith('고급')).click()`);
-    await b.until(`document.querySelector('.ufh')`, '고급 설정');
+    await b.until(`document.querySelector('.uplist, .ufh')`, '고급 설정');
+    await b.ev(`document.querySelector('.uplist[data-page="claude"]')?.click()`); // 첫 쪽이면 Claude 쪽으로
     assert.equal(await b.ev(`document.querySelector('.ufh .nm').textContent`), 'Claude 설정 읽기');
     await b.ev(`document.querySelector('.ufh').click()`);
-    for (const k of ['claude.user', 'claude.userMd', 'claude.project', 'claude.projectMd']) assert.ok(await b.ev(`!!document.querySelector('[data-u="${k}"] input.sw')`), k);
+    for (const k of ['claude.user', 'claude.userMd', 'claude.project']) assert.ok(await b.ev(`!!document.querySelector('[data-u="${k}"] input.sw')`), k);
+    // 지침 파일 삽입은 스위치 대신 값 넷을 고르는 칸 (ticket profile-default-trim)
+    assert.equal(await b.ev(`document.querySelectorAll('[data-u="claude.contextFiles"] select.usel option:not([disabled])').length`), 4);
     // 도구 탭 — profile.catalog 의 목록, 줄을 골라 오른쪽 스위치로 끄면 바로 저장
     await b.ev(`[...document.querySelectorAll('.pvd .tabs button')].find((x) => x.textContent.startsWith('도구')).click()`);
     await b.until(`document.querySelector('.pvl .it[data-k="t:Bash"]')`, '도구 목록');
@@ -206,6 +209,7 @@ test('웹 시작 화면의 프로필 창: 세션 구성 창과 같은 탭(첫 �
     await b.ev(`[...document.querySelectorAll('.prpage .pitem')].find((x) => x.querySelector('.nm').textContent === 'default').click()`);
     await b.until(`document.querySelector('.prpage .phd h2').textContent === 'default'`, 'default');
     await b.ev(`[...document.querySelectorAll('.pvd .tabs button')].find((x) => x.textContent.startsWith('고급')).click()`);
+    await b.ev(`document.querySelector('.uplist[data-page="claude"]')?.click()`); // 첫 쪽이면 Claude 쪽으로
     await b.ev(`(() => { const f = document.querySelector('.ufh'); if (f.getAttribute('aria-expanded') !== 'true') f.click(); })()`); // 펼친 무리는 프로필을 바꿔도 남는다
     assert.equal(await b.ev(`(() => { const l = [...document.querySelectorAll('.pvd .urow input.sw')]; return l.length > 0 && l.every((x) => x.disabled); })()`), true);
     assert.equal(await b.ev(`document.querySelector('.pvsave').textContent`), '기본 제공 프로필은 고칠 수 없습니다');
@@ -234,7 +238,8 @@ test('세션 구성 창의 세션 탭: 이 세션만 바꾼 것을 현재 프로
     assert.deepEqual(await b.ev(btns), [['현재 프로필(w)에 덮어쓰기', true], ['새 프로필로 저장', false]], '바꾼 것이 없으면 덮어쓸 것이 없다');
     // 고급 설정에서 훅을 끈다(저장 전) → 세션 탭에서 덮어쓰기
     await b.ev(`[...document.querySelectorAll('.pvd .tabs button')].find((x) => x.textContent.startsWith('고급')).click()`);
-    await b.until(`document.querySelector('.ufh')`, '고급 설정');
+    await b.until(`document.querySelector('.uplist, .ufh')`, '고급 설정');
+    await b.ev(`document.querySelector('.uplist[data-page="claude"]')?.click()`); // 첫 쪽이면 Claude 쪽으로
     await b.ev(`[...document.querySelectorAll('.ufh')].find((x) => x.textContent.includes('도구')).click()`);
     await b.until(`document.querySelector('[data-u="claude.hooks"] input.sw:not([disabled])')`, '훅 스위치');
     await b.ev(`document.querySelector('[data-u="claude.hooks"] input.sw').click()`);
@@ -246,7 +251,8 @@ test('세션 구성 창의 세션 탭: 이 세션만 바꾼 것을 현재 프로
     assert.equal(await b.ev(`!!document.querySelector('.pvd .uown')`), false, '세션만 바꾼 것이 남지 않는다');
     // 새 프로필 — 이름을 묻고, 지금 프로필 위에 저장 전 값을 얹는다
     await b.ev(`[...document.querySelectorAll('.pvd .tabs button')].find((x) => x.textContent.startsWith('고급')).click()`);
-    await b.until(`document.querySelector('.ufh')`, '고급 설정');
+    await b.until(`document.querySelector('.uplist, .ufh')`, '고급 설정');
+    await b.ev(`document.querySelector('.uplist[data-page="claude"]')?.click()`); // 첫 쪽이면 Claude 쪽으로
     await b.ev(`[...document.querySelectorAll('.ufh')].find((x) => x.textContent.includes('컨텍스트')).click()`);
     await b.until(`document.querySelector('[data-u="claude.git"] input.sw:not([disabled])')`, 'git 스위치');
     await b.ev(`document.querySelector('[data-u="claude.git"] input.sw').click()`);

@@ -80,9 +80,10 @@ test('claude: session.units 는 지금 값을, session.unitEffect 는 항목 하
   Object.assign(process.env, { HOME: home, ANTHROPIC_API_KEY: 'sk-ant-api03-FAKEKEYFAKEKEY', ANTHROPIC_BASE_URL: api.url, SLCODE_GRACE_SECS: '1' });
   fs.mkdirSync(path.join(home, '.claude'), { recursive: true });
   fs.writeFileSync(path.join(home, '.claude/CLAUDE.md'), '# mine\nUSER-MD-BODY\n');
+  fs.writeFileSync(path.join(work, 'CLAUDE.md'), 'PROJECT-MD-BODY\n');
   const { runCore } = await import('../src/core.ts');
   const { connectSession } = await import('../src/client.ts');
-  type Eff = { now: boolean; on: { where: string; text: string }[]; off: { where: string; text: string }[] };
+  type Eff = { now: boolean | string | null; on: { where: string; text: string }[]; off: { where: string; text: string }[] };
   // default 는 Claude 사용자·프로젝트 설정을 읽지 않는다(사용자 2026-12-11) — 설정을 읽는 프로필로 띄운다
   await (await import('../src/profiles.ts')).addProfile('reads', 'default', dir, ['claude.user=on', 'claude.project=on']);
   const open = async () => {
@@ -96,7 +97,7 @@ test('claude: session.units 는 지금 값을, session.unitEffect 는 항목 하
   try {
     // 지금 값은 글을 받지 않고 — slcode 는 auto memory 를 늘 끈다, 프로필 default 는 slcode 와 겹치는 Claude 도구를 막는다 (ticket slcode-profile-builtin-revamp)
     const { units } = await s.c.request('session.units', { id: s.id }) as { units: Record<string, boolean> };
-    assert.equal(Object.keys(units).length, 40, '표의 36 + default 가 막는 도구 줄 4');
+    assert.equal(Object.keys(units).length, 55, '표의 36 + default 가 막는 도구 줄 9 + 끄는 스킬 줄 10');
     assert.equal(units['claude.memory'], false);
     assert.equal(units['claude.featureFlags'], false, 'default 는 원격 기능 플래그를 끈다 (사용자 2026-12-10)');
     assert.deepEqual([units['claude.agent'], units['claude.workflow'], units['claude.tool:SendMessage'], units['claude.tool:EnterWorktree'], units['slcode.tools'], units['slcode.pin']], [false, false, false, false, true, true]);
@@ -107,6 +108,12 @@ test('claude: session.units 는 지금 값을, session.unitEffect 는 항목 하
     assert.equal(units['claude.git'], true);
     assert.equal(units['claude.userMd'], true);
     assert.equal(units['slcode.display'], true);
+    // 지침 파일 삽입 — default 를 복사한 프로필은 CLAUDE.md 우선. slcode 가 싣는 글 그대로 (ticket profile-default-trim)
+    assert.equal(units['claude.contextFiles'], 'claude-first');
+    const ctx = await s.eff('claude.contextFiles');
+    assert.equal(ctx.now, 'claude-first');
+    assert.ok(ctx.on.length === 1 && ctx.on[0].where === 'system' && ctx.on[0].text.startsWith('# Instruction files') && ctx.on[0].text.includes('PROJECT-MD-BODY'), JSON.stringify(ctx.on));
+    assert.ok(!ctx.on[0].text.includes('USER-MD-BODY'), '사용자 설정을 읽으면 사용자 지침은 Claude Code 가 읽는다');
     // slcode 절은 글 그대로 — Claude Code 를 돌리지 않는다
     const disp = await s.eff('slcode.display');
     assert.equal(disp.now, true);

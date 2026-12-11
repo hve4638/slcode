@@ -14,13 +14,15 @@ import { parseAssignment } from 'slcode-plugin/agentFormat';
 import { agentPaths, builtinPlugins, locked, pluginManifest, readConfig, writeConfig, type AgentConfig, type PluginLayer } from 'slcode-plugin/agentPlugins';
 import { BUILTIN_DIR } from './client.js';
 import { deletePrompt, latestVersion, movePrompt, promptNames } from './promptLibrary.js';
-import { isUnitKey } from './units.js';
+import { instructionFiles, instructionText } from './contextFiles.js';
+import { isUnitKey, unitValue, type ContextFiles, type UnitValue } from './units.js';
 
-/** Claude 가 읽을 것 — 끄면 그 출처의 CLAUDE.md·skill·플러그인·MCP·훅·권한이 함께 빠진다 (SDK settingSources). Md 는 CLAUDE.md 만 따로 끈다 */
-export type ClaudeLoadSpec = { user: boolean; project: boolean; userMd: boolean; projectMd: boolean; builtinSkills: boolean };
+/** Claude 가 읽을 것 — 끄면 그 출처의 CLAUDE.md·skill·플러그인·MCP·훅·권한이 함께 빠진다 (SDK settingSources). userMd 는 사용자 CLAUDE.md —
+ *  사용자 설정을 읽으면 그것만 따로 끄고, 읽지 않으면 slcode 가 싣는다. contextFiles 는 프로젝트 지침 파일을 slcode 가 실을 규칙(contextFiles.ts), null 은 Claude Code 에 맡긴다 */
+export type ClaudeLoadSpec = { user: boolean; project: boolean; userMd: boolean; builtinSkills: boolean; contextFiles: ContextFiles | null };
 /** 세션 구성 항목의 켜고 끔 (units.ts, ticket slcode-session-config-session-tab 2차) — 키는 하네스 이름으로 시작한다: claude.* 는 Claude Code 세션에만, slcode.* 는 모든 하네스에.
  *  없는 키는 켜짐(벤더 기본). 프로필과 세션 meta 가 같은 키를 쓰고 세션이 프로필을 덮는다 (사용자 2026-12-02) */
-export type Units = Record<string, boolean>;
+export type Units = Record<string, UnitValue>;
 /** plugins 는 플러그인별 싣기(on)와 part·옵션 값(on 이 없으면 rest 를 따른다), rest 는 plugins 에서 on 을 정하지 않은 플러그인(나중에 설치한 것 포함)을 실을지 —
  *  세션에 싣는 쪽(slcode-plugin agentPlugins.PluginLayer)이 이 꼴을 받는다.
  *  prompt 는 고른 system prompt 의 이름 (promptLibrary.ts, ticket slcode-prompt-library) — 없으면 벤더 기본(Claude Code 가 만드는 그대로, 덮어쓰지 않는다).
@@ -30,20 +32,35 @@ export const DEFAULT_PROFILE = 'default';
 // 기본 제공 (ticket slcode-profile-builtin-revamp, 사용자 2026-12-04, 조사 ws docs/report/slcode-profile-builtin-revamp/profile-units.html).
 // default 는 slcode 가 추천하는 세팅 — 플러그인·slcode 요소를 전부 싣고, Claude 사용자·프로젝트 설정은 읽지 않는다(필요하면 claude.user·claude.project 를 켜 통째로 — 하나씩 싣는 우회로는 두지 않는다, 사용자 2026-12-11). Claude Code 도구 중 slcode 와 겹치는 것(Agent·Workflow ↔ Subagent·teammate·flow, ListAgents·SendMessage ↔ slcode mail)과
 // slcode 안에서 부작용이 있는 것(EnterWorktree·ExitWorktree — Claude 작업 폴더만 바뀌고 slcode 세션 폴더는 그대로)을 뺀다. 원격 기능 플래그도 끈다(claude.featureFlags — A/B 시험으로 같은 판의 도구·프롬프트가 세션마다 바뀌지 않게, 사용자 2026-12-10).
+// 설정을 읽지 않아 빠진 프로젝트 지침 파일은 slcode 가 Claude Code 와 같은 규칙으로 싣는다. 사용자 지침은 사용자 설정을 따라 싣지 않는다(claude.userMd 를 켜면 싣는다). slcode 화면·기능과 맞지 않는 도구·내장 스킬과
+// 커밋 표기 안내도 뺀다 (ticket profile-default-trim, 사용자 2026-12-12, 표 ws docs/report/profile-default-trim/trim-table.html)
 // bare 는 slcode 요소를 최대한 뺀다 — 에이전트 플러그인(내장 포함)·slcode 절·slcode 도구·프롬프트 고정 없음. Claude 쪽은 값을 넘기지 않아 ~/.claude·프로젝트 설정을 따른다:
 // 늘 끄는 auto memory 도 claude.memory 켬으로 끄기 env 를 지워 설정에 맡긴다(설정이 없으면 Claude 기본, 켬)
+const DEFAULT_TRIM: Units = {
+  'claude.contextFiles': 'claude-first', 'claude.attribution': false,
+  // plan 모드는 slcode 권한 모드에 없고, ReportFindings 는 화면이 그리지 않으며, DesignSync·RemoteTrigger 는 claude.ai 계정 기능
+  ...Object.fromEntries(['EnterPlanMode', 'ExitPlanMode', 'ReportFindings', 'DesignSync', 'RemoteTrigger'].map((t) => [`claude.tool:${t}`, false])),
+  // default 가 읽지 않는 설정·CLAUDE.md·스킬 폴더를 고치거나, Claude Code 터미널·claude.ai 전용이거나, 꺼 둔 Agent·EnterWorktree 로 도는 스킬
+  ...Object.fromEntries(['update-config', 'fewer-permission-prompts', 'init', 'run-skill-generator', 'keybindings-help', 'plugin-authoring', 'doctor', 'design', 'design-sync', 'batch'].map((s) => [`claude.skill:${s}`, false])),
+};
 export const BUILTIN_PROFILES: Record<string, Profile> = {
-  default: { plugins: {}, rest: true, units: { 'claude.user': false, 'claude.project': false, 'claude.agent': false, 'claude.workflow': false, 'claude.tool:ListAgents': false, 'claude.tool:SendMessage': false, 'claude.tool:EnterWorktree': false, 'claude.tool:ExitWorktree': false, 'claude.featureFlags': false } },
+  default: { plugins: {}, rest: true, units: { 'claude.user': false, 'claude.project': false, 'claude.agent': false, 'claude.workflow': false, 'claude.tool:ListAgents': false, 'claude.tool:SendMessage': false, 'claude.tool:EnterWorktree': false, 'claude.tool:ExitWorktree': false, 'claude.featureFlags': false,
+    ...DEFAULT_TRIM } },
   bare: { plugins: {}, rest: false, units: { 'claude.memory': true, 'slcode.display': false, 'slcode.messaging': false, 'slcode.background': false, 'slcode.flow': false, 'slcode.flows': false, 'slcode.team': false, 'slcode.tools': false, 'slcode.pin': false } },
 };
 /** Claude 로드 설정의 항목 키 */
-const LOAD_KEYS = new Set(['claude.user', 'claude.project', 'claude.userMd', 'claude.projectMd', 'claude.builtinSkills']);
-/** 항목 값에서 Claude 로드 설정을 — 없는 키는 켜짐 */
+const LOAD_KEYS = new Set(['claude.user', 'claude.project', 'claude.userMd', 'claude.builtinSkills', 'claude.contextFiles']);
+/** 항목 값에서 Claude 로드 설정을 — 없는 켬·끔 키는 켜짐, 사용자 CLAUDE.md 는 없으면 사용자 설정을 따른다(사용자 설정을 끈 프로필에 사용자 지침이 새로 실리지 않게),
+ *  contextFiles 는 없거나 모르는 값이면 null */
 export function loadSpec(u: Units = {}): ClaudeLoadSpec {
-  return { user: u['claude.user'] ?? true, project: u['claude.project'] ?? true, userMd: u['claude.userMd'] ?? true, projectMd: u['claude.projectMd'] ?? true, builtinSkills: u['claude.builtinSkills'] ?? true };
+  const on = (k: string) => (typeof u[k] === 'boolean' ? u[k] as boolean : true);
+  let contextFiles: ContextFiles | null = null;
+  try { if (u['claude.contextFiles'] !== undefined) contextFiles = unitValue('claude.contextFiles', u['claude.contextFiles']) as ContextFiles; } catch { /* 모르는 값은 없는 것처럼 */ }
+  const user = on('claude.user');
+  return { user, project: on('claude.project'), userMd: typeof u['claude.userMd'] === 'boolean' ? u['claude.userMd'] as boolean : user, builtinSkills: on('claude.builtinSkills'), contextFiles };
 }
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-/** profile set 의 항목 키 — <키>=on|off. 마디는 kebab 으로도 받는다(claude.user-md = claude.userMd) */
+/** profile set 의 항목 키 — <키>=on|off(값을 고르는 항목은 그 값). 마디는 kebab 으로도 받는다(claude.user-md = claude.userMd) */
 const unitKeyOf = (key: string): string | null => { const k = key.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase()); return isUnitKey(k) ? k : null; };
 /** profile set 의 system prompt 키 — system-prompt=<프롬프트 이름>, --unset system-prompt 는 벤더 기본으로 */
 const PROMPT_KEY = 'system-prompt';
@@ -212,7 +229,7 @@ function assign(p: Profile, assignments: string[], c: AgentConfig, ap: ReturnTyp
       p.prompt = raw; continue;
     }
     const u = unitKeyOf(key);
-    if (u) { (p.units ??= {})[u] = onOff(key, raw); continue; }
+    if (u) { (p.units ??= {})[u] = unitValue(u, raw); continue; }
     const dot = key.indexOf('.');
     const plugin = dot < 0 ? key : key.slice(0, dot);
     if (c.addons?.[plugin]) throw new Error(`${plugin} is an addon of ${c.addons[plugin].base} and loads with it: use ${c.addons[plugin].base}.<part>=on|off`);
@@ -232,10 +249,11 @@ export function profileSummary(p: Profile): string {
   const which = p.rest ? (off.length ? `플러그인 전부 (${off.join(', ')} 빼고)` : '플러그인 전부') : on.length ? `플러그인 ${on.join(', ')}` : '플러그인 없음';
   const c = loadSpec(p.units);
   const src = (k: string, set: boolean, md: boolean) => (set ? (md ? k : `${k} (CLAUDE.md 끔)`) : null);
-  const claude = [src('사용자 설정', c.user, c.userMd), src('프로젝트 설정', c.project, c.projectMd)].filter(Boolean);
+  const claude = [src('사용자 설정', c.user, c.userMd), src('프로젝트 설정', c.project, true)].filter(Boolean);
   const offNames = [...new Set(Object.entries(p.units ?? {}).filter(([k, v]) => !LOAD_KEYS.has(k) && !v && isUnitKey(k)).map(([k]) => unitLabel(k)))];
   const offLine = offNames.length ? `끈 항목 ${offNames.slice(0, 3).join(', ')}${offNames.length > 3 ? ` 외 ${offNames.length - 3}` : ''}` : null;
-  return [which, claude.length ? `Claude ${claude.join(' · ')}` : 'Claude 설정 끔', c.builtinSkills ? null : '내장 skill 숨김', offLine, p.prompt ? `system prompt ${p.prompt}` : null].filter(Boolean).join(' · ');
+  const files = c.contextFiles ? `지침 파일 ${CONTEXT_LABELS[c.contextFiles]}` : null;
+  return [which, claude.length ? `Claude ${claude.join(' · ')}` : 'Claude 설정 끔', files, c.builtinSkills ? null : '내장 skill 숨김', offLine, p.prompt ? `system prompt ${p.prompt}` : null].filter(Boolean).join(' · ');
 }
 // 요약 줄의 끈 항목 이름 (ticket profile-start-friction, 사용자 2026-12-06) — 개수만으로는 무엇을 껐는지 몰라 창을 열어야 했다. 도구는 도구 이름, slcode 절은 하나로 묶는다
 const UNIT_LABELS: Record<string, string> = {
@@ -243,6 +261,7 @@ const UNIT_LABELS: Record<string, string> = {
   'slcode.display': 'slcode 지시문', 'slcode.messaging': 'slcode 지시문', 'slcode.background': 'slcode 지시문', 'slcode.flow': 'slcode 지시문', 'slcode.flows': 'slcode 지시문', 'slcode.team': 'slcode 지시문',
   'slcode.tools': 'slcode 도구', 'slcode.pin': '프롬프트 고정',
 };
+const CONTEXT_LABELS: Record<ContextFiles, string> = { 'claude-first': 'CLAUDE.md 우선', 'agents-first': 'AGENTS.md 우선', both: 'CLAUDE.md·AGENTS.md 둘 다', off: '끔' };
 const unitLabel = (k: string): string => UNIT_LABELS[k] ?? (k.startsWith('claude.tool:') ? k.slice(12) : k.replace(/^claude\./, ''));
 
 export type ProfileRow = { name: string; builtin: boolean; profile: Profile };
@@ -255,7 +274,9 @@ export function listProfiles(stateDir?: string): ProfileRow[] {
 }
 
 /** Claude SDK 에 넘길 로드 설정 — settingSources·claudeMdExcludes(플래그 settings)·skills 허용 목록(null 이면 거르지 않는다)·벤더 env */
-export type ClaudeLoad = { settingSources: ('user' | 'project' | 'local')[]; claudeMdExcludes: string[]; skills: string[] | null; env: Record<string, string>; pluginsOff: string[] };
+export type ClaudeLoad = { settingSources: ('user' | 'project' | 'local')[]; claudeMdExcludes: string[]; skills: string[] | null; env: Record<string, string>; pluginsOff: string[];
+  /** slcode 가 실을 지침 파일의 글(contextFiles.instructionText) — 세션이 system prompt append 끝에 붙인다. 없으면 빈 글 */
+  instructions: string };
 
 const subdirs = (d: string) => { try { return fs.readdirSync(d, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name); } catch { return []; } };
 
@@ -270,12 +291,13 @@ export function claudeLoad(c: ClaudeLoadSpec, cwd: string, env: NodeJS.ProcessEn
   const settingSources: ClaudeLoad['settingSources'] = [...(c.user ? ['user' as const] : []), ...(c.project ? ['project' as const, 'local' as const] : [])];
   const claudeMdExcludes: string[] = [];
   if (c.user && !c.userMd) claudeMdExcludes.push(path.join(config, 'CLAUDE.md'), path.join(config, 'rules/**'));
-  if (c.project && !c.projectMd) {
-    // 프로젝트 쪽 기억 파일 — cwd 아래 전부와 cwd 에서 / 까지의 조상. 조상의 .claude 가 사용자 설정 폴더면 그 안은 사용자 것이라 남긴다
-    claudeMdExcludes.push(path.join(cwd, '**/CLAUDE.md'), path.join(cwd, '**/CLAUDE.local.md'));
+  if (c.project && c.contextFiles) {
+    // 프로젝트 지침 파일은 slcode 가 싣거나(off 면 싣지 않는다) — Claude Code 가 읽지 않게 cwd 아래 전부와 cwd 에서 / 까지의 조상을 뺀다. AGENTS.md 도 이 값으로 빠진다(2.1.322 실측).
+    // 조상의 .claude 가 사용자 설정 폴더면 그 안은 사용자 것이라 남긴다. .claude/rules 는 slcode 가 싣지 않으므로 빼지 않는다(Claude Code 가 그대로 싣는다)
+    claudeMdExcludes.push(...['CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md'].map((n) => path.join(cwd, `**/${n}`)));
     for (let d = path.resolve(cwd); ; d = path.dirname(d)) {
-      claudeMdExcludes.push(path.join(d, 'CLAUDE.md'), path.join(d, 'CLAUDE.local.md'));
-      if (path.join(d, '.claude') !== config) claudeMdExcludes.push(path.join(d, '.claude/CLAUDE.md'), path.join(d, '.claude/rules/**'));
+      claudeMdExcludes.push(path.join(d, 'CLAUDE.md'), path.join(d, 'CLAUDE.local.md'), path.join(d, 'AGENTS.md'));
+      if (path.join(d, '.claude') !== config) claudeMdExcludes.push(path.join(d, '.claude/CLAUDE.md'), path.join(d, '.claude/AGENTS.md'));
       if (path.dirname(d) === d) break;
     }
   }
@@ -284,5 +306,7 @@ export function claudeLoad(c: ClaudeLoadSpec, cwd: string, env: NodeJS.ProcessEn
     ...(c.user ? subdirs(path.join(config, 'skills')) : []),
     ...(c.project ? subdirs(path.join(cwd, '.claude/skills')) : []),
   ];
-  return { settingSources, claudeMdExcludes, skills, env: c.user ? {} : { ENABLE_CLAUDEAI_MCP_SERVERS: 'false' }, pluginsOff };
+  // 사용자 지침은 사용자 설정을 읽지 않을 때만 slcode 가 싣는다 — 읽으면 Claude Code 가 읽는다
+  const instructions = instructionText(instructionFiles(c.contextFiles, cwd, config, !c.user && c.userMd));
+  return { settingSources, claudeMdExcludes, skills, env: c.user ? {} : { ENABLE_CLAUDEAI_MCP_SERVERS: 'false' }, pluginsOff, instructions };
 }

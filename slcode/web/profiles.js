@@ -24,7 +24,8 @@ const GLYPHS = { plus: '<path d="M5 12h14"/><path d="M12 5v14"/>', next: '<path 
 const glyph = (name) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'gi'); s.setAttribute('aria-hidden', 'true'); s.innerHTML = GLYPHS[name]; return s; };
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-const onOff = (b) => (b ? 'on' : 'off');
+/** 항목 값 — 값을 고르는 항목(claude.contextFiles)은 그 값 그대로 */
+const onOff = (b) => (typeof b === 'string' ? b : b ? 'on' : 'off');
 const plugOn = (p, n) => p.plugins[n]?.on ?? p.rest;
 
 /** call(method, params) → Promise. openPrompt(name) 은 system prompt 편집 창을 그 프롬프트로 연다(start.js). previewDialog·h 는 세션 구성 창(preview.js·settings.js) */

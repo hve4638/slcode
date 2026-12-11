@@ -195,7 +195,8 @@ flow 절차 (세션 안의 에이전트가 친다 — Claude·Antigravity 세션
   profile set <name> [--unset <key> ...] <key>=<value> ...
                                  <plugin>=on|off · <plugin>.<part>=on|off · <plugin>.<option>=<value> · other-plugins=on|off (나열하지 않은 플러그인)
                                  claude.user=on|off (~/.claude 의 CLAUDE.md·skill·플러그인·MCP·훅·권한, claude.ai 계정 커넥터) · claude.project=on|off (프로젝트의 것, .mcp.json 포함)
-                                 claude.user-md·claude.project-md=on|off (CLAUDE.md 만) · claude.builtin-skills=on|off
+                                 claude.user-md=on|off (~/.claude/CLAUDE.md — 사용자 설정을 끄면 slcode 가 싣는다) · claude.builtin-skills=on|off
+                                 claude.context-files=claude-first|agents-first|both|off (프로젝트 CLAUDE.md·AGENTS.md 를 slcode 가 싣는 규칙, --unset 이면 Claude Code 에 맡긴다)
                                  (off 면 Claude 내장 skill 을 숨긴다 — ~/.claude 에 설치한 Claude 플러그인의 skill 도 함께 숨겨진다)
                                  --unset <plugin> · <plugin>.<part|option>: 정한 값을 지워 other-plugins·플러그인 설정을 따르게 한다 (여러 번)
   profile rename <old> <new>     이름을 바꾼다 — 옛 이름(그 이름의 세션·--profile)은 새 이름으로 이어진다
@@ -871,10 +872,10 @@ function describeProfile(title: string, p: Profile): string {
   const vals = named.map(([n, v]) => [n, [...Object.entries(v.parts ?? {}).map(([k, x]) => `${k}=${x ? 'on' : 'off'}`), ...Object.entries(v.options ?? {}).map(([k, x]) => `${k}=${JSON.stringify(x)}`)]] as const)
     .filter(([, l]) => l.length).map(([n, l]) => `${n}: ${l.join(' ')}`);
   const c = loadSpec(p.units);
-  const src = (k: string, set: boolean, md: boolean) => (set ? `${k} on${md ? '' : ' (CLAUDE.md off)'}` : `${k} off`);
-  const load = new Set(['claude.user', 'claude.project', 'claude.userMd', 'claude.projectMd', 'claude.builtinSkills']);
-  const items = Object.entries(p.units ?? {}).filter(([k]) => !load.has(k)).map(([k, v]) => `${k}=${v ? 'on' : 'off'}`);
-  return [title, `  plugins  ${[which, ...vals].join(' · ')}`, `  claude   ${src('user', c.user, c.userMd)} · ${src('project', c.project, c.projectMd)} · builtin skills ${c.builtinSkills ? 'shown' : 'hidden'}${p.prompt ? ` · system prompt ${p.prompt}` : ''}`,
+  const load = new Set(['claude.user', 'claude.project', 'claude.userMd', 'claude.builtinSkills', 'claude.contextFiles']);
+  const items = Object.entries(p.units ?? {}).filter(([k]) => !load.has(k)).map(([k, v]) => `${k}=${typeof v === 'string' ? v : v ? 'on' : 'off'}`);
+  const user = `user ${c.user ? 'on' : 'off'}${c.user === c.userMd ? '' : ` (CLAUDE.md ${c.userMd ? 'on' : 'off'})`}`;
+  return [title, `  plugins  ${[which, ...vals].join(' · ')}`, `  claude   ${user} · project ${c.project ? 'on' : 'off'}${c.contextFiles ? ` · instruction files ${c.contextFiles}` : ''} · builtin skills ${c.builtinSkills ? 'shown' : 'hidden'}${p.prompt ? ` · system prompt ${p.prompt}` : ''}`,
     ...(items.length ? [`  items    ${items.join(' ')}`] : [])].join('\n');
 }
 function folderArg(a: string | undefined): string {

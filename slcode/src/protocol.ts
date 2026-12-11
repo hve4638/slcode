@@ -366,11 +366,11 @@ export type Methods = {
    *  지금 턴이 끝나기를 기다리는 중, profile 은 시작 프로필 이름(ticket slcode-session-profile). Claude·Codex 세션 */
   /** off 는 설치했지만 지금 설정으로 싣지 않고 실려 있지도 않은 것, own 은 이 세션만의 켜짐·꺼짐(meta.agentPlugins.<이름>.on — 없으면 프로필을 따른다, ticket slcode-session-config-session-tab), profileOff 는 이 세션의 선택이 없으면 프로필이 싣지 않을 것, builtin 은 slcode 에 든 내장 플러그인 이름(ticket slcode-builtin-orchestrate) */
   'session.plugins': { params: { id: string }; result: { profile: string; plugins: AgentPluginState[]; added: string[]; off: string[]; own: Record<string, boolean>; profileOff: string[]; builtin: string[]; pending: boolean; overlaps: PluginOverlap[] } };
-  /** 이 세션만 에이전트 플러그인(plugins: 이름 → 싣기)과 세션 구성 항목(units: 키 → 켬, units.ts)을 바꾼다 — true·false, null 은 프로필대로. 세션 구성 창의 '저장' 한 번에 여러 개를 보낸다.
+  /** 이 세션만 에이전트 플러그인(plugins: 이름 → 싣기)과 세션 구성 항목(units: 키 → 켬, units.ts)을 바꾼다 — true·false(값을 고르는 항목 claude.contextFiles 는 그 값), null 은 프로필대로. 세션 구성 창의 '저장' 한 번에 여러 개를 보낸다.
    *  실을 것이 달라지면 지금 턴이 끝난 뒤 같은 대화로 core 를 다시 띄운다(core.replaced, 지시문까지 다음 턴부터). replace 는 core 가 다시 뜨는가(이미 기다리던 교체 포함).
    *  없는 플러그인·모르는 키, ACP 세션의 plugins 는 bad_request. later 면 값만 남기고 다시 띄우지 않는다 — 다음 기동부터 (사용자 2026-12-02)
    *  (ticket slcode-session-config-session-tab) */
-  'session.setConfig': { params: { id: string; plugins?: Record<string, boolean | null>; units?: Record<string, boolean | null>; later?: boolean }; result: { ok: true; replace: boolean } };
+  'session.setConfig': { params: { id: string; plugins?: Record<string, boolean | null>; units?: Record<string, boolean | string | null>; later?: boolean }; result: { ok: true; replace: boolean } };
   /** 이 세션의 system prompt (ticket slcode-prompt-library) — current 는 쓰는 프롬프트와 판(null 은 벤더 기본), latest 는 그 프롬프트의 최신 판(지워졌으면 null),
    *  failed 는 기동 때 적용하지 못한 사유(벤더 기본으로 떴다), prompts 는 고를 수 있는 것. Claude 세션만 — Codex 는 bad_request */
   'session.systemPrompt': { params: { id: string }; result: { current: { name: string; version: number } | null; latest: number | null; failed: string | null; prompts: { name: string; latest: number }[] } };
@@ -380,9 +380,9 @@ export type Methods = {
   'session.promptPreview': { params: { id: string }; result: { blocks: PreviewBlock[]; context: string[] } };
   /** 세션 구성 항목마다 이 실행에서 켜져 있는가 (ticket slcode-session-config-session-tab 2차) — 이 세션의 하네스에 듣는 것만, 글을 받지 않는다. 줄 하나가 항목인 것(claude.skill:<이름> 등)은 적힌 것만.
    *  saved 는 지금 meta·프로필로 다시 띄우면 달라질 값(저장만 해 둔 것 — 적용 대기), own 은 이 세션만 바꾼 것(meta.units) */
-  'session.units': { params: { id: string }; result: { units: Record<string, boolean>; saved: Record<string, boolean>; own: Record<string, boolean> } };
+  'session.units': { params: { id: string }; result: { units: Record<string, boolean | string | null>; saved: Record<string, boolean | string | null>; own: Record<string, boolean | string> } };
   /** 프롬프트 칸 항목 하나의 영향 (ticket slcode-session-config-session-tab 2차) — on: 켜졌을 때만, off: 꺼졌을 때만 들어가는 글, now: 지금 켜져 있는가 */
-  'session.unitEffect': { params: { id: string; unit: string }; result: { now: boolean; on: UnitPiece[]; off: UnitPiece[] } };
+  'session.unitEffect': { params: { id: string; unit: string }; result: { now: boolean | string | null; on: UnitPiece[]; off: UnitPiece[] } };
   /** 첫 턴 전의 도구·스킬·서브에이전트·플러그인·MCP 서버 이름 (목록 캐시 listCache, 사용자 2026-12-10) — session.ready 가 오기 전 세션 구성 창이 채운다.
    *  이 세션의 옵션에서 만든 키로 받아 둔 것, 없으면 Claude Code 를 가짜 API 에 한 번 돌려 받는다(요금 없음). 바깥 MCP 서버의 도구는 없다. Claude 세션만 — 그 밖은 null */
   'session.catalog': { params: { id: string }; result: { ready: { tools: string[]; skills: string[]; agents: string[]; plugins: { name: string; path: string }[] }; mcp: { name: string; status: string }[] } | null };

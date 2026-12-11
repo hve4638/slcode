@@ -438,6 +438,12 @@ test('웹: 사이드바는 고정 글 줄·활동 기록·"세션 구성" 한 �
     assert.deepEqual(await b.ev(`[document.querySelectorAll('.pvb > *').length, document.querySelectorAll('.pvb input').length]`), [1, 0], '읽기 전용 한 칸');
     // 고급 설정 탭 — 왼쪽은 접힌 무리, 오른쪽은 고른 항목의 영향
     await b.ev(`[...document.querySelectorAll('.pvd .tabs button')][6].click()`);
+    // 첫 쪽은 하네스 줄(Claude ›)과 어느 하네스에도 속하지 않는 무리 — Claude 줄을 누르면 그 쪽으로 넘어간다 (사용자 2026-12-12)
+    assert.equal(await b.ev(`[...document.querySelectorAll('.pvb .sxl .usect')].map((x) => x.textContent).join('|')`), '하네스|slcode');
+    assert.deepEqual(await b.ev(`[...document.querySelectorAll('.pvb .sxl .uplist')].map((x) => x.textContent)`), ['Claude5개 무리'], '하네스 줄 — 오른쪽에 무리 수');
+    assert.ok(await b.ev(`!!document.querySelector('.pvb .sxl [data-u="slcode.tools"] input.sw')`), 'slcode 도구는 첫 쪽에 바로');
+    await b.ev(`document.querySelector('.pvb .sxl .uplist').click()`);
+    assert.deepEqual(await b.ev(`[document.querySelector('.pvb .sxl .upage .uback').getAttribute('aria-label'), document.querySelector('.pvb .sxl .utitle').textContent, document.querySelector('.pvb .sxl .upage .sd').textContent]`), ['고급 설정으로', 'Claude', '5개 무리'], '경로 바');
     assert.equal(await b.ev(`[...document.querySelectorAll('.pvb .sxl .ufh .nm')].map((x) => x.textContent).join('|')`), 'Claude 설정 읽기|컨텍스트|도구·실행|모델·대화|내장 스킬');
     assert.deepEqual(await b.ev(`[document.querySelectorAll('.pvb .sxl .urow').length, !!document.querySelector('.pvb .sxr')]`), [0, true], '무리는 접힌 채로 시작한다');
     // 무리를 펼치면 줄마다 스위치, 하위 줄은 상위를 끄면 잠긴다

@@ -37,7 +37,7 @@ import { enabledClaudePlugins, MARKETPLACE } from 'slcode-plugin/agentExport';
 import { pluginOverlaps } from './pluginOverlap.js';
 import { claudeLoad, DEFAULT_PROFILE, getProfile, listProfiles, loadSpec, profileSummary, sessionProfile, type Profile, type Units } from './profiles.js';
 import { promptOption } from './promptCapture.js';
-import { dropSections, effect, isUnitKey, join, pieces, slcodeSection, unitDef, unitOptions, UNITS, type UnitDef } from './units.js';
+import { dropSections, effect, isUnitKey, join, pieces, slcodeSection, unitDef, unitOptions, UNITS, type UnitDef, type UnitValue } from './units.js';
 import { gitStatusText, pinBasis, pinnedBlocks, readPinned, writePinned } from './pinnedPrompt.js';
 import { normalizer } from './systemPrompt.js';
 import { listEntry, readList, writeList, type ListEntry, type ListNames } from './listCache.js';
@@ -349,7 +349,8 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   const slcodeText = dropSections(SLCODE_PROMPT, uo.sections);
   /** 프롬프트 칸 항목이 이 실행에서 켜져 있는가 — env 는 넘기는 값('1' 이면 꺼짐), 로드 키는 로드 설정, slcode 절은 뺐는지. 줄 하나가 항목인 것(skill 등)은 적힌 값, 없으면 켜짐.
    *  l 은 ClaudeSession.loaded — bare(항목을 얹기 전) 값을 주면 항목의 기본 */
-  const unitNow = (k: string, u: UnitDef, l: ReturnType<ClaudeSession['loaded']> | null, bare = false): boolean => {
+  const unitNow = (k: string, u: UnitDef, l: ReturnType<ClaudeSession['loaded']> | null, bare = false): boolean | string | null => {
+    if ('choice' in u) return bare ? null : spec.contextFiles; // 값을 고르는 항목 — 없으면 null(Claude Code 에 맡긴다)
     if ('section' in u) return bare || !uo.sections.includes(u.section);
     if ('spec' in u) return bare ? true : spec[u.spec];
     if ('slcode' in u) return bare || uo[u.slcode === 'mcp' ? 'tools' : 'pin'];
@@ -862,8 +863,9 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
         if (!cand.some((c) => c.name === name)) throw new CoreError(ERR.badRequest, `no agent plugin ${name}`);
       }
       for (const [k, on] of Object.entries(unitSet)) {
-        if (on !== null && typeof on !== 'boolean') throw new CoreError(ERR.badRequest, `${k}: must be true, false or null`);
         if (!isUnitKey(k)) throw new CoreError(ERR.badRequest, `unknown item: ${k}`);
+        const u = unitDef(k)!;
+        if (on !== null && ('choice' in u ? !u.choice.includes(on as string) : typeof on !== 'boolean')) throw new CoreError(ERR.badRequest, `${k}: must be ${'choice' in u ? u.choice.join(', ') : 'true, false'} or null`);
       }
       const plugs = { ...logFile.meta.agentPlugins };
       for (const [name, on] of Object.entries(plugSet) as [string, boolean | null][]) {
@@ -874,7 +876,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       // 프로필(없으면 기본)과 같은 값은 적지 않는다 — meta 에는 이 세션만 바꾼 항목만 (사용자 2026-12-02)
       const own: Units = { ...logFile.meta.units }, bare = s instanceof ClaudeSession && load ? s.loaded(true) : null;
       const base = (k: string) => profileNow().units?.[k] ?? unitNow(k, unitDef(k)!, bare, true);
-      for (const [k, on] of Object.entries(unitSet) as [string, boolean | null][]) if (on === null || on === base(k)) delete own[k]; else own[k] = on;
+      for (const [k, on] of Object.entries(unitSet) as [string, UnitValue | null][]) if (on === null || on === base(k)) delete own[k]; else own[k] = on;
       logFile.updateMeta({ ...(Object.keys(plugSet).length ? { agentPlugins: plugs } : {}), ...(Object.keys(unitSet).length ? { units: Object.keys(own).length ? own : undefined } : {}) });
       const next = unitsOf(profileNow());
       const changed = [...Object.keys(plugSet).filter((n) => sessionLoads(plugs, profileNow(), n) !== agentLoaded.some((l) => l.name === n)), ...Object.keys(unitSet).filter((k) => next[k] !== units[k])];
@@ -923,12 +925,12 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       // slcode 실행 요소는 쓰는 하네스만 — MCP 서버는 Claude·ACP, 프롬프트 고정은 Claude
       const ours = (k: string) => { const u = unitDef(k); return !!u && ('slcode' in u ? (u.slcode === 'mcp' ? !codex : claude) : k.startsWith('slcode.') || !!c); };
       const keys = [...Object.keys(UNITS), ...Object.keys(units)].filter((k, i, a) => ours(k) && a.indexOf(k) === i);
-      const now: Units = Object.fromEntries(keys.map((k) => [k, unitNow(k, unitDef(k)!, l)]));
-      const next = unitsOf(profileNow()), bare = c?.loaded(true) ?? null, saved: Units = {};
+      const now: Record<string, UnitValue | null> = Object.fromEntries(keys.map((k) => [k, unitNow(k, unitDef(k)!, l)]));
+      const next = unitsOf(profileNow()), bare = c?.loaded(true) ?? null, saved: Record<string, UnitValue | null> = {};
       for (const k of new Set([...Object.keys(units), ...Object.keys(next)])) {
         if (units[k] === next[k] || !ours(k)) continue;
-        const v = next[k] ?? unitNow(k, unitDef(k)!, bare, true);
-        if (v !== (now[k] ?? true)) saved[k] = v;
+        const u = unitDef(k)!, v = next[k] ?? unitNow(k, u, bare, true);
+        if (v !== (now[k] ?? ('choice' in u ? null : true))) saved[k] = v;
       }
       return { units: now, saved, own: logFile.meta.units ?? {} };
     },
@@ -947,6 +949,8 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
         return { now: uo.tools, on: slcodeToolDocs({ cli: path.join(PKG, 'dist', 'cli.js'), env, cwd }, canTeam).map((t) => ({ where: `tool:${pre}${t.name}`, text: t.description })), off: [] };
       }
       if (!(s instanceof ClaudeSession) || !load) throw new CoreError(ERR.badRequest, 'this item is for Claude sessions');
+      // 지침 파일 삽입 — 지금 값으로 slcode 가 싣는 글 그대로 (Claude Code 를 다시 돌리지 않는다)
+      if ('choice' in u) return { now: spec.contextFiles, on: load.instructions ? [{ where: 'system', text: load.instructions }] : [], off: [] };
       if (!('env' in u || 'tools' in u || 'setting' in u || 'spec' in u)) throw new CoreError(ERR.badRequest, `no preview for ${p.unit}`);
       const now = unitNow(p.unit, u, s.loaded());
       const change = 'env' in u ? { env: { [u.env]: now === !u.enable ? '1' : null } }

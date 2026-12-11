@@ -9,11 +9,18 @@ import { SLCODE_PROMPT } from './prompt.js';
 
 /** env: 값이 '1' 이면 꺼진 Claude Code env (enable 이면 '1' 이 켬). spec: 프로필 Claude 로드 키. section: 절 제목 — SLCODE_PROMPT 의 절이거나 팀 지시(familyPrompt)의 절, 그 절 하나만 뺀다 (사용자 2026-12-01).
  *  tools: disallowedTools 로 막는 도구. setting: Claude Code 설정 키, off 값이면 꺼진다 (기능 무리, 사용자 2026-12-01) */
-export type UnitDef = { env: string; enable?: true } | { spec: keyof ClaudeLoadSpec } | { section: string } | { tools: string[] } | { setting: string; off: boolean }
+export type UnitDef = { env: string; enable?: true } | { spec: Exclude<keyof ClaudeLoadSpec, 'contextFiles'> } | { section: string } | { tools: string[] } | { setting: string; off: boolean }
   /** slcode 의 실행 요소 (ticket slcode-profile-builtin-revamp, 사용자 2026-12-04) — mcp 는 slcode MCP 서버(끄면 싣지 않는다, Claude·ACP), pin 은 프롬프트 고정(끄면 하지 않는다, Claude 만, 프로필 전용) */
   | { slcode: 'mcp' | 'pin' }
   /** 줄 하나가 항목인 것 (키 'claude.<종류>:<이름>') — skill 은 스킬 목록에서 빼기, agent 는 서브에이전트 하나 막기, sys 는 고정한 프롬프트의 '# <이름>' 절 빼기 */
-  | { skill: string } | { agent: string } | { sys: string };
+  | { skill: string } | { agent: string } | { sys: string }
+  /** 값을 고르는 항목 — 켬·끔 대신 values 중 하나를 적는다. 값이 없으면 벤더에 맡긴다 */
+  | { choice: readonly string[] };
+/** 지침 파일 삽입의 값 (contextFiles.ts, ticket profile-default-trim, 사용자 2026-12-12) */
+export const CONTEXT_FILES = ['claude-first', 'agents-first', 'both', 'off'] as const;
+export type ContextFiles = typeof CONTEXT_FILES[number];
+/** 항목 값 — 켬·끔이거나 값을 고르는 항목의 값 */
+export type UnitValue = boolean | string;
 // env 는 조사서 prompt-units-survey.html 에서 글이 바뀐 것 (Claude Code 2.1.322 실측)
 export const UNITS: Record<string, UnitDef> = {
   'claude.git': { env: 'CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS' },
@@ -24,7 +31,8 @@ export const UNITS: Record<string, UnitDef> = {
   'claude.user': { spec: 'user' },
   'claude.project': { spec: 'project' },
   'claude.userMd': { spec: 'userMd' },
-  'claude.projectMd': { spec: 'projectMd' },
+  // 프로젝트 CLAUDE.md 만 빼던 claude.projectMd 는 없앴다 — claude.contextFiles 의 off 와 같다 (사용자 2026-12-12, 0.x: 저장된 그 키는 모르는 키라 싣지 않는다)
+  'claude.contextFiles': { choice: CONTEXT_FILES },
   'claude.builtinSkills': { spec: 'builtinSkills' },
   // 기능 — 글보다 기능을 켜고 끈다 (사용자 2026-12-01 "일단 다 추가"). 파일 스냅샷(DISABLE_FILE_CHECKPOINTING)은 slcode 가 늘 켜지 않으므로 뺀다
   'claude.agent': { tools: ['Agent'] },
@@ -66,16 +74,30 @@ export function unitDef(key: string): UnitDef | null {
   return m[1] === 'tool' ? { tools: [n] } : m[1] === 'skill' ? { skill: n } : m[1] === 'agent' ? { agent: n } : { sys: n };
 }
 export const isUnitKey = (key: string): boolean => unitDef(key) !== null;
+/** 항목 값 하나 — 켬·끔 항목은 on|off|true|false(또는 boolean), 값을 고르는 항목은 그 값 중 하나. 틀리면 던진다 */
+export function unitValue(key: string, raw: unknown): UnitValue {
+  const u = unitDef(key);
+  if (!u) throw new Error(`unknown item: ${key}`);
+  if ('choice' in u) {
+    if (typeof raw !== 'string' || !u.choice.includes(raw)) throw new Error(`${key} takes ${u.choice.join('|')}`);
+    return raw;
+  }
+  if (typeof raw === 'boolean') return raw;
+  if (raw === 'on' || raw === 'true') return true;
+  if (raw === 'off' || raw === 'false') return false;
+  throw new Error(`${key} takes on|off`);
+}
 
 /** 항목 값을 실행 옵션으로 (사용자 2026-12-02) — 키가 이 하네스의 것(claude.* 는 Claude 만, slcode.* 는 모두)인 것만. 값이 없는 키는 건드리지 않는다(벤더·slcode 기본).
  *  env 는 덮을 값(null 은 지운다), disallow 는 막을 도구, settings 는 Claude Code 설정 키(skillOverrides·permissions.deny 포함), sections 는 뺄 slcode 절 제목, sys 는 고정한 글에서 뺄 절 제목 */
 export type UnitOptions = { env: Record<string, string | null>; disallow: string[]; settings: Record<string, unknown>; sections: string[]; sys: string[]; /** slcode MCP 서버를 싣는가 */ tools: boolean; /** 프롬프트를 고정하는가 */ pin: boolean };
-export function unitOptions(units: Record<string, boolean>, claude: boolean): UnitOptions {
+export function unitOptions(units: Record<string, UnitValue>, claude: boolean): UnitOptions {
   const o: UnitOptions = { env: {}, disallow: [], settings: {}, sections: [], sys: [], tools: true, pin: true };
   const skills: Record<string, string> = {}, deny: string[] = [];
   for (const [k, on] of Object.entries(units)) {
     const u = unitDef(k);
-    if (!u || (!claude && !('section' in u) && !('slcode' in u))) continue;
+    // 값을 고르는 항목(claude.contextFiles)은 로드 설정이라 profiles.loadSpec 이 읽는다. 켬·끔이 아닌 값도 여기서는 건너뛴다
+    if (!u || 'choice' in u || typeof on !== 'boolean' || (!claude && !('section' in u) && !('slcode' in u))) continue;
     if ('section' in u) { if (!on) o.sections.push(u.section); }
     else if ('slcode' in u) o[u.slcode === 'mcp' ? 'tools' : 'pin'] = on;
     else if ('env' in u) o.env[u.env] = on === !!u.enable ? '1' : null;
