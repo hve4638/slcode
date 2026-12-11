@@ -24,9 +24,6 @@ export type PluginEntry = {
     /** add 에 준 폴더의 절대 경로나 GitHub 주소 — update 가 여기서 다시 가져온다 (ticket slcode-plugin-manager-add) */
     source: string;
     installedAt: number;
-    grade: 'full' | 'partial';
-    /** 하네스마다 빠지는 것 — 모든 part 기준 */
-    lost: Record<Harness, string[]>;
     /** 플러그인 기본 설정 (slcode plugin set) — manifest 기본값 위, 프로필·세션 아래 */
     values: Values;
     /** 하네스별 마지막 빌드 — 기본 설정으로 만든 것 */
@@ -114,9 +111,10 @@ export declare function sessionCandidates(stateDir?: string, builtinRoot?: strin
     builtin: boolean;
 }[];
 export type PluginRow = {
+    /** grade·lost 는 agentFormat.compat — 설치 폴더를 읽지 못하면 grade 가 null 이고 lost 는 비어 있다 */
     name: string;
     version: string;
-    grade: 'full' | 'partial';
+    grade: 'full' | 'partial' | null;
     lost: Record<Harness, string[]>;
     source: string;
     installedAt: number;

@@ -38,7 +38,7 @@ test('폴더: part 별로 든 것과 오류·경고 — 빌드가 빼는 것은 
     'extra/skills/s2/SKILL.ja.md': 'ni\n',
     'extra/skills/s2/SKILL.backup.md': 'not a language\n',
     'extra/skills/s2/refs/SKILL.ko.md': 'not beside SKILL.md\n',
-    'extra/.mcp.json': JSON.stringify({ mcpServers: { srv: { command: 'node', args: ['x.js'] } } }),
+    'extra/.mcp.json': JSON.stringify({ mcpServers: { srv: { command: 'node', args: ['x.js'] }, old: { type: 'sse', url: 'https://x/sse' }, nocmd: { args: ['x'] } } }),
     'extra/bin/run.sh': 'echo hi2',
     'notes/a.md': 'not a part',
   });
@@ -62,6 +62,8 @@ test('폴더: part 별로 든 것과 오류·경고 — 빌드가 빼는 것은 
   has(errors, /^main\/skills\/s1: alias s1 refers to the skill itself/);
   has(errors, /^main\/commands\/Bad: command name must match/);
   has(errors, /^main\/\.mcp\.json: is not a valid JSON object/);
+  has(errors, /^extra\/\.mcp\.json: MCP server old: type sse: .*put an SSE or other Claude-only server in raw\/claude\/\.mcp\.json\): the build leaves this entry out$/);
+  has(errors, /^extra\/\.mcp\.json: MCP server nocmd: stdio without command: .*with url: the build leaves this entry out$/);
   has(errors, /^main\/hooks\/hooks\.json: \[1\] script needs file/);
   has(errors, /^main\/flows\/f1\/FLOW\.yaml: node a: bad$/);
   has(warnings, /^slcode-plugin\.json: unknown key part /);
@@ -78,10 +80,10 @@ test('폴더: part 별로 든 것과 오류·경고 — 빌드가 빼는 것은 
   has(warnings, /^main\/hooks\/h\.ts: line 2: .*updateInput/);
   assert.ok(!warnings.some((w) => /bin\/run\.sh does not exist/.test(w)), '빌드에 있는 경로는 알리지 않는다');
   assert.ok(r.problems.findIndex((p) => p.level === 'warning') > r.problems.findLastIndex((p) => p.level === 'error'), '오류가 먼저');
-  assert.ok(r.lost.codex.includes('main/hooks/hooks.json'));
+  assert.deepEqual(r.lost, { claude: [], codex: ['main/raw/claude'] }, '등급은 raw/ 만 본다 — 훅·명령은 넣지 않는다');
   const text = inspectText(r);
   assert.match(text, /^bad {2}1\.0\.0 {2}partial {2}folder /);
-  assert.match(text, /problems {2}5 errors · \d+ warnings/);
+  assert.match(text, /problems {2}7 errors · \d+ warnings/);
   assert.ok(!text.includes('hello'), '사람용 출력에는 내용이 없다');
 });
 

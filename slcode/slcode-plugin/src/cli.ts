@@ -72,11 +72,11 @@ export async function pluginCommand(sub: string | undefined, args: string[], fla
       return rep ? `  ${h} build ${rep.build}  instructions ${rep.instructions.used.length}${[rep.overridden.length && `overridden ${rep.overridden.join('; ')}`, rep.dropped.length && `dropped ${rep.dropped.join('; ')}`, rep.lost.length && `lost ${rep.lost.join('; ')}`].filter(Boolean).map((x) => ` · ${x}`).join('')}` : `  ${h} build -`;
     };
     if (r.builtin) { // 설치하지 않은 내장 플러그인 — 빌드·export 기록이 없다. 켜고 끄기는 프로필 (ticket slcode-builtin-orchestrate)
-      console.log([`${r.name} ${r.version}  ${r.grade}  builtin`, `  parts    ${r.parts.map((x) => `${x.name}${x.required ? '(required)' : ''} ${x.on ? 'on' : 'off'}${x.when ? ` (when ${x.when})` : ''}`).join(' · ') || '-'}`, ...(r.options.length ? [`  options  ${r.options.map((o) => `${o.name}=${JSON.stringify(o.value)}`).join(' · ')}`] : []), ...lost.map(([h, l]) => `  lost in ${h}: ${l.join('; ')}`)].join('\n'));
+      console.log([`${r.name} ${r.version}  ${r.grade ?? '?'}  builtin`, `  parts    ${r.parts.map((x) => `${x.name}${x.required ? '(required)' : ''} ${x.on ? 'on' : 'off'}${x.when ? ` (when ${x.when})` : ''}`).join(' · ') || '-'}`, ...(r.options.length ? [`  options  ${r.options.map((o) => `${o.name}=${JSON.stringify(o.value)}`).join(' · ')}`] : []), ...lost.map(([h, l]) => `  lost in ${h}: ${l.join('; ')}`)].join('\n'));
       continue;
     }
     console.log([
-      `${r.name} ${r.version}  ${r.grade}`,
+      `${r.name} ${r.version}  ${r.grade ?? '?'}`,
       `  parts    ${r.parts.map((x) => `${x.name}${x.required ? '(required)' : ''} ${x.on ? 'on' : 'off'}${x.addon ? ` (addon ${x.addon})` : ''}${x.when ? ` (when ${x.when})` : ''}`).join(' · ') || '-'}`,
       ...(r.addons.length ? [`  addons   ${r.addons.map((a) => `${a.name} ${a.version}${a.on ? '' : ` (left out: ${a.why})`}`).join(' · ')}`] : []),
       ...(r.options.length ? [`  options  ${r.options.map((o) => `${o.name}=${JSON.stringify(o.value)}${o.label ? ` (${o.label})` : ''}`).join(' · ')}`] : []),

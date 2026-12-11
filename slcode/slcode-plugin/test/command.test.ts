@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { addPlugin, agentPaths, readConfig } from '../src/agentPlugins.ts';
+import { addPlugin, agentPaths, listPlugins, readConfig } from '../src/agentPlugins.ts';
 import { HELD_FILE, HookRunner, STATE_DIR, type AgentCommandEvent, type AgentHookEvent } from '../src/hookRunner.ts';
 
 const tmp = (p: string) => fs.mkdtempSync(path.join(os.tmpdir(), `slcode-cmd-${p}-`));
@@ -76,8 +76,10 @@ test('빌드: commands.json 에 적고 묶은 명령을 둔다 — Claude·Codex
   assert.ok(report.scripts.warnings.some((w: string) => /commands\/<이름>\/COMMAND\.ts 에서만/.test(w)), '훅 스크립트의 command() 는 무시하고 경고');
   const e = readConfig(agentPaths(dir)).plugins.orch;
   assert.ok(!fs.existsSync(path.join(agentPaths(dir).build, e.builds.codex!, 'codex/commands')), 'Codex 빌드에도 없다');
-  assert.ok(e.lost.codex.some((x) => x.startsWith('main/commands/roleas')), 'Codex 는 잃는다');
-  assert.ok(!e.lost.claude.some((x) => x.includes('commands/')));
+  const codex = JSON.parse(fs.readFileSync(path.join(agentPaths(dir).build, e.builds.codex!, 'report.json'), 'utf8'));
+  assert.ok(codex.lost.some((x: string) => x.startsWith('main/commands/roleas')), 'Codex 빌드 보고에는 적는다');
+  assert.ok(!report.lost.some((x: string) => x.includes('commands/')));
+  assert.equal(listPlugins(dir).find((r) => r.name === 'orch')!.grade, 'full', '명령은 등급에 넣지 않는다');
 });
 
 function runner(dir: string, sdir: string, loaded: { name: string; build: string }[]) {

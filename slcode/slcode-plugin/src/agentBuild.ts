@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { buildId, commandFiles, COMMANDS_DIR, frontmatter, mcpTransport, parseAliases, partLost, partRoot, valuesString, walk, type Harness, type Manifest, type Resolved } from './agentFormat.js';
+import { buildId, commandFiles, COMMANDS_DIR, frontmatter, mcpError, mcpTransport, parseAliases, partLost, partRoot, valuesString, walk, type Harness, type Manifest, type Resolved } from './agentFormat.js';
 import { COMMAND_NAME } from './hookApi.js';
 import { buildPartCommands, buildPartHooks, CODEX_EVENTS, partCommandHooks, type CommandEntry, type ScriptEntry } from './agentHooks.js';
 
@@ -96,6 +96,8 @@ export function buildClaude(src: string, m: Manifest, r: Resolved, id: string, o
         if (!isObj(j)) { report.dropped.push(where); continue; }
         const servers = isObj(j.mcpServers) ? j.mcpServers : j; // Claude 는 두 꼴을 다 받는다
         for (const [name, def] of Object.entries(servers)) {
+          const bad = raw ? null : mcpError(def); // raw/claude 의 것은 Claude 가 받는 그대로
+          if (bad) { report.dropped.push(`${where}: MCP server ${name}: ${bad}`); continue; }
           if (mcp[name]) report.overridden.push(`.mcp.json ${name} (${mcp[name].part} → ${part})`);
           mcp[name] = { def, part };
         }
@@ -197,6 +199,8 @@ export function buildCodex(src: string, m: Manifest, r: Resolved, id: string, ou
         const j = readJson(abs);
         if (!isObj(j)) { report.dropped.push(where); continue; }
         for (const [name, def] of Object.entries(isObj(j.mcpServers) ? j.mcpServers : j)) {
+          const bad = mcpError(def);
+          if (bad) { report.dropped.push(`${where}: MCP server ${name}: ${bad}`); continue; }
           if (mcp[name]) report.overridden.push(`.mcp.json ${name} (${mcp[name].part} → ${part})`);
           mcp[name] = { def, part };
         }
@@ -228,16 +232,20 @@ export function buildCodex(src: string, m: Manifest, r: Resolved, id: string, ou
     fs.writeFileSync(to, body);
     fs.chmodSync(to, mode); // bin/ 의 실행 비트
   }
-  // MCP 는 app-server 인자로 — 서버 이름은 Claude 도구 이름과 같은 plugin_<플러그인>_<서버>. 못 받는 연결 방식은 partLost 가 적었다
+  // MCP 는 app-server 인자로 — 서버 이름은 Claude 도구 이름과 같은 plugin_<플러그인>_<서버>. 못 받는 연결 방식은 위에서 뺐다(mcpError).
+  // Codex 로 옮기지 않는 칸(headersHelper·oauth 등)과 경로 변수 밖의 ${VAR} 는 report.lost 에 적는다 — export 가 보인다. 메우는 것은 Codex 호환 일이다(ticket plugin-compat-grade)
   const args: string[] = [];
   const servers: Record<string, unknown> = {};
-  for (const [name, { def }] of Object.entries(mcp)) {
+  for (const [name, { def, part }] of Object.entries(mcp)) {
     const d = deep(def) as Record<string, any>;
-    const t = mcpTransport(d);
-    const conf = t === 'stdio' ? { command: d.command, ...(Array.isArray(d.args) ? { args: d.args } : {}), ...(isObj(d.env) ? { env: d.env } : {}), ...(typeof d.cwd === 'string' ? { cwd: d.cwd } : {}) }
-      : t === 'http' ? { url: d.url, ...(isObj(d.headers) ? { http_headers: d.headers } : {}) } : null;
+    const stdio = mcpTransport(d) === 'stdio';
+    const conf = stdio ? { command: d.command, ...(Array.isArray(d.args) ? { args: d.args } : {}), ...(isObj(d.env) ? { env: d.env } : {}), ...(typeof d.cwd === 'string' ? { cwd: d.cwd } : {}) }
+      : { url: d.url, ...(isObj(d.headers) ? { http_headers: d.headers } : {}) };
+    const left = Object.keys(d).filter((k) => !(stdio ? MCP_STDIO : MCP_HTTP).has(k));
+    const why = [left.length && `${left.join(', ')} not carried`, /\$\{[^}]+\}/.test(JSON.stringify(d)) && '${VAR} not expanded'].filter(Boolean);
+    if (why.length) report.lost.push(`${part}/.mcp.json ${name}: ${why.join('; ')}`);
     const key = `plugin_${m.name}_${name}`.replace(/[^A-Za-z0-9_-]/g, '_');
-    if (conf) { args.push('-c', `mcp_servers.${key}=${toml(conf)}`); servers[key] = conf; }
+    args.push('-c', `mcp_servers.${key}=${toml(conf)}`); servers[key] = conf;
   }
   fs.mkdirSync(path.join(out, 'codex'), { recursive: true });
   fs.writeFileSync(path.join(out, BUILD_FILES.codexArgs), JSON.stringify(args, null, 2));
@@ -249,6 +257,8 @@ export function buildCodex(src: string, m: Manifest, r: Resolved, id: string, ou
 }
 
 const SKILL_MD = /^skills\/([^/]+)\/SKILL\.md$/;
+/** Codex 빌드가 옮기는 MCP 서버 칸 */
+const MCP_STDIO = new Set(['type', 'command', 'args', 'env', 'cwd']), MCP_HTTP = new Set(['type', 'url', 'headers']);
 
 /** 이 skill 에서 만들 별칭 — 이름이 규칙 밖이거나 그 경로가 이미 있으면(add 검사를 거치지 않은 옛 사본의 원본) 빼고 report.dropped 에 남긴다. 빌드 에러는 없다 */
 function aliasesToBuild(text: string, folder: string, taken: (alias: string) => boolean, report: Report): string[] {

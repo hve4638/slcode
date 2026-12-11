@@ -78,7 +78,7 @@ export async function inspectPlugin(target: string, stateDir = defaultStateDir()
 const manifestFile = (dir: string) => [MANIFEST, ADDON_MANIFEST].find((f) => fs.existsSync(path.join(dir, f))) ?? null;
 
 async function inspectDir(root: string, load: () => Loaded, meta: Meta, stateDir: string, opts: InspectOptions): Promise<InspectResult> {
-  const empty: InspectResult = { name: path.basename(root), version: null, ...meta, root, addon: null, grade: null, parts: [], options: [], env: {}, addons: [], problems: [], lost: { claude: [], gpt: [], codex: [] } };
+  const empty: InspectResult = { name: path.basename(root), version: null, ...meta, root, addon: null, grade: null, parts: [], options: [], env: {}, addons: [], problems: [], lost: { claude: [], codex: [] } };
   let loaded: Loaded;
   try { loaded = load(); } catch (e) { return { ...empty, problems: [{ level: 'error', file: manifestFile(root), message: (e as Error).message }] }; }
   const { m, addons, owners = {} } = loaded;

@@ -75,19 +75,20 @@ test('add: 원본을 복사하고 기본 설정으로 빌드한다. 같은 내�
   assert.ok(fs.existsSync(path.join(ap.installed, 'core/base/notes.txt')), 'part 폴더는 통째로 복사한다');
 });
 
-test('호환 등급: skill·MCP·지시문·bin·env 만이면 full, 훅·raw·Claude 전용 skill 필드가 있으면 partial 과 하네스별 빠지는 것', async () => {
+test('호환 등급: raw/<하네스>/ 가 있을 때만 partial — 훅·명령·skill 필드는 등급에 넣지 않고, config.json 에 저장하지 않는다', async () => {
   const dir = tmp('state');
   const full = tmp('full');
-  write(full, { 'slcode-plugin.json': JSON.stringify({ name: 'lite', parts: { a: {} } }), 'a/skills/s/SKILL.md': '---\nname: s\ndescription: d\nwhen_to_use: w\n---\nbody', 'a/.mcp.json': '{"x":{"command":"y"}}', 'a/instructions/i.md': 'i', 'a/bin/t': 't' });
-  assert.equal((await addPlugin(full, dir)).grade, 'full');
+  write(full, { 'slcode-plugin.json': JSON.stringify({ name: 'lite', parts: { a: {} } }), 'a/skills/s/SKILL.md': '---\nname: s\ndescription: d\nwhen_to_use: w\nmodel: haiku\nargument-hint: <x>\n---\nbody', 'a/.mcp.json': '{"x":{"command":"y"}}', 'a/instructions/i.md': 'i', 'a/bin/t': 't', 'a/hooks/hooks.json': '{"hooks":[{"event":"Notification","type":"command","command":"true"}]}' });
+  const f = await addPlugin(full, dir);
+  assert.equal(f.grade, 'full');
+  assert.deepEqual(f.lost, { claude: [], codex: [] });
   const p = await addPlugin(source(MANIFEST, { 'base/raw/pi/extensions/x.ts': '', 'base/raw/claude/agents/a.md': 'agent' }), dir);
   assert.equal(p.grade, 'partial');
-  assert.deepEqual(p.lost.claude, ['base/raw/pi']);
-  assert.ok(p.lost.codex.includes('base/hooks/hooks.json') && p.lost.codex.includes('base/raw/claude') && p.lost.codex.includes('ponytail/skills/ponytail: model'));
-  assert.ok(p.lost.gpt.includes('useterminal/hooks/hooks.json: Notification'), 'GPT 하네스가 받지 않는 훅 이벤트');
-  assert.ok(!p.lost.gpt.includes('base/hooks/hooks.json'), 'GPT 하네스는 훅을 받는다');
+  assert.deepEqual(p.lost, { claude: ['base/raw/pi'], codex: ['base/raw/claude', 'base/raw/pi'] });
+  assert.ok(!('grade' in readConfig(agentPaths(dir)).plugins.core) && !('lost' in readConfig(agentPaths(dir)).plugins.core), '저장하지 않는다');
   const rows = listPlugins(dir);
   assert.deepEqual(rows.map((r) => [r.name, r.grade]), [['lite', 'full'], ['core', 'partial']]);
+  assert.deepEqual(rows[1].lost, p.lost);
 });
 
 test('Claude 빌드: 켠 part 를 parts 순서로 — 훅은 이벤트별로 잇고, MCP 는 서버별로 뒤가 이기고, 겹친 경로는 뒤의 것, 지시문은 if 로 고른다. raw/claude 는 겹치고 plugin.json 의 이름·판은 manifest', async () => {
@@ -205,7 +206,7 @@ test('Codex 빌드: skill 은 name·description 만의 frontmatter 로(없으면
   const src = source(MANIFEST, {
     'base/skills/plain/SKILL.md': '# Plain first line\nmore',
     'base/skills/manual/SKILL.md': '---\ndescription: >\n  long\n  text\nwhen_to_use: when asked\ndisable-model-invocation: true\nallowed-tools: Bash\n---\nUse ${CLAUDE_PLUGIN_DATA}/x',
-    'base/.mcp.json': JSON.stringify({ mcpServers: { echo: { command: '${CLAUDE_PLUGIN_ROOT}/bin/core-hi', args: ['a "q"'], env: { K: 'v' } }, web: { type: 'http', url: 'https://x/mcp', headers: { A: 'b' } }, old: { type: 'sse', url: 'https://x/sse' }, shared: { command: 'base' } } }),
+    'base/.mcp.json': JSON.stringify({ mcpServers: { echo: { command: '${CLAUDE_PLUGIN_ROOT}/bin/core-hi', args: ['a "q"'], env: { K: 'v' } }, web: { type: 'http', url: 'https://x/mcp', headers: { A: 'b' } }, old: { type: 'sse', url: 'https://x/sse' }, shared: { command: 'base' }, vars: { command: 'v', args: ['${HOME}'], oauth: {} } } }),
     'base/raw/claude/agents/a.md': 'agent',
     'base/blob.bin': '\0${CLAUDE_PLUGIN_ROOT}',
   });
@@ -226,10 +227,13 @@ test('Codex 빌드: skill 은 name·description 만의 frontmatter 로(없으면
     '-c', `mcp_servers.plugin_core_echo={"command" = ${JSON.stringify(`${root}/bin/core-hi`)}, "args" = ["a \\"q\\""], "env" = {"K" = "v"}}`,
     '-c', 'mcp_servers.plugin_core_web={"url" = "https://x/mcp", "http_headers" = {"A" = "b"}}',
     '-c', 'mcp_servers.plugin_core_shared={"command" = "useterminal"}',
+    '-c', 'mcp_servers.plugin_core_vars={"command" = "v", "args" = ["${HOME}"]}',
   ]);
   const report = JSON.parse(fs.readFileSync(path.join(out, 'report.json'), 'utf8'));
   assert.equal(report.harness, 'codex');
-  for (const l of ['base/hooks/hooks.json', 'base/raw/claude', 'base/.mcp.json old: type sse', 'base/skills/manual: allowed-tools', 'useterminal/hooks/hooks.json']) assert.ok(report.lost.some((x: string) => x.startsWith(l)), l);
+  for (const l of ['base/hooks/hooks.json', 'base/raw/claude', 'base/skills/manual: allowed-tools', 'useterminal/hooks/hooks.json']) assert.ok(report.lost.some((x: string) => x.startsWith(l)), l);
+  assert.ok(report.lost.includes('base/.mcp.json vars: oauth not carried; ${VAR} not expanded'), 'Codex 로 옮기지 않는 MCP 칸');
+  assert.ok(report.dropped.some((x: string) => x.startsWith('base/.mcp.json: MCP server old: type sse: ') && x.includes('raw/claude/.mcp.json')), 'sse 는 빌드가 뺀다');
   assert.ok(report.overridden.includes('.mcp.json shared (base → useterminal)'));
   assert.equal(listPlugins(dir)[0].reports.codex?.build, id, 'plugin list 에 Codex 빌드 보고');
 });

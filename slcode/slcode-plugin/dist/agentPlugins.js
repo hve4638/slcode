@@ -94,13 +94,13 @@ const SESSION_HARNESSES = ['claude', 'codex'];
 function defaultBuild(ap, name, e, addons = {}) {
     const inst = path.join(ap.installed, name);
     const s = assemble(ap, name, e, addons);
-    const { grade, lost } = compat(inst, s.m); // 애드온의 part 까지 — 빌드와 같은 범위
-    Object.assign(e, { grade, lost });
     const r = resolveValues(s.m, [s.values]);
     for (const h of SESSION_HARNESSES)
         e.builds[h] = ensureBuild(ap.build, inst, s.m, r, s.hash, h, true).id;
     return ensureBuild(ap.build, inst, s.m, r, s.hash, 'claude');
 }
+/** 호환 등급과 하네스별 빠지는 것 — 애드온의 part 까지(빌드와 같은 범위). 저장하지 않고 부를 때마다 센다 (ticket plugin-compat-grade) */
+const gradeOf = (ap, name, e, addons) => compat(e.dir ?? path.join(ap.installed, name), assemble(ap, name, e, addons).m);
 const leftOutNotes = (name, s) => s.addons.filter((a) => !a.on).map((a) => `${name}: addon ${a.name} left out: ${a.why}`);
 /** 리빌드 뒤 export 를 새 빌드로 — 실패는 결과의 notes 로 (리빌드를 막지 않는다) */
 function refreshExports(ap, name, e, env) {
@@ -206,19 +206,18 @@ async function addFrom(abs, source, stateDir, env, expect) {
                 prev.source = source;
                 writeConfig(ap, c);
             } // 마지막 add 의 출처를 update 가 따른다
-            return { name: m.name, version: prev.version, changed: false, grade: prev.grade, lost: prev.lost, build: prev.builds.claude ?? null };
+            return { name: m.name, version: prev.version, changed: false, ...gradeOf(ap, m.name, prev, c.addons), build: prev.builds.claude ?? null };
         }
         checkCommands(abs, m, path.join(ap.dir, 'tools'));
         fs.mkdirSync(ap.installed, { recursive: true });
         installTo(inst, abs, m);
-        const { grade, lost } = compat(inst, m);
-        const e = { ...prev, version: m.version, hash, source, installedAt: Date.now(), grade, lost, values: prune(prev?.values, m), builds: {}, ...(prev?.exports?.length ? { exports: prev.exports } : {}) };
+        const e = { ...prev, version: m.version, hash, source, installedAt: Date.now(), values: prune(prev?.values, m), builds: {}, ...(prev?.exports?.length ? { exports: prev.exports } : {}) };
         defaultBuild(ap, m.name, e, c.addons);
         c.plugins[m.name] = e;
         writeConfig(ap, c);
         const exports = refreshExports(ap, m.name, e, env);
         const leftOut = leftOutNotes(m.name, assemble(ap, m.name, e, c.addons));
-        return { name: m.name, version: m.version, changed: true, grade: e.grade, lost: e.lost, build: e.builds.claude ?? null, ...(leftOut.length ? { leftOut } : {}), ...(exports ? { exports } : {}) };
+        return { name: m.name, version: m.version, changed: true, ...gradeOf(ap, m.name, e, c.addons), build: e.builds.claude ?? null, ...(leftOut.length ? { leftOut } : {}), ...(exports ? { exports } : {}) };
     });
     gcBuilds(stateDir);
     return r;
@@ -243,7 +242,7 @@ function addAddon(ap, c, abs, source, m, hash, env) {
             prev.source = source;
             writeConfig(ap, c);
         }
-        return { name: m.name, version: prev.version, changed: false, grade: e.grade, lost: e.lost, build: e.builds.claude ?? null, base: root };
+        return { name: m.name, version: prev.version, changed: false, ...gradeOf(ap, root, e, addons), build: e.builds.claude ?? null, base: root };
     }
     const seen = assemble(ap, root, e, trial, (n) => (n === m.name ? abs : addonDir(ap, n)));
     const me = seen.addons.find((a) => a.name === m.name);
@@ -257,7 +256,7 @@ function addAddon(ap, c, abs, source, m, hash, env) {
     writeConfig(ap, c);
     const exports = refreshExports(ap, root, e, env);
     const leftOut = leftOutNotes(root, assemble(ap, root, e, c.addons));
-    return { name: m.name, version: m.version, changed: true, grade: e.grade, lost: e.lost, build: e.builds.claude ?? null, base: root, ...(leftOut.length ? { leftOut } : {}), ...(exports ? { exports } : {}) };
+    return { name: m.name, version: m.version, changed: true, ...gradeOf(ap, root, e, c.addons), build: e.builds.claude ?? null, base: root, ...(leftOut.length ? { leftOut } : {}), ...(exports ? { exports } : {}) };
 }
 /** 프로필에 남은 그 플러그인의 part·옵션 값을 지운다 — 애드온을 제거할 때. 다시 설치하면 옛 값이 되살아나지 않게 */
 function forgetInProfiles(c, plugin, keys) {
@@ -408,7 +407,7 @@ export function builtinPlugins(builtinRoot) {
             const m = readManifest(dir);
             if (m.name !== name)
                 continue;
-            out.push({ name, dir, version: m.version, hash: sourceHash(dir, m), source: dir, installedAt: 0, ...compat(dir, m), values: {}, builds: {} });
+            out.push({ name, dir, version: m.version, hash: sourceHash(dir, m), source: dir, installedAt: 0, values: {}, builds: {} });
         }
         catch { }
     }
@@ -455,7 +454,7 @@ export function listPlugins(stateDir, builtinRoot) {
             }
         }
         return {
-            name, version: e.version, grade: e.grade, lost: e.lost, source: e.source, installedAt: e.installedAt, ...(e.dir ? { builtin: true } : {}),
+            name, version: e.version, ...(s ? compat(e.dir ?? path.join(ap.installed, name), s.m) : { grade: null, lost: { claude: [], codex: [] } }), source: e.source, installedAt: e.installedAt, ...(e.dir ? { builtin: true } : {}),
             parts: m ? Object.entries(m.parts).map(([k, p]) => ({ name: k, on: r.parts[k], required: p.required, default: p.default, when: p.when ? whenText(p.when) : null, needs: Object.keys(p.when?.part ?? {}), addon: s?.owners[k] ?? null })) : [],
             options: m ? Object.entries(m.options).map(([k, o]) => ({ name: k, type: o.type, value: r.options[k], default: o.default, label: o.label ?? null })) : [],
             reports, addons: s?.addons ?? [], exports: e.exports ?? [], exported, ...sourceState(e),

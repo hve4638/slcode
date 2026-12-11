@@ -15,6 +15,10 @@ node dist/cli.js --version
 
 `inspect` 는 설치한 플러그인(이름)이나 아직 설치하지 않은 폴더(/ 가 들어가거나 . 으로 시작하는 인자)를 받아 part 별로 든 것(skill·지시문·훅·명령·MCP·flow·서브에이전트·bin)과 오류·경고, 하네스별 빠지는 것을 보인다. 임시 폴더에 모든 part 를 켠 빌드를 만들어 검사하고 끝나면 지운다. 오류는 add 가 거부하거나 빌드가 빼는 것, 경고는 실리지만 고칠 것이다. 검사를 마치면 오류가 있어도 종료 코드는 0 이다. `--json` 에는 글 파일의 내용(파일당 64KB)도 든다. FLOW.yaml 은 slcode 로 부를 때(`slcode plugin inspect`)만 검사한다.
 
+`list`·`add`·`inspect` 는 호환 등급을 보인다. `full` 은 slcode 에서 완전히 동작한다는 뜻이고, `partial` 은 slcode 에서 돌지만 일부 하네스에서만 호환된다는 뜻이다. part 에 하네스 전용 폴더 `raw/claude/`·`raw/pi/` 가 있으면 partial 이고, 받지 못하는 하네스의 `lost in <하네스>` 줄에 그 폴더가 나온다. 명령·훅·skill 필드처럼 slcode 가 하네스마다 맞추는 것은 등급에 넣지 않는다. 이것들이 Codex 세션이나 export 에서 빠지는 것은 빌드 보고(`codex build … lost`)와 `export` 결과에 보인다. 등급은 저장하지 않고 부를 때마다 센다.
+
+바깥 `.mcp.json` 에는 `command` 가 있는 stdio 서버와 `url` 이 있는 http 서버만 둔다. 그 밖의 서버(sse 등, `command` 없는 stdio, `url` 없는 http)는 검사 오류이고 빌드가 뺀다. SSE 서버는 `raw/claude/.mcp.json` 에 넣는다. 그러면 Claude 만 받고 플러그인은 partial 이 된다.
+
 쓰는 쪽이 `package.json` 과 `dist/` 를 넣어 간다(slcode zip, superlite-for-agents). 상태 폴더는 `--dir`, `$SLCODE_DIR`, `~/.local/state/slcode` 순이고 slcode 와 함께 쓴다. 판이 다른 사본이 같은 상태 폴더를 써도 되게 형식은 하위호환으로만 바꾼다. export 한 훅 명령은 상태 폴더의 `agent-plugins/bin/hook` 을 부르고, 이 파일은 사본이 돌 때 새 판의 node·`hookMain.js` 로 맞춰진다.
 
 part 에 `when` 을 적으면 조건이 맞는 세션에서만 그 part 가 켜진다. `part`·`param`·`env` 중 하나 이상을 적고, 적은 칸과 이름이 모두 맞아야 한다.

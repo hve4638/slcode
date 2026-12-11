@@ -37,9 +37,6 @@ export type PluginEntry = {
   /** add 에 준 폴더의 절대 경로나 GitHub 주소 — update 가 여기서 다시 가져온다 (ticket slcode-plugin-manager-add) */
   source: string;
   installedAt: number;
-  grade: 'full' | 'partial';
-  /** 하네스마다 빠지는 것 — 모든 part 기준 */
-  lost: Record<Harness, string[]>;
   /** 플러그인 기본 설정 (slcode plugin set) — manifest 기본값 위, 프로필·세션 아래 */
   values: Values;
   /** 하네스별 마지막 빌드 — 기본 설정으로 만든 것 */
@@ -115,12 +112,12 @@ const SESSION_HARNESSES: SessionHarness[] = ['claude', 'codex'];
 function defaultBuild(ap: AgentPaths, name: string, e: PluginEntry, addons: Addons = {}) {
   const inst = path.join(ap.installed, name);
   const s = assemble(ap, name, e, addons);
-  const { grade, lost } = compat(inst, s.m); // 애드온의 part 까지 — 빌드와 같은 범위
-  Object.assign(e, { grade, lost });
   const r = resolveValues(s.m, [s.values]);
   for (const h of SESSION_HARNESSES) e.builds[h] = ensureBuild(ap.build, inst, s.m, r, s.hash, h, true).id;
   return ensureBuild(ap.build, inst, s.m, r, s.hash, 'claude');
 }
+/** 호환 등급과 하네스별 빠지는 것 — 애드온의 part 까지(빌드와 같은 범위). 저장하지 않고 부를 때마다 센다 (ticket plugin-compat-grade) */
+const gradeOf = (ap: AgentPaths, name: string, e: PluginEntry, addons?: Addons) => compat(e.dir ?? path.join(ap.installed, name), assemble(ap, name, e, addons).m);
 const leftOutNotes = (name: string, s: Assembled) => s.addons.filter((a) => !a.on).map((a) => `${name}: addon ${a.name} left out: ${a.why}`);
 
 /** base 는 애드온을 add 했을 때 합쳐진 플러그인 이름 — build·grade·lost 는 그 플러그인의 것. leftOut 은 판이 맞지 않거나 이름이 겹쳐 빌드에서 뺀 애드온과 사유 */
@@ -210,19 +207,18 @@ async function addFrom(abs: string, source: string, stateDir: string | undefined
     const inst = path.join(ap.installed, m.name);
     if (prev && prev.hash === hash && fs.existsSync(path.join(inst, MANIFEST)) && !toolMissing(ap, prev)) {
       if (prev.source !== source) { prev.source = source; writeConfig(ap, c); } // 마지막 add 의 출처를 update 가 따른다
-      return { name: m.name, version: prev.version, changed: false, grade: prev.grade, lost: prev.lost, build: prev.builds.claude ?? null };
+      return { name: m.name, version: prev.version, changed: false, ...gradeOf(ap, m.name, prev, c.addons), build: prev.builds.claude ?? null };
     }
     checkCommands(abs, m, path.join(ap.dir, 'tools'));
     fs.mkdirSync(ap.installed, { recursive: true });
     installTo(inst, abs, m);
-    const { grade, lost } = compat(inst, m);
-    const e: PluginEntry = { ...prev, version: m.version, hash, source, installedAt: Date.now(), grade, lost, values: prune(prev?.values, m), builds: {}, ...(prev?.exports?.length ? { exports: prev.exports } : {}) };
+    const e: PluginEntry = { ...prev, version: m.version, hash, source, installedAt: Date.now(), values: prune(prev?.values, m), builds: {}, ...(prev?.exports?.length ? { exports: prev.exports } : {}) };
     defaultBuild(ap, m.name, e, c.addons);
     c.plugins[m.name] = e;
     writeConfig(ap, c);
     const exports = refreshExports(ap, m.name, e, env);
     const leftOut = leftOutNotes(m.name, assemble(ap, m.name, e, c.addons));
-    return { name: m.name, version: m.version, changed: true, grade: e.grade, lost: e.lost, build: e.builds.claude ?? null, ...(leftOut.length ? { leftOut } : {}), ...(exports ? { exports } : {}) };
+    return { name: m.name, version: m.version, changed: true, ...gradeOf(ap, m.name, e, c.addons), build: e.builds.claude ?? null, ...(leftOut.length ? { leftOut } : {}), ...(exports ? { exports } : {}) };
   });
   gcBuilds(stateDir);
   return r;
@@ -243,7 +239,7 @@ function addAddon(ap: AgentPaths, c: AgentConfig, abs: string, source: string, m
   const e = c.plugins[root];
   if (prev && prev.hash === hash && prev.base === spec.base && fs.existsSync(addonDir(ap, m.name)) && !toolMissing(ap, e)) {
     if (prev.source !== source) { prev.source = source; writeConfig(ap, c); }
-    return { name: m.name, version: prev.version, changed: false, grade: e.grade, lost: e.lost, build: e.builds.claude ?? null, base: root };
+    return { name: m.name, version: prev.version, changed: false, ...gradeOf(ap, root, e, addons), build: e.builds.claude ?? null, base: root };
   }
   const seen = assemble(ap, root, e, trial, (n) => (n === m.name ? abs : addonDir(ap, n)));
   const me = seen.addons.find((a) => a.name === m.name)!;
@@ -256,7 +252,7 @@ function addAddon(ap: AgentPaths, c: AgentConfig, abs: string, source: string, m
   writeConfig(ap, c);
   const exports = refreshExports(ap, root, e, env);
   const leftOut = leftOutNotes(root, assemble(ap, root, e, c.addons));
-  return { name: m.name, version: m.version, changed: true, grade: e.grade, lost: e.lost, build: e.builds.claude ?? null, base: root, ...(leftOut.length ? { leftOut } : {}), ...(exports ? { exports } : {}) };
+  return { name: m.name, version: m.version, changed: true, ...gradeOf(ap, root, e, c.addons), build: e.builds.claude ?? null, base: root, ...(leftOut.length ? { leftOut } : {}), ...(exports ? { exports } : {}) };
 }
 
 /** 프로필에 남은 그 플러그인의 part·옵션 값을 지운다 — 애드온을 제거할 때. 다시 설치하면 옛 값이 되살아나지 않게 */
@@ -377,7 +373,7 @@ export function builtinPlugins(builtinRoot?: string): BuiltinEntry[] {
     try {
       const m = readManifest(dir);
       if (m.name !== name) continue;
-      out.push({ name, dir, version: m.version, hash: sourceHash(dir, m), source: dir, installedAt: 0, ...compat(dir, m), values: {}, builds: {} });
+      out.push({ name, dir, version: m.version, hash: sourceHash(dir, m), source: dir, installedAt: 0, values: {}, builds: {} });
     } catch {}
   }
   return out;
@@ -393,7 +389,8 @@ export function sessionCandidates(stateDir?: string, builtinRoot?: string): { na
 }
 
 export type PluginRow = {
-  name: string; version: string; grade: 'full' | 'partial'; lost: Record<Harness, string[]>; source: string; installedAt: number;
+  /** grade·lost 는 agentFormat.compat — 설치 폴더를 읽지 못하면 grade 가 null 이고 lost 는 비어 있다 */
+  name: string; version: string; grade: 'full' | 'partial' | null; lost: Record<Harness, string[]>; source: string; installedAt: number;
   /** slcode 배포물에 든 내장 플러그인 — 설치하지 않았으므로 reports·exports 가 없고 값은 manifest 기본값이다 (ticket slcode-builtin-orchestrate) */
   builtin?: true;
   /** on 은 사용자 설정(기본 설정 기준) — when 은 조건 글(whenText)이고 세션마다 따로 본다. 기본 빌드·export 판은 param·env 가 없는 것으로 판단한다. needs 는 조건 when part 의 대상 — 관리 화면이 대상이 꺼진 part 를 비활성으로 보인다 */
@@ -426,7 +423,7 @@ export function listPlugins(stateDir?: string, builtinRoot?: string): PluginRow[
     const exported: PluginRow['exported'] = {};
     for (const h of e.exports ?? []) { try { const x = JSON.parse(fs.readFileSync(path.join(ap.build, e.builds[h]!, 'export', h, BUILD_FILES.report), 'utf8')); exported[h] = s ? withPartConditions(x, s.m, s.values) : x; } catch { exported[h] = null; } }
     return {
-      name, version: e.version, grade: e.grade, lost: e.lost, source: e.source, installedAt: e.installedAt, ...(e.dir ? { builtin: true as const } : {}),
+      name, version: e.version, ...(s ? compat(e.dir ?? path.join(ap.installed, name), s.m) : { grade: null, lost: { claude: [], codex: [] } }), source: e.source, installedAt: e.installedAt, ...(e.dir ? { builtin: true as const } : {}),
       parts: m ? Object.entries(m.parts).map(([k, p]) => ({ name: k, on: r.parts[k], required: p.required, default: p.default, when: p.when ? whenText(p.when) : null, needs: Object.keys(p.when?.part ?? {}), addon: s?.owners[k] ?? null })) : [],
       options: m ? Object.entries(m.options).map(([k, o]) => ({ name: k, type: o.type, value: r.options[k], default: o.default, label: o.label ?? null })) : [],
       reports, addons: s?.addons ?? [], exports: e.exports ?? [], exported, ...sourceState(e),
