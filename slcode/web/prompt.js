@@ -318,7 +318,7 @@ export function promptPanel(call, { name: first, translator = null } = {}) {
       });
       body.append(insEnd());
       if (view.tail) body.append(fixed('Claude Code 가 늘 붙이는 글', 'Claude Code 가 늘 뒤에 붙인다', view.tail));
-      body.append(fixed('slcode 지시 — 표시·메시징·팀원', 'slcode 가 맨 끝에 붙인다. 팀 지시와 에이전트 플러그인의 지시문이 이 뒤에 온다', view.slcode));
+      body.append(fixed('slcode 지시 — 표시·메시징·팀원', 'slcode 가 맨 끝에 붙인다. 팀 지시와 플러그인의 지시문이 이 뒤에 온다', view.slcode));
     }
     const foot = el('div', { class: 'foot' },
       error ? el('span', { class: 'err' }, error) : saved ? el('span', { class: 'ok' }, saved) : null,

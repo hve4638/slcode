@@ -110,7 +110,9 @@ html:not([data-theme*="-"]) .st .go:hover{filter:none;border-color:light-dark(#0
 .st.pl{max-width:1040px;padding-top:16px;padding-bottom:16px}
 .st.pl .phead{display:flex;align-items:center;gap:6px;padding-bottom:10px;border-bottom:1px solid var(--acf-line)}
 .st.pl .phead .more{margin:0;padding:0 6px;height:28px;font-size:18px}
-.st.pl .pdetail{overflow:visible}
+#start.fill{height:100%}
+.st.pp{display:flex;flex-direction:column;height:100%}
+.st.pp .ppanel{flex:1;min-height:0}
 .st.pl .apply{background:var(--acf-bg)}
 .st.pl h1{margin:0;font-size:15px;font-weight:600;text-align:left;letter-spacing:0}
 .st.pl .phead .grow{flex:1}
@@ -186,6 +188,8 @@ async function openPrompt(name) {
 
 function draw() {
   const l = state.list;
+  // 플러그인 창은 높이를 채우고 목록과 상세가 각자 스크롤한다 (ticket slcode-agent-plugin-ui-design, 사용자 2026-12-12) — 웹은 body, 카드는 wrap 의 높이
+  root.classList.toggle('fill', !!state.plugins && !state.prompt && !state.profiles && !state.providers);
   if (state.prompt) {
     root.replaceChildren(el('style', {}, STYLE), el('div', { class: 'st pl sp' },
       el('div', { class: 'phead' }, el('button', { class: 'more', title: '프로필', on: { click: () => state.prompt.leave(() => { state.prompt = null; draw(); void state.profiles?.show(null); }) } }, glyph('back')), el('h1', {}, 'system prompt'), state.prompt.name),
@@ -205,8 +209,8 @@ function draw() {
     return;
   }
   if (state.plugins) {
-    root.replaceChildren(el('style', {}, STYLE), el('div', { class: 'st pl' },
-      el('div', { class: 'phead' }, el('button', { class: 'more', title: '시작 화면', on: { click: () => { state.plugins = null; draw(); } } }, glyph('back')), el('h1', {}, '에이전트 플러그인')),
+    root.replaceChildren(el('style', {}, STYLE), el('div', { class: 'st pl pp' },
+      el('div', { class: 'phead' }, el('button', { class: 'more', title: '시작 화면', on: { click: () => { state.plugins = null; draw(); } } }, glyph('back')), el('h1', {}, '플러그인')),
       state.plugins.el));
     return;
   }
@@ -216,7 +220,7 @@ function draw() {
     state.busy ? el('div', { class: 'busy' }, `${state.busy} — 여는 중…`) : null,
     l ? el('div', { class: 'cols' }, column('here', pathHead(l.cwd), l.cwd, l.here, true, false), column('all', 'all sessions', null, l.all, false, true)) : null,
     state.error ? el('div', { class: 'err' }, state.error) : null,
-    el('div', { class: 'tools' }, el('button', { class: 'more', on: { click: () => void openPlugins() } }, '에이전트 플러그인'), el('button', { class: 'more', on: { click: () => void openProfiles() } }, '프로필'), el('button', { class: 'more', on: { click: () => void openProviders() } }, '프로바이더'))));
+    el('div', { class: 'tools' }, el('button', { class: 'more', on: { click: () => void openPlugins() } }, '플러그인'), el('button', { class: 'more', on: { click: () => void openProfiles() } }, '프로필'), el('button', { class: 'more', on: { click: () => void openProviders() } }, '프로바이더'))));
 }
 
 draw();

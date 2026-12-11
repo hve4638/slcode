@@ -221,14 +221,14 @@ export function previewDialog(h, rpc, get, { inline = false } = {}) {
     const restRow = sv.prof ? it('grest', '나머지 플러그인', null, () => [h('p', { class: 'note' }, '아래에서 따로 정하지 않은 플러그인과 나중에 설치하는 플러그인을 싣는지 정합니다.')],
       { end: h('input', { type: 'checkbox', role: 'switch', class: 'sw', 'aria-label': '나머지 플러그인 켜기', checked: sv.prof.profile.rest ? '' : null, disabled: sv.saving || sv.ro ? '' : null, onchange: (e) => void g.act.saveConfig({ plugins: {}, units: {}, rest: e.target.checked }) }) }) : null;
     return [
-      ...(mine.length ? [{ sec: `에이전트 플러그인 ${mine.length}` }, restRow, ...mine.map(([raw, p]) => {
+      ...(mine.length ? [{ sec: `플러그인 ${mine.length}` }, restRow, ...mine.map(([raw, p]) => {
         const at = loaded.find((x) => x.name === raw.name);
         return it(`g${raw.name}`, raw.name, null, () => [
-          kv([['종류', `slcode 에이전트 플러그인${p.builtin ? ' (내장)' : ''}`], ['판', p.version], ['상태', `${plugState(p)}${p.own != null ? (sv.prof ? ' · 이 프로필이 정함' : ' · 이 세션만') : ''}`], ['위치', at ? h('code', {}, at.path ?? at.source) : null]]),
+          kv([['종류', `slcode 플러그인${p.builtin ? ' (내장)' : ''}`], ['판', p.version], ['상태', `${plugState(p)}${p.own != null ? (sv.prof ? ' · 이 프로필이 정함' : ' · 이 세션만') : ''}`], ['위치', at ? h('code', {}, at.path ?? at.source) : null]]),
           busyNote(sv), at ? g.parts.plugins() : null, at ? only(tagOf('agent', raw.name)) : null, sv.prof ? g.parts.plugin?.(raw.name) : null],
         { label: edName(raw.name, draft.has(raw.name)), side: p.later || p.gone || p.stale ? plugState(p) : null, off: !p.on, end: [backBtn(sv, raw, p), sw(sv, raw, p)] });
       })] : []),
-      ...(!mine.length && restRow ? [{ sec: '에이전트 플러그인' }, restRow] : []),
+      ...(!mine.length && restRow ? [{ sec: '플러그인' }, restRow] : []),
       ...(rest.length ? [{ sec: `Claude Code 플러그인 ${rest.length}` }, ...rest.map((p) => {
         const inside = p.path === 'builtin';
         return it(`g${p.name}`, p.name, null, () => [

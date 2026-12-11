@@ -235,7 +235,7 @@ export class CodexSession extends AgentSession {
       // 에이전트 플러그인 skill — 프로세스에 걸리는 값이라 다시 띄우면(reopen) 다시 건다. 못 걸어도 세션은 뜬다
       if (this.opts.skillRoots?.length) {
         try { await this.request('skills/extraRoots/set', { extraRoots: this.opts.skillRoots }); }
-        catch (e) { this.notice(`에이전트 플러그인 skill 을 싣지 못했습니다: ${(e as Error).message}`); }
+        catch (e) { this.notice(`플러그인 skill 을 싣지 못했습니다: ${(e as Error).message}`); }
       }
       const developerInstructions = [this.opts.slcode ?? SLCODE_PROMPT, this.opts.family, this.opts.instructions?.trim()].filter(Boolean).join('\n\n');
       const pol = policyOf(this.mode);

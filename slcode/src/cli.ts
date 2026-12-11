@@ -56,8 +56,8 @@ const HELP = `usage: slcode [옵션] | slcode <동사> ...   (<s>·<to> 는 세�
                                  모델에 없는 effort 는 세션에 경고를 남기고 벤더 기본으로 돈다
                                  -- 뒤의 단어들은 첫 프롬프트 — 세션이 뜨자마자 첫 턴으로 들어간다 (예: slcode new -- "$(cat plan.md)")
                                  --env NAME=VALUE: 세션의 Claude·Codex 프로세스 env (여러 번). 세션이 기억해 resume·벤더 재기동 때도 넣는다.
-                                 SLCODE_* 는 줄 수 없고, 에이전트 플러그인 env 와 이름이 겹치면 플러그인 값이 이긴다
-                                 --param NAME=VALUE (-P): 세션 인자 (여러 번). 에이전트 플러그인의 part 조건(when param)이 보고, js/ts 훅은
+                                 SLCODE_* 는 줄 수 없고, 플러그인 env 와 이름이 겹치면 플러그인 값이 이긴다
+                                 --param NAME=VALUE (-P): 세션 인자 (여러 번). 플러그인의 part 조건(when param)이 보고, js/ts 훅은
                                  hook.session.params, 에이전트 프로세스는 env SLCODE_PARAM_<NAME> 으로 읽는다. 물려받은 SLCODE_PARAM_* 는 지운다
                                  --model·--effort·--profile·--env·--param·첫 프롬프트는 새 세션에만 — resume·import·꺼진 세션을 찾은 continue 에 주면 오류
                                  --no-inspect: 설정 창의 '새 세션 inspect' 가 켜져 있어도 끈 채로 시작한다 (resume 이면 켜져 있던 것을 끈다).
@@ -169,7 +169,7 @@ flow 절차 (세션 안의 에이전트가 친다 — Claude·Antigravity 세션
 * flow var <식>                  flow 변수(FLOW.yaml 의 vars)를 넣거나 읽고 값만 출력한다. 변수는 <flow>:<이름>, 수, "글"(큰따옴표)을 + 로 잇는다(수는 - 도).
                                  <flow>:<이름>=<식> 은 넣고 그 값을 출력한다. 예: flow var leader:count=leader:count+1 · flow var 'leader:parent="claude:이름"'
 * flow inspect [<flow>]          진행 중인 그 flow(빼면 맨 위)의 변수 — 이름·타입·값
-에이전트 플러그인 (Claude·Codex 세션에 싣는다. 바꾼 설정은 새 세션부터, 떠 있는 세션은 사이드바의 다시 싣기로 — Codex 는 skill 만)
+플러그인 (Claude·Codex 세션에 싣는다. 바꾼 설정은 새 세션부터, 떠 있는 세션은 사이드바의 다시 싣기로 — Codex 는 skill 만)
   plugin new <folder>            빈 플러그인(slcode-plugin.json 과 part main)을 만들고 설치한다. 이름은 폴더 이름
   plugin add <folder|github url> [--strict]
                                  slcode-plugin.json(애드온은 slcode-addon.json)이 있는 원본 폴더를 설치한다. 같은 내용이면 아무것도 하지 않는다

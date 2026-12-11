@@ -14,7 +14,7 @@ const CODEX_NAMES = [[/^<environment_context>/, '환경 정보'], [/^# AGENTS\.m
 const SYS_NAMES = [[/^x-anthropic-billing-header:/, '과금 표지'], [/^You are Claude Code, Anthropic's official CLI/, '정체성 한 줄']];
 const BUILTIN_STYLES = ['Explanatory', 'Learning']; // Claude Code 에 들어 있는 output style — 플러그인 것은 '<플러그인>:<이름>'
 
-export const tagOf = (source, plugin) => (source === 'plugin' ? `플러그인 ${plugin ?? ''}`.trim() : source === 'agent' ? `에이전트 플러그인 ${plugin ?? ''}`.trim() : ORIGIN[source] ?? source);
+export const tagOf = (source, plugin) => (source === 'plugin' ? `Claude 플러그인 ${plugin ?? ''}`.trim() : source === 'agent' ? `플러그인 ${plugin ?? ''}`.trim() : ORIGIN[source] ?? source);
 export const vendorTag = (vendor) => (vendor === 'codex' ? 'Codex' : vendor === 'antigravity' ? 'Antigravity' : 'Claude Code');
 
 // 출처 꼬리표 — Claude Code 플러그인 이름이 에이전트 플러그인이면 그쪽으로. 플러그인 MCP 는 이름이 plugin:<플러그인>:<서버>
@@ -82,8 +82,8 @@ export function codexName(t) {
 }
 
 /** system prompt 조각(session.promptPreview 의 block)의 이름과 꼬리표 */
-export const blockLabel = (b, vendor) => ({ vendor: `${vendorTag(vendor)} 기본`, prompt: `프로필 프롬프트 ${b.name ?? ''}${b.version ? ` v${b.version}` : ''}`, slcode: 'slcode 지시', team: '팀 지시', plugin: '에이전트 플러그인 지시문' }[b.source] ?? b.source);
-export const blockTag = (b, vendor) => ({ vendor: vendorTag(vendor), prompt: '프로필', slcode: 'slcode', team: 'slcode', plugin: '에이전트 플러그인' }[b.source]);
+export const blockLabel = (b, vendor) => ({ vendor: `${vendorTag(vendor)} 기본`, prompt: `프로필 프롬프트 ${b.name ?? ''}${b.version ? ` v${b.version}` : ''}`, slcode: 'slcode 지시', team: '팀 지시', plugin: '플러그인 지시문' }[b.source] ?? b.source);
+export const blockTag = (b, vendor) => ({ vendor: vendorTag(vendor), prompt: '프로필', slcode: 'slcode', team: 'slcode', plugin: '플러그인' }[b.source]);
 
 /** 조각 하나를 맨 윗단 머리글(# …, 코드 울타리 안은 빼고)마다 한 줄로 — 첫 머리글 앞의 글은 머리글이 있으면 '첫머리', 없으면 조각 이름. head 는 머리글로 시작하는 줄(고정한 글에서 뺄 수 있는 절, core units.dropSections) */
 export function splitHeads(b, vendor) {

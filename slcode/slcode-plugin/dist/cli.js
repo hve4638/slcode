@@ -128,7 +128,7 @@ export async function pluginCommand(sub, args, flags, dir, usage, tag = 'slcode-
     for (const a of orphans)
         console.log(`${a.name} ${a.version}  addon of ${a.base}, which is not installed (not loaded)`);
 }
-const HELP = `slcode-plugin ${PLUGIN_VERSION} — slcode 에이전트 플러그인을 설치하고 터미널의 claude·codex 에 export 한다
+const HELP = `slcode-plugin ${PLUGIN_VERSION} — slcode 플러그인을 설치하고 터미널의 claude·codex 에 export 한다
   new <folder>                   빈 플러그인(slcode-plugin.json 과 part main)을 만들고 설치한다. 이름은 폴더 이름
   add <folder|github url> [--strict]
                                  slcode-plugin.json(애드온은 slcode-addon.json)이 있는 원본 폴더를 설치한다. 같은 내용이면 아무것도 하지 않는다

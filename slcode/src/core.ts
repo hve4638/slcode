@@ -505,10 +505,10 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     });
   }
   if (prof.missing) session.notice(`프로필 ${prof.missing} 이 없어 default 로 띄웠습니다`);
-  if (acp && prof.name !== DEFAULT_PROFILE) session.notice(`${acp.label} 세션은 프로필(${prof.name})을 따르지 않습니다 — 에이전트 플러그인·Claude 설정은 Claude·Codex 세션에만 실립니다`);
+  if (acp && prof.name !== DEFAULT_PROFILE) session.notice(`${acp.label} 세션은 프로필(${prof.name})을 따르지 않습니다 — 플러그인·Claude 설정은 Claude·Codex 세션에만 실립니다`);
   if (codex && prof.name !== DEFAULT_PROFILE) session.notice(`Codex 세션은 프로필(${prof.name})의 플러그인 선택만 따릅니다 — 사용자 설정·AGENTS.md·skill 은 그대로 실립니다`);
-  if (agentFailed) session.notice(`에이전트 플러그인을 싣지 못했습니다: ${agentFailed}`);
-  for (const n of agent?.notes ?? []) session.notice(`에이전트 플러그인을 싣지 못했습니다 — ${n}`);
+  if (agentFailed) session.notice(`플러그인을 싣지 못했습니다: ${agentFailed}`);
+  for (const n of agent?.notes ?? []) session.notice(`플러그인을 싣지 못했습니다 — ${n}`);
   // 에이전트 플러그인 명령 (ticket slcode-agent-plugin-command) — Claude 세션만(hooks). 벤더 명령 목록은 session.commands 때 새로 받고, 그 사이는 지난 것을 쓴다.
   // Claude 내장 명령과 겹치는 명령은 쓸 수 없다 — 열 때(와 다시 싣기 뒤) 한 번씩 알린다
   let vendorCmds: Promise<Command[]> | null = null;
@@ -517,7 +517,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   const commandsNow = async () => {
     const vendor = await vendorCommands();
     const t = commandTable(hooks?.commands() ?? [], vendor);
-    for (const b of t.blocked) { const k = `${fullName(b.cmd)} ${b.why}`; if (!told.has(k)) { told.add(k); session.notice(`에이전트 플러그인 명령 /${b.cmd.name} (${b.cmd.plugin}) 을 쓸 수 없습니다: ${b.why}`); } }
+    for (const b of t.blocked) { const k = `${fullName(b.cmd)} ${b.why}`; if (!told.has(k)) { told.add(k); session.notice(`플러그인 명령 /${b.cmd.name} (${b.cmd.plugin}) 을 쓸 수 없습니다: ${b.why}`); } }
     return { usable: t.usable, vendor };
   };
   if (hooks?.commands().length) void commandsNow().catch(() => {});
@@ -675,7 +675,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
         const { usable, vendor } = await commandsNow();
         const hit = resolveCommand(p.text.trim(), usable, vendor);
         if (hit) {
-          if (att.length) throw new CoreError(ERR.badRequest, `에이전트 플러그인 명령 /${hit.cmd.name} 은 첨부와 함께 보낼 수 없습니다`);
+          if (att.length) throw new CoreError(ERR.badRequest, `플러그인 명령 /${hit.cmd.name} 은 첨부와 함께 보낼 수 없습니다`);
           if (waiting.length || draining || !calmForCommand()) {
             waiting.push({ id: randomUUID(), cmd: hit.cmd, args: hit.args });
             queueChanged();
@@ -1215,7 +1215,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     reloadWanted = false;
     try {
       const r = reloadSessionPlugins(linksDir, agentLoaded, env, logFile.meta.agentPlugins ?? {}, P.dir, harness, profileNow(), params, BUILTIN_DIR);
-      for (const n of r.notes) session.notice(`에이전트 플러그인을 싣지 못했습니다 — ${n}`);
+      for (const n of r.notes) session.notice(`플러그인을 싣지 못했습니다 — ${n}`);
       if (session instanceof CodexSession) {
         await session.setSkillRoots(r.roots);
         agentLoaded = r.loaded;
@@ -1232,7 +1232,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
         plugins: r.loaded.map((l) => ({ name: l.name, version: l.version, build: l.build, values: l.values })), removed: r.removed, later: r.later,
         sdk: { plugins: sdk.plugins.map((x) => ({ name: x.name, ...(x.source ? { source: x.source } : {}) })), commands: sdk.commands.map((c) => c.name), agents: sdk.agents.map((a) => a.name), mcp: sdk.mcpServers.map((m) => ({ name: m.name, status: m.status, ...(m.error ? { error: m.error } : {}) })) },
       });
-    } catch (e) { session.notice(`에이전트 플러그인을 다시 싣지 못했습니다: ${(e as Error).message}`); }
+    } catch (e) { session.notice(`플러그인을 다시 싣지 못했습니다: ${(e as Error).message}`); }
   }
   session.onEvent((e) => { if (reloadWanted && e.ev.kind === 'session.state' && e.ev.state === 'idle') void reloadPlugins(); });
 

@@ -131,24 +131,33 @@ export function pluginsPanel(call, { onChange } = {}) {
       await load();
     } catch (e) { add.busy = false; add.err = human(e.message, '설치'); draw(); }
   }
-  // 꼴 (사용자 2026-10-31): 왼쪽은 플러그인 목록(이름·판·등급·export), 오른쪽은 고른 플러그인의 자세한 내용. 좁으면 목록이 위로
+  // 꼴 (사용자 2026-10-31): 왼쪽은 플러그인 목록(이름·판·export), 오른쪽은 고른 플러그인의 자세한 내용. 둘은 각자 스크롤한다.
+  // 등급은 머리줄에만 (사용자 2026-12-12 시안 A). 좁으면 목록과 상세를 오간다 (시안 B) — reading 이 참이면 상세
+  let reading = false, drawn = null; // drawn: 마지막에 그린 상세 — 같으면 상세의 스크롤을 남긴다
   function draw() {
     if (rows && !rows.some((r) => r.name === sel)) sel = rows[0]?.name ?? null;
     const showAdd = add.open || (rows && !rows.length); // 빈 목록이면 처음부터 추가 화면
     const cur = showAdd ? null : rows?.find((r) => r.name === sel);
-    root.replaceChildren(...[
-      el('nav', { class: 'plist' }, ...(rows ?? []).map((r) => el('button', { class: 'pitem', 'aria-current': !showAdd && r.name === sel ? 'true' : null, onclick: () => { sel = r.name; add.open = false; draw(); } },
-        el('span', { class: 'nm' }, r.name), el('span', { class: `grade ${r.grade}` }, r.grade),
+    const what = showAdd ? '+' : sel;
+    const listTop = root.querySelector('.plist')?.scrollTop ?? 0;
+    const detailTop = what === drawn ? root.querySelector('.pdetail')?.scrollTop ?? 0 : 0;
+    drawn = what;
+    const open = (fn) => () => { fn(); reading = true; draw(); };
+    const list = el('nav', { class: 'plist' }, ...(rows ?? []).map((r) => el('button', { class: 'pitem', 'aria-current': !showAdd && r.name === sel ? 'true' : null, onclick: open(() => { sel = r.name; add.open = false; }) },
+        el('span', { class: 'nm' }, r.name),
         el('span', { class: 'sub' }, [r.builtin ? '내장' : null, r.version, r.exports.length ? `export ${r.exports.map((h) => HARNESS[h]).join('·')}` : null].filter(Boolean).join(' · ')))),
-        rows && !rows.length ? el('p', { class: 'none' }, '설치한 플러그인이 없습니다') : null,
-        !rows && !error ? el('p', { class: 'none' }, '읽는 중…') : null,
-        rows ? el('button', { class: 'add', 'aria-current': showAdd ? 'true' : null, onclick: () => { add.open = true; draw(); } }, plus(), '플러그인 추가') : null),
-      el('div', { class: 'pdetail' },
-        error ? el('p', { class: 'err' }, error) : null,
-        showAdd ? addForm() : null,
-        cur ? plugin(cur) : null,
-        cur ? applyBar(cur.name) : null),
-      langMenu.el].filter(Boolean));
+      rows && !rows.length ? el('p', { class: 'none' }, '설치한 플러그인이 없습니다') : null,
+      !rows && !error ? el('p', { class: 'none' }, '읽는 중…') : null,
+      rows ? el('button', { class: 'add', 'aria-current': showAdd ? 'true' : null, onclick: open(() => { add.open = true; }) }, plus(), '플러그인 추가') : null);
+    const detail = el('div', { class: 'pdetail' },
+      el('button', { class: 'pback', onclick: () => { reading = false; draw(); root.querySelector('.plist [aria-current]')?.focus(); } }, '‹ 목록'),
+      error ? el('p', { class: 'err' }, error) : null,
+      showAdd ? addForm() : null,
+      cur ? plugin(cur) : null,
+      cur ? applyBar(cur.name) : null);
+    root.classList.toggle('reading', reading);
+    root.replaceChildren(list, detail, langMenu.el);
+    list.scrollTop = listTop; detail.scrollTop = detailTop;
   }
   /** 추가 화면 — 칸 하나와 추가 단추. 실패 사유는 칸 아래 */
   function addForm() {
@@ -212,13 +221,18 @@ export function pluginsPanel(call, { onChange } = {}) {
     const spec = new Map(r.parts.map((p) => [p.name, p]));
     const switched = (p) => (s.pending.has(p.name) ? s.pending.get(p.name) === 'on' : p.on);
     const alive = (p) => switched(p) && p.needs.every((t) => alive(spec.get(t)));
+    // 내장 플러그인은 창에서 바꾸지 않는다 — 스위치 대신 상태만 (사용자 2026-12-12)
     const lines = r.parts.map((p) => line(p.name, [p.required ? '필수' : null, p.addon ? `애드온 ${p.addon}` : null, p.when ? `조건 ${p.when}` : null].filter(Boolean).join(' · ') || null, // 조건은 세션마다 본다 — 스위치는 사용자 설정 (ticket slcode-agent-plugin-part-when)
-      sw(switched(p), off || p.required, (e) => stage(s, p.name, e.target.checked ? 'on' : 'off', p.on ? 'on' : 'off', e.target), p.name), s.pending.has(p.name) ? 'changed' : null));
+      r.builtin ? el('span', { class: 'state' }, p.on ? '켜짐' : '꺼짐')
+      : sw(switched(p), off || p.required, (e) => stage(s, p.name, e.target.checked ? 'on' : 'off', p.on ? 'on' : 'off', e.target), p.name), s.pending.has(p.name) ? 'changed' : null));
     s.paintParts = () => r.parts.forEach((p, i) => {
       const blocked = !p.needs.every((t) => alive(spec.get(t)));
       lines[i].classList.toggle('blocked', blocked);
-      lines[i].querySelector('input').disabled = off || p.required || blocked;
+      const input = lines[i].querySelector('input');
+      if (input) input.disabled = off || p.required || blocked;
     });
+    if (!r.builtin) r.parts.forEach((p, i) => { if (!p.required) dflt(s, lines[i], { key: p.name, def: p.default ? 'on' : 'off', cur: () => (switched(p) ? 'on' : 'off'), label: (v) => (v === 'on' ? '켜짐' : '꺼짐'),
+      set: (v) => { const input = lines[i].querySelector('input'); input.checked = v === 'on'; stage(s, p.name, v, p.on ? 'on' : 'off', input); }, off }); });
     s.paintParts();
     return lines;
   }
@@ -238,16 +252,17 @@ export function pluginsPanel(call, { onChange } = {}) {
     const off = !!s.busy || !!r.builtin;
     if (s.ins === undefined) queueMicrotask(() => { if (s.ins === undefined) inspect(r.name); });
     const head = el('header', {}, el('h3', {}, r.name), el('span', { class: 'ver' }, r.version),
-      el('span', { class: `grade ${r.grade}` }, r.grade),
+      gradeBadge(r),
       s.busy ? el('span', { class: 'busy' }, `${s.busy}…`) : null);
+    s.dflts = []; // 기본값 표시 (dflt) — 설정 탭을 그릴 때마다 다시 모은다
     const settings = () => [
       profilesOf(r),
       // 출처와 업데이트 (ticket slcode-plugin-manager-add) — 주소면 다시 받고 폴더면 다시 복사한다. 실리는 프로필과 함께 설정 탭 맨 위 (사용자 2026-12-06: 든 것 칸에 높이를 더 주려고 머리에서 뺐다)
-      r.builtin ? el('div', { class: 'src' }, el('span', {}, '출처'), el('span', {}, 'slcode 내장 — 켜고 끄기는 프로필에서'))
+      r.builtin ? el('div', { class: 'src' }, el('span', {}, '출처'), el('span', {}, 'slcode 내장. 켜고 끄기는 프로필 창에서 합니다.'))
       : el('div', { class: 'src' }, el('span', {}, '출처'), el('code', { title: r.source }, r.source),
         s.up?.msg ? el('span', { class: s.up.ok ? 'ok' : null }, s.up.msg) : null,
         el('button', { disabled: off, onclick: () => update(r) }, '업데이트')),
-      el('p', { class: 'note' }, '바꾼 설정은 새 세션부터 적용됩니다.'),
+      r.builtin ? null : el('p', { class: 'note' }, '바꾼 설정은 새 세션부터 적용됩니다.'),
       r.parts.length ? el('div', { class: 'grp' }, el('h4', {}, 'part'), ...partLines(r, s, off)) : null,
       // 애드온 (ticket slcode-plugin-addon) — 켜고 끄는 단위가 아니라 스위치가 없다. part 는 위 목록에 함께 있다. 빠진 것은 사유를 보인다
       r.addons.length ? el('div', { class: 'grp' }, el('h4', {}, '애드온'), ...r.addons.map((a) => line(a.name, a.on ? a.version : `${a.version} · 빠짐: ${a.why}`, null, a.on ? null : 'blocked'))) : null,
@@ -391,13 +406,14 @@ export function pluginsPanel(call, { onChange } = {}) {
       page.replaceChildren(back('목록', () => { s.reading = false; frame.classList.remove('reading'); list.querySelector('[aria-current]')?.focus(); }),
         s.creating ? createItem(s, ins) : cur ? reader(s, cur.it, cur.part, ins) : overview());
     }
-    /** 칸의 높이 = 창 높이 - 칸 위의 페이지 - 그래도 넘치는 만큼(칸 아래 여백). 창이 아주 낮으면 FIT_MIN 을 지키고 페이지가 스크롤한다.
+    /** 칸의 높이 = 상세 칸(.pdetail, 스크롤하는 곳)의 아래 끝 - 칸 위의 내용 - 그래도 넘치는 만큼(칸 아래 내용). 아주 낮으면 FIT_MIN 을 지키고 상세가 스크롤한다.
      *  다시 그려 떨어진 칸은 다음 resize 에 듣기를 그만둔다 */
     function fit() {
       if (!frame.isConnected) { removeEventListener('resize', fit); return; }
-      const h = innerHeight - (frame.getBoundingClientRect().top + scrollY);
+      const box = frame.closest('.pdetail');
+      const h = box.getBoundingClientRect().bottom - parseFloat(getComputedStyle(box).paddingBottom) - frame.getBoundingClientRect().top;
       frame.style.height = `${Math.max(FIT_MIN, h)}px`;
-      const over = document.scrollingElement.scrollHeight - innerHeight;
+      const over = box.scrollHeight - box.clientHeight;
       if (over > 0) frame.style.height = `${Math.max(FIT_MIN, h - over)}px`;
     }
     addEventListener('resize', fit);
@@ -506,12 +522,13 @@ export function pluginsPanel(call, { onChange } = {}) {
         make, el('button', { onclick: () => { s.creating = null; draw(); } }, '취소')),
       hint);
   }
-  /** 구성 고치기 — part·옵션을 더하고 빼고, 그 밖의 칸(판·required·when·env)은 slcode-plugin.json 을 글로.
+  /** 구성 고치기 — part·옵션을 더하고 빼고, 그 밖의 칸(판·required·when·env)은 slcode-plugin.json 을 글로. 플러그인을 만드는 사람만 쓰므로 접어 둔다 (사용자 2026-12-12 시안 B).
    *  목록은 원본 폴더의 검사 결과(s.ins)다 — 위의 스위치는 설치본 기준이라 아직 설치하지 않은 바꿈이 보이지 않는다 */
   function manifestEditor(r, s) {
     const change = (label, op) => act(r.name, label, async () => { await call('plugins.manifest', { name: r.name, ...op }); Object.assign(s, { partAdd: null, optAdd: null, ins: undefined }); touched(s); });
     const src = s.ins?.parts ? s.ins : null;
-    if (!src) return el('div', { class: 'grp medit' }, el('h4', {}, '구성 고치기'), el('p', { class: 'note' }, s.ins?.error ? `원본 폴더를 읽지 못했습니다. ${s.ins.error}` : '원본 폴더를 읽는 중…'));
+    const box = (...kids) => fold(s, 'medit', '구성 고치기 (원본 폴더)', el('div', { class: 'grp medit' }, ...kids));
+    if (!src) return box(el('p', { class: 'note' }, s.ins?.error ? `원본 폴더를 읽지 못했습니다. ${s.ins.error}` : '원본 폴더를 읽는 중…'));
     const own = src.parts.filter((p) => !p.addon);
     const partAdd = s.partAdd === null ? el('button', { class: 'madd', onclick: () => { s.partAdd = ''; draw(); } }, plus(), 'part 추가')
       : el('div', { class: 'mrow' },
@@ -538,13 +555,37 @@ export function pluginsPanel(call, { onChange } = {}) {
         el('button', { class: 'solid', disabled: !!s.busy, onclick: () => act(r.name, '저장하는 중', async () => { await call('plugins.itemSave', { name: r.name, file: 'slcode-plugin.json', text: m.draft }); Object.assign(s, { manifest: null, ins: undefined }); touched(s); }) }, '저장')),
       textarea(m.draft, (v) => { m.draft = v; }, () => {}))
       : el('button', { class: 'madd', onclick: () => act(r.name, '읽는 중', async () => { const { text: t } = await call('plugins.manifest', { name: r.name }); s.manifest = { text: t, draft: t }; }) }, 'slcode-plugin.json 고치기');
-    return el('div', { class: 'grp medit' }, el('h4', {}, '구성 고치기'),
+    return box(
       el('p', { class: 'note' }, '원본 폴더의 slcode-plugin.json 을 고칩니다. 세션에는 업데이트로 반영합니다.'),
       ...own.map((p) => line(p.name, p.required ? '필수' : null,
         own.length > 1 ? el('button', { class: 'ghost', disabled: !!s.busy, onclick: () => confirm(`${p.name} part 와 그 폴더를 지울까요?`) && change('part 를 지우는 중', { removePart: p.name }) }, '지우기') : null)),
       partAdd,
       ...src.options.map((op) => line(op.label ?? op.name, `${op.name} · ${op.type} · 기본 ${JSON.stringify(op.default)}`, el('button', { class: 'ghost', disabled: !!s.busy, onclick: () => change('옵션을 지우는 중', { removeOption: op.name }) }, '지우기'))),
       optAdd, text);
+  }
+  /** 기본값(slcode-plugin.json 의 default)과 다른 값의 표시와 되돌리기 (사용자 2026-12-12 시안 A: 줄마다 ↺) — 되돌리기는 기본값을 적용 전 바꿈에 넣는다 */
+  function dflt(s, ln, d) {
+    d.mark = el('span', { class: 'dflt' });
+    d.btn = el('button', { class: 'reset', title: '기본값으로', 'aria-label': '기본값으로', disabled: d.off, onclick: () => d.set(d.def) }, '↺');
+    ln.querySelector('.nm').append(d.mark);
+    ln.insertBefore(d.btn, ln.lastChild);
+    s.dflts.push(d);
+    paintDefault(d);
+  }
+  function paintDefault(d) {
+    const diff = d.cur() !== d.def;
+    d.mark.textContent = diff ? `기본 ${d.label(d.def)}` : '';
+    d.mark.hidden = d.btn.hidden = !diff;
+  }
+  /** 머리줄의 등급 (사용자 2026-12-12 시안 A: 목록에서는 뺀다). 설치 폴더를 읽지 못하면 값이 없어 감춘다.
+   *  partial 은 마우스·초점을 두면 이유(하네스별로 빠지는 것)를 띄운다 (시안 A) */
+  function gradeBadge(r) {
+    if (!r.grade) return null;
+    if (r.grade === 'full') return el('span', { class: 'grade full' }, 'full');
+    const lost = SHOWN.filter((h) => r.lost[h]?.length);
+    return el('span', { class: 'gtip', tabindex: '0' }, el('span', { class: 'grade partial' }, 'partial'),
+      el('div', { class: 'gpop', role: 'tooltip' }, el('p', {}, '하네스 전용 부분(raw/)이 있어 일부 하네스에서 빠집니다.'),
+        ...lost.map((h) => el('div', {}, el('strong', {}, `${HARNESS[h]} 에서 빠짐`), el('ul', {}, ...r.lost[h].map((x) => el('li', {}, x)))))));
   }
   /** 원본 폴더가 없는 플러그인 — 복사본을 만들어 고친다 (사용자 2026-12-11). 복사한 폴더로 다시 설치하고 그 뒤 업데이트는 그 폴더에서 */
   function copyBox(r, s) {
@@ -608,6 +649,7 @@ export function pluginsPanel(call, { onChange } = {}) {
     if (v === saved) s.pending.delete(key); else s.pending.set(key, v);
     ctl.closest('.ln')?.classList.toggle('changed', s.pending.has(key));
     s.paintParts?.();
+    s.dflts?.forEach(paintDefault);
     bar?.paint();
   }
 
@@ -618,11 +660,15 @@ export function pluginsPanel(call, { onChange } = {}) {
     const saved = String(o.value ?? '');
     const v = s.pending.has(o.name) ? s.pending.get(o.name) : saved;
     const cls = s.pending.has(o.name) ? 'changed' : null;
-    if (o.type === 'boolean') return line(name, sub, sw(v === 'true', off, (e) => stage(s, o.name, String(e.target.checked), saved, e.target), name), cls);
-    const input = el('input', { type: o.type === 'number' ? 'number' : 'text', value: v, placeholder: `기본값 ${o.default}`, disabled: off, 'aria-label': name,
-      onkeydown: (e) => { if (e.key === 'Enter') input.blur(); if (e.key === 'Escape') { input.value = saved; stage(s, o.name, saved, saved, input); input.blur(); } },
-      oninput: () => stage(s, o.name, input.value, saved, input) });
-    return line(name, sub, input, cls);
+    const input = o.type === 'boolean' ? sw(v === 'true', off, (e) => stage(s, o.name, String(e.target.checked), saved, e.target), name)
+      : el('input', { type: o.type === 'number' ? 'number' : 'text', value: v, placeholder: `기본값 ${o.default}`, disabled: off, 'aria-label': name,
+        onkeydown: (e) => { if (e.key === 'Enter') input.blur(); if (e.key === 'Escape') { input.value = saved; stage(s, o.name, saved, saved, input); input.blur(); } },
+        oninput: () => stage(s, o.name, input.value, saved, input) });
+    const ln = line(name, sub, input, cls);
+    if (o.default !== undefined) dflt(s, ln, { key: o.name, def: String(o.default), cur: () => (s.pending.has(o.name) ? s.pending.get(o.name) : saved),
+      label: (x) => (o.type === 'boolean' ? (x === 'true' ? '켜짐' : '꺼짐') : x === '' ? '빈 값' : x),
+      set: (x) => { if (o.type === 'boolean') input.checked = x === 'true'; else input.value = x; stage(s, o.name, x, saved, input); }, off });
+    return ln;
   }
 
   draw();

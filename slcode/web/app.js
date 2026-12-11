@@ -622,7 +622,7 @@ export function mountAgentFront(root, transport, opts = {}) {
       const text = file ? await fileText(file) : null;
       if (hoverOn !== span || seq !== showSeq) return;
       if (text) body.innerHTML = skillBodyHtml(text, info?.cwd ?? ready?.cwd);
-      else body.replaceChildren(h('div', { class: 'sk-none' }, c.kind === 'command' ? '에이전트 플러그인 명령 — 본문 파일이 없습니다' : s.src === 'builtin' ? 'Claude Code 내장 — 본문을 볼 수 없습니다' : '본문을 찾지 못했습니다'));
+      else body.replaceChildren(h('div', { class: 'sk-none' }, c.kind === 'command' ? '플러그인 명령 — 본문 파일이 없습니다' : s.src === 'builtin' ? 'Claude Code 내장 — 본문을 볼 수 없습니다' : '본문을 찾지 못했습니다'));
       body.scrollTop = 0;
       foot.replaceChildren(file ? h('span', { class: 'sk-path', title: file }, file.replace(/^.*\/(plugins|skills)\//, '…/$1/')) : h('span'),
         s.path ? h('button', { class: 'sk-open', title: '세션 구성에서 열기', 'aria-label': '세션 구성에서 열기', onclick: () => { hoverHide(); pv.open('skill', `s${name}`); } }, icon('openOut')) : null);
@@ -1733,7 +1733,7 @@ export function mountAgentFront(root, transport, opts = {}) {
       case 'session.ready': ready = ev; mcp = null; renderMode(); if (live) pv.reset(); renderSide(); if (live) loadMcp(); break;
       case 'plugins.reloaded': {
         endText();
-        push(h('div', { class: 'notice' }, ['에이전트 플러그인 다시 실음', ...ev.plugins.map((p) => `${p.name} ${p.version}`), ev.removed.length ? `뗌 ${ev.removed.join(', ')}` : null].filter(Boolean).join(' · ')));
+        push(h('div', { class: 'notice' }, ['플러그인 다시 실음', ...ev.plugins.map((p) => `${p.name} ${p.version}`), ev.removed.length ? `뗌 ${ev.removed.join(', ')}` : null].filter(Boolean).join(' · ')));
         if (ev.later.length) push(h('div', { class: 'meta' }, `새 세션부터 적용: ${ev.later.map((l) => `${l.name} ${l.what.map((w) => LATER[w] ?? w).join('·')}`).join(', ')}`));
         if (live && ready) { ready = { ...ready, plugins: ev.sdk.plugins, slashCommands: ev.sdk.commands, agents: ev.sdk.agents, mcp: ev.sdk.mcp }; mcp = null; renderSide(); }
         if (live) { loadCommands(); pv.reset(); } // 다시 실은 플러그인의 명령, 바뀐 훅
@@ -2408,7 +2408,7 @@ export function mountAgentFront(root, transport, opts = {}) {
     // 올리면 요약 줄과 실린 에이전트 플러그인. 프로필을 따르지 않는 Antigravity 는 뺀다
     const profile = vendor === 'antigravity' ? null : profWant ?? profilesNow?.current ?? plugs?.profile;
     const profTip = profile && [profilesNow?.profiles.find((p) => p.name === profile)?.summary, profWant && profWant !== profilesNow?.current ? '첫 메시지를 보낼 때 적용합니다' : null,
-      `실린 에이전트 플러그인: ${(plugs?.plugins ?? []).filter((p) => p.current != null).map((p) => `${p.name} ${p.version}`).join(', ') || '없음'}`, '누르면 세션 구성'].filter(Boolean).join('\n');
+      `실린 플러그인: ${(plugs?.plugins ?? []).filter((p) => p.current != null).map((p) => `${p.name} ${p.version}`).join(', ') || '없음'}`, '누르면 세션 구성'].filter(Boolean).join('\n');
     const failed = mcpList().filter((m) => m.status === 'failed');
     const pend = [...cards.entries()].filter(([, c]) => !c.classList.contains('resolved'));
     const cur = sysp?.current, newer = cur && sysp.latest != null && sysp.latest > cur.version;
@@ -2423,7 +2423,7 @@ export function mountAgentFront(root, transport, opts = {}) {
         failed.length ? go('err', 'triangleAlert', `MCP ${failed.map((m) => m.name).join(', ')} 실패`, () => pv.open('tool', `t${failed[0].name}`)) : null,
         cur && sysp.failed ? go('err', 'triangleAlert', `system prompt ${cur.name} 적용 못 함`, () => pv.open('prompt', 'sp')) : null,
         newer ? go('warn', 'info', `system prompt ${cur.name} 새 판`, () => pv.open('prompt', 'sp')) : null,
-        plugs?.plugins.some((p) => p.current !== p.build) ? go('warn', 'info', '에이전트 플러그인 설정 바뀜', () => pv.open('plug', `g${plugs.plugins.find((p) => p.current !== p.build).name}`)) : null),
+        plugs?.plugins.some((p) => p.current !== p.build) ? go('warn', 'info', '플러그인 설정 바뀜', () => pv.open('plug', `g${plugs.plugins.find((p) => p.current !== p.build).name}`)) : null),
       h('hr'),
       // 활동 기록 (ticket slcode-activity-state) — 칸 안은 activity.js 가 따로 다시 그린다
       h('div', { class: 'act-sec' }, h('div', { class: 'sh' }, h('h4', {}, '활동 기록'), act.more), act.body),

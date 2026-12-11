@@ -1229,20 +1229,23 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .act-dlg .d-tl .hov[hidden] { display: none; }
 
 /* 에이전트 플러그인 관리 (web/plugins.js, ticket slcode-agent-plugin-ui) — 설정 창·시작 화면이 같이 쓴다 */
-.ppanel { container-type: inline-size; display: grid; grid-template-columns: 200px minmax(0, 1fr); min-height: 100%; font: 14px/1.45 var(--acf-sans); color: var(--acf-fg); }
+.ppanel { container-type: inline-size; display: grid; grid-template-columns: 200px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); min-height: 100%; font: 14px/1.45 var(--acf-sans); color: var(--acf-fg); }
 .ppanel .plist { display: flex; flex-direction: column; gap: 2px; padding: 12px 8px; border-right: 1px solid var(--acf-line); overflow-y: auto; }
 .ppanel .pitem { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px; align-items: baseline; padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .ppanel .pitem:hover { background: var(--acf-soft); }
 .ppanel .pitem[aria-current=true] { background: var(--acf-soft); }
 .ppanel .pitem .nm { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ppanel .pitem .sub { grid-column: 1 / -1; font-size: 11px; color: var(--acf-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ppanel .pdetail { min-width: 0; padding: 4px 18px 16px; overflow-y: auto; }
+.ppanel .pdetail { display: flex; flex-direction: column; min-width: 0; padding: 4px 18px 16px; overflow-y: auto; }
+/* 좁으면 목록과 상세를 오간다 (ticket slcode-agent-plugin-ui-design 시안 B) — .reading 이면 상세와 '‹ 목록' */
+.ppanel .pback { display: none; }
 @container (max-width: 660px) {
   .ppanel > .plist, .ppanel > .pdetail { grid-column: 1 / -1; }
-  .ppanel .plist { flex-direction: row; flex-wrap: wrap; align-items: center; border-right: 0; border-bottom: 1px solid var(--acf-line); padding: 7px 0; }
-  .ppanel .plist .add { margin-top: 0; }
+  .ppanel.reading > .plist, .ppanel:not(.reading) > .pdetail { display: none; }
+  .ppanel .plist { border-right: 0; padding: 8px 0; }
   .ppanel .pdetail { padding: 4px 0 16px; }
-  .ppanel .pdetail .apply { margin: 8px 0 -16px; padding: 10px 0; }
+  .ppanel .pdetail .apply { margin: auto 0 -16px; padding: 10px 0; }
+  .ppanel .pback { display: inline-block; align-self: flex-start; margin-top: 8px; padding: 4px 9px; border: 1px solid var(--acf-line); border-radius: 5px; background: var(--acf-panel); color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
 }
 .ppanel p { margin: 6px 0 0; }
 .ppanel .note { font-size: 12px; color: var(--acf-muted); }
@@ -1256,15 +1259,25 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .ppanel .grade { padding: 0 6px; border-radius: 4px; font-size: 11px; line-height: 18px; border: 1px solid currentColor; }
 .ppanel .grade.full { color: var(--acf-ok); }
 .ppanel .grade.partial { color: var(--acf-warn); }
+/* partial 의 이유 — 배지에 마우스·초점을 두면 하네스별로 빠지는 것 */
+.ppanel .gtip { position: relative; outline: none; }
+.ppanel .gpop { display: none; position: absolute; top: calc(100% + 6px); left: 0; z-index: 20; width: max-content; max-width: 360px; padding: 10px 12px; border: 1px solid var(--acf-line); border-radius: 8px; background: var(--acf-panel); box-shadow: 0 6px 20px var(--acf-shadow); color: var(--acf-fg); font-size: 12px; }
+.ppanel .gtip:hover .gpop, .ppanel .gtip:focus-visible .gpop, .ppanel .gtip:focus .gpop { display: block; }
+.ppanel .gpop p { margin: 0 0 6px; color: var(--acf-muted); }
+.ppanel .gpop ul { margin: 2px 0 0; padding-left: 16px; font-family: var(--acf-mono); }
+/* 기본값과 다른 값 — 줄마다 '기본 X' 와 ↺ */
+.ppanel .ln .dflt { font-size: 11px; color: var(--acf-accent); }
+.ppanel :is(.dflt, .reset)[hidden] { display: none; }
+.ppanel .ln .state { font-size: 12px; color: var(--acf-muted); }
 .ppanel .busy { margin-left: auto; font-size: 12px; color: var(--acf-muted); }
 .ppanel .grp { margin-top: 12px; }
 .ppanel h4 { margin: 0 0 4px; font-size: 12px; font-weight: 600; color: var(--acf-muted); }
 .ppanel .ln { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 30px; }
-.ppanel .ln .nm { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.ppanel .ln .nm { display: flex; align-items: baseline; gap: 8px; min-width: 0; margin-right: auto; }
 .ppanel .ln .sub { font-size: 12px; color: var(--acf-muted); }
 .ppanel .ln.changed .nm::after { content: "•"; color: var(--acf-accent); }
 .ppanel .ln.blocked .nm { opacity: .5; }
-.ppanel .apply { position: sticky; bottom: 0; display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin: 8px -18px -16px; padding: 10px 18px; border-top: 1px solid var(--acf-line); background: var(--acf-panel); }
+.ppanel .apply { position: sticky; bottom: 0; display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin: auto -18px -16px; /* 위 auto: 내용이 짧아도 상세 칸 아래 끝에 */ padding: 10px 18px; border-top: 1px solid var(--acf-line); background: var(--acf-panel); }
 .ppanel .apply[hidden] { display: none; }
 .ppanel .apply .sub { margin-right: auto; font-size: 12px; color: var(--acf-muted); }
 .ppanel .apply button { height: 28px; padding: 0 12px; border: 1px solid var(--acf-line); border-radius: 6px; background: transparent; color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
@@ -1395,6 +1408,8 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .ppanel :is(.iacts, .medit) button.ghost { border-color: transparent; color: var(--acf-muted); }
 .ppanel :is(.iacts, .medit) button.ghost:hover { color: var(--acf-err); }
 .ppanel :is(.iacts, .ieditor .isrchead, .mrow, .copybox, .icreate, .medit, .eband) button:disabled { opacity: .5; cursor: default; }
+.ppanel .ln button.reset { height: auto; padding: 0 4px; border: 0; background: none; color: var(--acf-muted); font-size: 15px; cursor: pointer; } /* 위 :is(…) button 뒤에 둔다 */
+.ppanel .ln button.reset:hover { color: var(--acf-fg); }
 .ppanel .iacts button.danger { border-color: var(--acf-err); color: var(--acf-err); }
 .ppanel .iacts { display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 12px; }
 .ppanel .iacts > span:first-child { margin-right: auto; }
