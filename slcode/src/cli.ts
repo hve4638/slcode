@@ -170,9 +170,13 @@ flow 절차 (세션 안의 에이전트가 친다 — Claude·Antigravity 세션
                                  <flow>:<이름>=<식> 은 넣고 그 값을 출력한다. 예: flow var leader:count=leader:count+1 · flow var 'leader:parent="claude:이름"'
 * flow inspect [<flow>]          진행 중인 그 flow(빼면 맨 위)의 변수 — 이름·타입·값
 에이전트 플러그인 (Claude·Codex 세션에 싣는다. 바꾼 설정은 새 세션부터, 떠 있는 세션은 사이드바의 다시 싣기로 — Codex 는 skill 만)
-  plugin add <folder|github url> slcode-plugin.json(애드온은 slcode-addon.json)이 있는 원본 폴더를 설치한다. 같은 내용이면 아무것도 하지 않는다
+  plugin new <folder>            빈 플러그인(slcode-plugin.json 과 part main)을 만들고 설치한다. 이름은 폴더 이름
+  plugin add <folder|github url> [--strict]
+                                 slcode-plugin.json(애드온은 slcode-addon.json)이 있는 원본 폴더를 설치한다. 같은 내용이면 아무것도 하지 않는다
                                  https://github.com/<owner>/<repo>[/tree/<브랜치·태그>[/<하위 폴더>]] 는 git 으로 받아 설치한다
-  plugin update <name>           설치할 때 준 폴더나 주소에서 다시 가져온다. 같은 내용이면 아무것도 하지 않는다
+                                 고장 난 부분(깨진 훅 등)은 빼고 설치한다. --strict 면 inspect 에 오류가 있을 때 설치하지 않는다
+  plugin update <name> [--strict]
+                                 설치할 때 준 폴더나 주소에서 다시 가져온다. 같은 내용이면 아무것도 하지 않는다
   plugin remove <name> [--cascade]
                                  설치와 설정, export 를 지운다 (없어도 성공). 의존하는 애드온이 있으면 --cascade 로 함께 지운다
   plugin set <name> <part>=on|off <option>=<value> ...
@@ -202,7 +206,7 @@ flow 절차 (세션 안의 에이전트가 친다 — Claude·Antigravity 세션
   profile rename <old> <new>     이름을 바꾼다 — 옛 이름(그 이름의 세션·--profile)은 새 이름으로 이어진다
   profile list [--json]
   start-page [folder] [--json]   superlite 카드의 시작 화면 html, --json 이면 그 목록 (플러그인이 쓴다)
-  start-call <method> [<json>]   superlite 카드 시작 화면의 요청 (plugins.list|inspect|set|add|update, prompt.list|create|remove|get|fetch|save [--cwd F], profile.list|add|set|remove|rename, provider.list|save|remove|models|keySave|keyRemove, 플러그인이 쓴다)
+  start-call <method> [<json>]   superlite 카드 시작 화면의 요청 (plugins.list|inspect|set|add|update|new|copy|itemSave|itemAdd|itemRemove|manifest, prompt.list|create|remove|get|fetch|save [--cwd F], profile.list|add|set|remove|rename, provider.list|save|remove|models|keySave|keyRemove, 플러그인이 쓴다)
   discard <s>                    시작 화면에서 연 빈 세션(첫 메시지 전)을 닫고 지운다 — 카드의 '시작 화면으로' (플러그인이 쓴다, new --from-start 로 연 세션)
 공통: --dir D (SLCODE_DIR 대체), --help, --version [--json] (--json 이면 {"version","build"} — build 는 dist/cli.js 의 mtime)
 env SLCODE_ISOLATE=1: superlite 터미널 안이어도 밖처럼 — 카드를 열지 않는다 (new·resume·continue·import·slcode·team new), --stdio 는 물려받은 서비스 웹 소켓(SUPERLITE_SERVICE_WEB)을 열지 않는다. 시험·데모용, 하위 프로세스에도 넘어간다`;
@@ -237,7 +241,7 @@ try {
       port: { type: 'string' }, host: { type: 'string' }, stdio: { type: 'boolean' }, vendor: { type: 'string' }, mode: { type: 'string' }, title: { type: 'string' }, model: { type: 'string', short: 'm' }, effort: { type: 'string', short: 'e' }, profile: { type: 'string' }, env: { type: 'string', multiple: true }, param: { type: 'string', multiple: true, short: 'P' },
       since: { type: 'string' }, tail: { type: 'string' }, turn: { type: 'string' }, raw: { type: 'boolean' }, 'no-inspect': { type: 'boolean' }, all: { type: 'boolean' }, force: { type: 'boolean' }, json: { type: 'boolean' },
       remember: { type: 'boolean' }, from: { type: 'string' }, unset: { type: 'string', multiple: true }, re: { type: 'string' }, timeout: { type: 'string' }, answer: { type: 'string' },
-      'no-web': { type: 'boolean' }, web: { type: 'boolean' }, takeover: { type: 'boolean' }, 'from-start': { type: 'boolean' }, version: { type: 'boolean' }, dir: { type: 'string' }, help: { type: 'boolean', short: 'h' }, to: { type: 'string', multiple: true }, remove: { type: 'boolean' }, cascade: { type: 'boolean' },
+      'no-web': { type: 'boolean' }, web: { type: 'boolean' }, takeover: { type: 'boolean' }, 'from-start': { type: 'boolean' }, version: { type: 'boolean' }, dir: { type: 'string' }, help: { type: 'boolean', short: 'h' }, to: { type: 'string', multiple: true }, remove: { type: 'boolean' }, cascade: { type: 'boolean' }, strict: { type: 'boolean' },
       // team new (ticket slcode-team-agent) 와 mail --lazy
       name: { type: 'string', short: 'n' }, options: { type: 'string', short: 'o' }, subagent: { type: 'boolean', short: 's' }, teammate: { type: 'boolean', short: 't' }, detached: { type: 'boolean', short: 'd' }, lazy: { type: 'boolean' }, wait: { type: 'boolean' }, agent: { type: 'string' },
       // team new 의 작업 폴더·worktree (ticket slcode-team-worktree)

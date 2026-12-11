@@ -1,0 +1,40 @@
+import { MANIFEST, parseManifest, readManifest, sourceFiles, Manifest } from './agentFormat'
+import { addPlugin, agentPaths, builtinPlugins, readConfig, AddResult } from './agentPlugins'
+import { HOOK_EVENTS } from './hookApi'
+
+role: 에이전트 플러그인 만들기·고치기 (ticket plugin-editor, 사용자 결정 2026-12-11·12) — 편집과 설치를 나눈다: 여기 함수는 원본 폴더의 파일만 쓰고 설치본·빌드·세션은 건드리지 않는다(만들기·복사만 마지막에 addPlugin 으로 설치까지). 반영은 사용자가 업데이트(updatePlugin)를 누를 때 한 번이고, 창은 그때 --strict 로 검사한다. 고칠 수 있는 것은 설치한 플러그인 중 출처가 지금 있는 폴더인 것(editRoot) — GitHub 에서 받은 것·내장 플러그인·원본 폴더가 사라진 것은 copyPlugin 으로 사용자 폴더에 복사본을 만들어 그 폴더로 다시 설치한 뒤 고친다(사용자 결정 2026-12-11). 애드온은 대상이 아니다(애드온의 part 는 베이스의 원본 폴더에 없다). 파일 위치는 plugin inspect 의 항목 file 과 같은 "<part>/<경로>"(manifest 는 그 파일 이름) — 원본 폴더 밖, manifest 에 없는 part, .. 은 던진다. 한 파일에 항목이 여럿인 hooks/hooks.json·.mcp.json(raw/claude 의 것 포함)은 inspect 항목의 at(JSON 안의 위치)으로 그 항목만 바꾸거나 뺀다. 새 항목은 종류마다 빈 틀(TEMPLATES) — 틀은 검사에 오류가 나지 않는 꼴이되, 채워야 할 칸(설명·MCP 명령)은 비워 경고나 오류로 드러나게 한다. manifest 를 고친 결과는 parseManifest 로 확인한 뒤에만 쓴다
+
+type ItemKind
+type NewItem
+type ManifestOp
+val TEMPLATES
+export fn editRoot(name, stateDir) -> Path {
+  role: 고칠 원본 폴더 — 설치한 플러그인의 출처가 절대 경로 폴더이고 지금 있으면 그 폴더. 설치하지 않은 이름·애드온·주소 출처·사라진 폴더는 사유와 함께 던진다(창은 그때 복사해서 고치기를 보인다)
+}
+export fn newPlugin(dir, stateDir, env) -> AddResult {
+  role: slcode plugin new <폴더> — 이름은 폴더 이름(플러그인 이름 규칙), 판 0.1.0, part main 하나의 빈 템플릿(slcode-plugin.json 과 빈 main/)을 만들고 설치까지 한다(사용자 결정 2026-12-11). 폴더가 있고 비어 있지 않거나 같은 이름이 이미 설치되어 있으면 아무것도 쓰지 않고 던진다
+}
+export fn copyPlugin(name, dir, stateDir, env, builtinRoot, install) -> AddResult {
+  role: 복사해서 고치기 — 설치본(installed/<이름>, 애드온은 합치지 않은 자기 파일만) 또는 내장 플러그인의 원본에서 sourceFiles 를 dir(없거나 빈 폴더)에 복사하고 그 폴더로 설치한다. 출처가 그 폴더로 바뀌어 이후 업데이트는 그 폴더에서 한다. 설치는 install(기본 addPlugin — serve 는 빌드가 중계를 멈추지 않게 `slcode plugin add` 자식을 준다)이고 --strict 는 쓰지 않는다: 이미 설치된 것과 같은 내용이라 검사 결과가 달라지지 않는다. 내장 플러그인은 같은 이름의 설치본이 생겨 내장판을 가리고, 지우면 내장판이 돌아온다
+}
+export fn saveItem(name, file, text, at) {
+  role: 파일 하나를 text 로 쓴다(폴더는 만든다). at 이 있으면 그 JSON 파일의 그 위치만 text(JSON 이어야 — 아니면 던진다)로 바꾸고 파일은 두 칸 들여쓰기로 다시 쓴다
+}
+export fn addItem(name, part, kind, item) -> NewItem {
+  role: 새 항목을 빈 틀로 만든다 — skill(skills/<이름>/SKILL.md), instruction(instructions/<이름>.md), hook(hooks/<이름>.ts 와 hooks.json 의 script 항목), hookCommand(hooks.json 의 command 항목 — item 은 이벤트 이름 HOOK_EVENTS, compat claude 를 미리 넣는다), command(commands/<이름>/COMMAND.ts), mcp(.mcp.json 의 서버 — 파일이 mcpServers 꼴이면 그 아래), flow(flows/<이름>/FLOW.yaml — 시작 노드 하나와 끝 노드), agent(raw/claude/agents/<이름>.md — Claude 만 싣는다). 이름은 소문자·숫자·-(명령 이름 규칙). 같은 파일·폴더·서버가 있으면 던진다. 돌려주는 것은 화면이 바로 열 항목(종류·이름·file·text·at)
+}
+export fn removeItem(name, file, at) {
+  role: 항목을 지운다 — at 이 있으면 그 JSON 위치만 뺀다. skill·명령·flow 는 그 폴더째(번역본·딸린 파일 포함), hooks.json 의 script 항목이 가리키는 훅 스크립트는 파일과 그 항목들을, 그 밖은 파일 하나
+}
+export fn manifestText(name) -> Text {
+  role: manifest 원문 — 화면이 판·required·default·when·env 를 글로 고칠 때 읽는다. 쓰기는 saveItem(manifest 이름) 이고 parseManifest 를 통과해야 쓴다
+}
+export fn editManifest(name, op) {
+  role: part·옵션 고치기 — addPart(빈 폴더도 만든다)·removePart(폴더째 지운다)·addOption {name, type boolean|string|number, default, label?}·removeOption. 그 밖의 칸(판·required·default·when·env)은 화면이 manifest 파일을 글로 고친다(saveItem). 다른 part 의 when 이 지우는 part 를 가리키는 것처럼 manifest 가 깨지면 쓰지 않고 던진다
+}
+fn within(root, m, file) -> Path {
+  role: "<part>/<경로>" 또는 manifest 이름을 root 안의 절대 경로로 — manifest 에 없는 part, 절대 경로, .. 는 던진다
+}
+fn atPath(doc, at, value) {
+  role: JSON 안의 위치(키·첨자 목록)를 찾아 값을 바꾸거나(value) 뺀다(value 없음, 배열이면 그 자리를 당긴다). 위치가 없으면 던진다
+}

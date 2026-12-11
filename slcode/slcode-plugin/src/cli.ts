@@ -7,9 +7,10 @@ import { fileURLToPath } from 'node:url';
 import { addPlugin, agentPaths, exportPlugin, listPlugins, orphanAddons, refreshLauncher, removePlugin, scriptWarnings, setPlugin, updatePlugin } from './agentPlugins.js';
 import { defaultStateDir } from './paths.js';
 import { inspectPlugin, inspectText, type InspectOptions } from './agentInspect.js';
+import { newPlugin } from './agentEdit.js';
 import { PLUGIN_VERSION } from './launcher.js';
 
-export type PluginFlags = { to?: string[]; remove?: boolean; json?: boolean; cascade?: boolean };
+export type PluginFlags = { to?: string[]; remove?: boolean; json?: boolean; cascade?: boolean; strict?: boolean };
 const print = (o: unknown) => console.log(JSON.stringify(o, null, 2));
 
 /** plugin 하위 명령 하나. usage 는 인자가 틀렸을 때 부른다(돌아오지 않는다). tag 는 stderr 경고 줄의 머리. checkFlow 는 inspect 의 FLOW.yaml 검사 — slcode 가 준다 (ticket plugin-inspect) */
@@ -22,9 +23,18 @@ export async function pluginCommand(sub: string | undefined, args: string[], fla
   };
   try { refreshLauncher(agentPaths(dir)); } catch {} // 이 사본의 node 로 훅 런처를 맞춘다 (launcher.ts)
   if (sub === 'add' || sub === 'update') { // update 는 기록된 출처에서 다시 (ticket slcode-plugin-manager-add)
-    if (args.length !== 1) usage(sub === 'add' ? 'plugin add <folder|github url>' : 'plugin update <name>');
-    const r = sub === 'add' ? await addPlugin(args[0], dir) : await updatePlugin(args[0], dir);
+    if (args.length !== 1) usage(sub === 'add' ? 'plugin add <folder|github url> [--strict]' : 'plugin update <name> [--strict]');
+    // --strict: 설치할 폴더를 먼저 검사해 오류가 하나라도 있으면 설치하지 않는다 — 플러그인 창의 설치·업데이트 (ticket plugin-editor, 사용자 2026-12-12)
+    const check = flags.strict ? async (folder: string) => {
+      const errors = (await inspectPlugin(folder, dir, { builtinRoot, checkFlow })).problems.filter((p) => p.level === 'error');
+      if (errors.length) throw new Error(`not installed: ${errors.length} error(s) — ${errors.map((p) => `${p.file ?? '-'}: ${p.message}`).join('; ')}`);
+    } : undefined;
+    const r = sub === 'add' ? await addPlugin(args[0], dir, process.env, undefined, check) : await updatePlugin(args[0], dir, process.env, check);
     print(r); if (r.build) await scriptReport(r.base ?? r.name, r.build); return;
+  }
+  if (sub === 'new') { // 빈 템플릿을 만들고 설치까지 (ticket plugin-editor)
+    if (args.length !== 1) usage('plugin new <folder>');
+    print(await newPlugin(args[0], dir)); return;
   }
   if (sub === 'remove') { if (args.length !== 1) usage('plugin remove <name> [--cascade]'); print(await removePlugin(args[0], dir, process.env, !!flags.cascade)); return; }
   if (sub === 'set') { if (args.length < 2) usage('plugin set <name> <part>=on|off <option>=<value> ...'); const r = await setPlugin(args[0], args.slice(1), dir); print(r); await scriptReport(r.name, r.build); return; }
@@ -50,7 +60,7 @@ export async function pluginCommand(sub: string | undefined, args: string[], fla
     if (flags.json) print(r); else console.log(inspectText(r));
     return;
   }
-  if (sub !== 'list') usage('plugin add|update|remove|set|list|inspect|export');
+  if (sub !== 'list') usage('plugin new|add|update|remove|set|list|inspect|export');
   const rows = listPlugins(dir, builtinRoot);
   if (flags.json) { print(rows); return; }
   const orphans = orphanAddons(dir);
@@ -80,9 +90,12 @@ export async function pluginCommand(sub: string | undefined, args: string[], fla
 }
 
 const HELP = `slcode-plugin ${PLUGIN_VERSION} — slcode 에이전트 플러그인을 설치하고 터미널의 claude·codex 에 export 한다
-  add <folder|github url>        slcode-plugin.json(애드온은 slcode-addon.json)이 있는 원본 폴더를 설치한다. 같은 내용이면 아무것도 하지 않는다
+  new <folder>                   빈 플러그인(slcode-plugin.json 과 part main)을 만들고 설치한다. 이름은 폴더 이름
+  add <folder|github url> [--strict]
+                                 slcode-plugin.json(애드온은 slcode-addon.json)이 있는 원본 폴더를 설치한다. 같은 내용이면 아무것도 하지 않는다
                                  https://github.com/<owner>/<repo>[/tree/<브랜치·태그>[/<하위 폴더>]] 는 git 으로 받아 설치한다
-  update <name>                  설치할 때 준 폴더나 주소에서 다시 가져온다. 같은 내용이면 아무것도 하지 않는다
+                                 고장 난 부분(깨진 훅 등)은 빼고 설치한다. --strict 면 inspect 에 오류가 있을 때 설치하지 않는다
+  update <name> [--strict]       설치할 때 준 폴더나 주소에서 다시 가져온다. 같은 내용이면 아무것도 하지 않는다
   remove <name> [--cascade]      설치와 설정, export 를 지운다 (없어도 성공). 의존하는 애드온이 있으면 --cascade 로 함께 지운다
   set <name> <part>=on|off <option>=<value> ...
                                  플러그인 기본 설정을 바꾼다 (필수 part 는 끌 수 없다)
@@ -105,6 +118,7 @@ export async function main(argv: string[]): Promise<number> {
     else if (a === '--dir') flags.dir = argv[++i];
     else if (a === '--remove') flags.remove = true;
     else if (a === '--cascade') flags.cascade = true;
+    else if (a === '--strict') flags.strict = true;
     else if (a === '--json') flags.json = true;
     else if (a === '--help' || a === '-h') flags.help = true;
     else if (a === '--version') flags.version = true;

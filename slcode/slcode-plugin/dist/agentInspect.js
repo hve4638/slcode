@@ -263,7 +263,7 @@ function partItems(root, part, scripts, commands, text, checkFlow) {
     const hooks = readJson(path.join(pdir, 'hooks/hooks.json'));
     if (isObj(hooks) && Array.isArray(hooks.hooks)) {
         used.add('hooks/hooks.json');
-        for (const e of hooks.hooks) {
+        for (const [i, e] of hooks.hooks.entries()) {
             if (!isObj(e))
                 continue;
             if (e.type === 'script' && typeof e.file === 'string' && e.file) {
@@ -274,7 +274,7 @@ function partItems(root, part, scripts, commands, text, checkFlow) {
                 item('hook', rel, rel, { detail: regs.map((r) => `${r.event}${r.matcher ? `(${r.matcher})` : ''}`).join(' · ') || null });
             }
             else if (e.type === 'command' && typeof e.event === 'string') {
-                item('hook', 'hooks/hooks.json', e.event, { detail: `${typeof e.matcher === 'string' ? `(${e.matcher}) ` : ''}${e.command ?? ''}` }, JSON.stringify(e, null, 2));
+                item('hook', 'hooks/hooks.json', e.event, { detail: `${typeof e.matcher === 'string' ? `(${e.matcher}) ` : ''}${e.command ?? ''}`, at: ['hooks', i] }, JSON.stringify(e, null, 2));
             }
         }
     }
@@ -283,9 +283,9 @@ function partItems(root, part, scripts, commands, text, checkFlow) {
         used.add('raw/claude/hooks/hooks.json');
         for (const [ev, groups] of Object.entries(raw.hooks))
             if (Array.isArray(groups))
-                for (const g of groups) {
+                for (const [i, g] of groups.entries()) {
                     const cmds = isObj(g) && Array.isArray(g.hooks) ? g.hooks.map((h) => h?.command).filter((c) => typeof c === 'string') : [];
-                    item('hook', 'raw/claude/hooks/hooks.json', ev, { detail: `${isObj(g) && typeof g.matcher === 'string' && g.matcher ? `(${g.matcher}) ` : ''}${cmds.join(' ; ')}` }, JSON.stringify(g, null, 2));
+                    item('hook', 'raw/claude/hooks/hooks.json', ev, { detail: `${isObj(g) && typeof g.matcher === 'string' && g.matcher ? `(${g.matcher}) ` : ''}${cmds.join(' ; ')}`, at: ['hooks', ev, i] }, JSON.stringify(g, null, 2));
                 }
     }
     for (const rel of files) {
@@ -306,10 +306,11 @@ function partItems(root, part, scripts, commands, text, checkFlow) {
         if (!isObj(j))
             continue;
         used.add(rel);
-        for (const [name, def] of Object.entries(isObj(j.mcpServers) ? j.mcpServers : j)) {
+        const wrapped = isObj(j.mcpServers);
+        for (const [name, def] of Object.entries(wrapped ? j.mcpServers : j)) {
             const t = mcpTransport(def);
             const d = def;
-            item('mcp', rel, name, { detail: t === 'stdio' ? [d.command, ...(Array.isArray(d.args) ? d.args : [])].join(' ') : t === 'http' ? `http ${d.url}` : t }, JSON.stringify(def, null, 2));
+            item('mcp', rel, name, { detail: t === 'stdio' ? [d.command, ...(Array.isArray(d.args) ? d.args : [])].join(' ') : t === 'http' ? `http ${d.url}` : t, at: wrapped ? ['mcpServers', name] : [name] }, JSON.stringify(def, null, 2));
         }
     }
     for (const rel of files) {

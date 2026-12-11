@@ -3,6 +3,9 @@
 // export 와 마지막 빌드의 report.json 은 CLI(`slcode plugin export`·`list`)에만 있다 (사용자 2026-12-06).
 // 시작 화면(start.js)에서만 연다 — 세션 화면에는 입구가 없다 (ticket slcode-agent-plugin-export-action, 사용자 2026-11-01: export 는 다른 하네스로 내보내는 일이라
 // slcode 세션 사용자의 관심사가 아니다). 웹은 시작 화면 서버의 api/, superlite 카드는 카드가 `slcode start-page --call` 로 중계한다 — call(method, params) 만 다르다.
+// 만들기·고치기 (ticket plugin-editor, 사용자 2026-12-11·12): 편집과 설치를 나눈다 — 저장은 원본 폴더만 쓰고(plugins.itemSave·itemAdd·itemRemove·manifest),
+// 원본이 설치본과 다르면(row.edited) 머리 아래 띠에 검사(plugins.inspect — 원본 폴더를 본다)와 업데이트(검사에 오류가 있으면 실패)가 나온다. 고칠 곳은 든 것 탭의 항목 화면(시안 A),
+// part·옵션은 설정 탭 아래. 원본 폴더가 없는 플러그인(GitHub·내장·사라진 폴더)은 복사해서 고친다(plugins.copy). 새로 만들기(plugins.new)는 설치까지.
 // 요소 도우미·스타일(style.css .ppanel)은 이 파일의 것.
 
 import { skillBodyHtml, skillLang, skillLangMenu, skillLangOf, skillLangTabs } from './skilldoc.js';
@@ -22,20 +25,35 @@ const expandIcon = (on) => { const s = document.createElementNS('http://www.w3.o
   s.innerHTML = on ? '<path d="M9 4v5H4"/><path d="M15 4v5h5"/><path d="M9 20v-5H4"/><path d="M15 20v-5h5"/>' : '<path d="M4 9V4h5"/><path d="M20 9V4h-5"/><path d="M4 15v5h5"/><path d="M20 15v5h-5"/>'; return s; };
 const plus = () => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); s.innerHTML = '<path d="M12 5v14"/><path d="M5 12h14"/>'; return s; };
 /** 추가·업데이트 오류(slcode-plugin 의 영어 error: 줄)를 한 줄 한국어로 — 모르는 오류는 원문 그대로 (ticket slcode-plugin-manager-add, 사용자 2026-11-27 문구) */
-function human(msg) {
+function human(msg, verb = '업데이트') {
   if (/^cannot fetch: git is not installed/.test(msg)) return 'GitHub 에서 받으려면 이 PC 에 git 이 있어야 합니다.';
   if (/^cannot fetch .*(not found|could not read Username|Authentication failed|terminal prompts disabled)/i.test(msg)) return '저장소를 받지 못했습니다. 주소를 확인해 주세요. 비공개 저장소는 이 PC 의 git 에 로그인해 두어야 받을 수 있습니다.';
   if (/^no slcode-plugin\.json in .*\/agent-plugins\/fetch\//.test(msg)) return 'slcode-plugin.json 이 없습니다. 저장소 안의 폴더라면 주소 끝에 /tree/<브랜치>/<폴더> 를 붙입니다.';
   if (/^no slcode-plugin\.json in /.test(msg)) return '이 폴더에 slcode-plugin.json 이 없습니다.';
   const nf = /^no folder (.+?)(?: in https:\/\/\S+)?$/.exec(msg);
   if (nf) return `${nf[1]} 폴더가 없습니다.`;
-  if (/^plugins\.add \{source/.test(msg)) return '폴더는 / 나 ~ 로 시작하는 경로로 넣어 주세요.';
+  if (/^plugins\.add \{source/.test(msg) || /^plugins\.(new|copy) \{/.test(msg)) return '폴더는 / 나 ~ 로 시작하는 경로만 됩니다.';
+  const ni = /^not installed: (\d+) error/.exec(msg);
+  if (ni) return `오류 ${ni[1]}개가 있어 ${verb}하지 않았습니다.`;
+  if (/ is not an empty folder$/.test(msg)) return '폴더가 비어 있지 않습니다.';
+  if (/ is already installed/.test(msg)) return '같은 이름의 플러그인이 이미 설치되어 있습니다.';
+  if (/: name must match /.test(msg)) return '이름은 영문·숫자로 시작하고 영문·숫자와 . _ - 만 씁니다.';
+  if (/^name must match /.test(msg)) return '이름은 소문자·숫자·- 만 씁니다.';
+  const ex = /^(.+) already exists$/.exec(msg);
+  if (ex) return `이미 있습니다: ${ex[1]}`;
+  if (/^not JSON: /.test(msg)) return `JSON 형식이 아닙니다. ${msg.slice(10)}`;
   return msg;
 }
 const HARNESS = { claude: 'Claude', codex: 'Codex' };
 /** plugin inspect 의 항목 종류 (ticket plugin-inspect) */
 const KIND = { skill: 'skill', instruction: '지시문', hook: '훅', command: '명령', mcp: 'MCP', flow: 'flow', agent: '서브에이전트', bin: 'bin', raw: 'raw', file: '그 밖의 파일' };
 const SHOWN = ['claude', 'codex']; // slcode 가 띄우는 하네스 — gpt 하네스는 아직 없다
+/** 새 항목의 종류 (agentEdit.addItem) — 명령 훅은 이름 대신 이벤트를 고른다 */
+const NEW_KINDS = [['skill', 'skill'], ['instruction', '지시문'], ['hook', '훅 (ts)'], ['hookCommand', '명령 훅'], ['command', '명령'], ['mcp', 'MCP'], ['flow', 'flow'], ['agent', '서브에이전트']];
+const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop', 'SubagentStart', 'SubagentStop', 'PreCompact', 'SessionEnd']; // hookApi.HOOK_EVENTS
+const ITEM_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/; // hookApi.COMMAND_NAME
+const TARGET = { skill: (n) => `skills/${n}/SKILL.md`, instruction: (n) => `instructions/${n}.md`, hook: (n) => `hooks/${n}.ts 와 hooks/hooks.json 항목`, hookCommand: (e) => `hooks/hooks.json 의 ${e} 항목`,
+  command: (n) => `commands/${n}/COMMAND.ts`, mcp: (n) => `.mcp.json 의 서버 ${n}`, flow: (n) => `flows/${n}/FLOW.yaml`, agent: (n) => `raw/claude/agents/${n}.md (Claude 만)` };
 
 /** call(method, params) → Promise. onChange 는 설정을 바꾼 뒤 (대화 화면이 사이드바의 다시 싣기 상태를 다시 묻는다) */
 export function pluginsPanel(call, { onChange } = {}) {
@@ -51,7 +69,12 @@ export function pluginsPanel(call, { onChange } = {}) {
    *  pending(아직 적용하지 않은 바꿈 — 'part 이름' | 'opt 이름' → 값. 적용을 눌러야 plugin set 을 한 번 돌린다, 사용자 2026-10-31: 바꿀 때마다 빌드·export·검사가 돌아 느렸다) */
   const st = new Map();
   /** up: 마지막 업데이트·다시 add 의 결과 { msg, ok } — 출처 줄 끝에 */
-  const of = (name) => { if (!st.has(name)) st.set(name, { busy: null, err: null, notes: [], ins: undefined, tab: 'set', query: '', selected: null, reading: false, wide: false, open: new Set(), pending: new Map(), up: null }); return st.get(name); };
+  /** 편집 (ticket plugin-editor) — editing(고치는 항목의 key·저장된 글)·draft(편집 칸의 글)·saved(항목 줄의 알림)·creating(새 항목 칸)·confirmDel·copying(복사할 폴더)·
+   *  partAdd·optAdd(구성 고치기의 입력)·manifest(slcode-plugin.json 글 편집: null 이면 닫힘)·stale(마지막 검사 뒤에 고쳤다)·checked(띠의 검사·업데이트 결과) */
+  const of = (name) => { if (!st.has(name)) st.set(name, { busy: null, err: null, notes: [], ins: undefined, tab: 'set', query: '', selected: null, reading: false, wide: false, open: new Set(), pending: new Map(), up: null,
+    editing: null, draft: '', saved: null, creating: null, confirmDel: false, copying: null, partAdd: null, optAdd: null, manifest: null, stale: false, checked: null }); return st.get(name); };
+  /** 새로 만들기 칸 (추가 화면 아래) — 폴더는 만들 곳(parent) 아래 이름 폴더 */
+  const mk = { name: '', parent: '~/slcode-plugins', busy: false, err: null };
 
   async function load() {
     try { [rows, profiles] = await Promise.all([call('plugins.list').then((r) => r.plugins), call('profile.list').then((r) => r.profiles, () => null)]); error = null; }
@@ -62,7 +85,8 @@ export function pluginsPanel(call, { onChange } = {}) {
   async function inspect(name) {
     const s = of(name);
     s.ins = null; draw();
-    try { s.ins = await call('plugins.inspect', { name }); } catch (e) { s.ins = { error: e.message }; }
+    try { s.ins = await call('plugins.inspect', { name }); s.stale = false; } catch (e) { s.ins = { error: e.message }; }
+    if (s.selected && s.ins.parts) s.selected = s.ins.parts.flatMap((p) => p.items).find((it) => key(it) === key(s.selected)) ?? null; // 고른 항목을 새 결과에서 다시 잡는다
     draw();
   }
   async function act(name, label, fn) {
@@ -84,10 +108,16 @@ export function pluginsPanel(call, { onChange } = {}) {
     s.up = !r.changed ? { msg: fresh ? '이미 설치되어 있고 바뀐 것이 없습니다' : '바뀐 것이 없습니다' }
       : old && old !== r.version ? { msg: `${old} → ${r.version}`, ok: true } : old ? { msg: '업데이트했습니다', ok: true } : null;
     s.notes = [...(r.leftOut ?? []), ...(r.exports ?? []).flatMap((x) => x.notes)];
-    if (r.changed) Object.assign(s, { ins: undefined, selected: null, reading: false });
+    if (r.changed) Object.assign(s, { ins: undefined }); // 고른 항목은 다시 읽은 결과에서 다시 잡는다 (inspect)
     onChange?.();
   }
-  const update = (r) => act(r.name, '업데이트하는 중', async (s) => { s.up = null; landed(s, await call('plugins.update', { name: r.name }), r.version, false); });
+  /** 업데이트 — 창은 --strict 로 부른다: 검사에 오류가 있으면 설치하지 않는다 (ticket plugin-editor, 사용자 2026-12-12). 실패하면 원본 폴더를 다시 검사해 오류를 보인다 */
+  const update = (r) => act(r.name, '검사하고 업데이트하는 중', async (s) => {
+    s.up = null; s.checked = null;
+    try { landed(s, await call('plugins.update', { name: r.name }), r.version, false); }
+    catch (e) { if (/^not installed: /.test(e.message)) void inspect(r.name); throw e; }
+    s.checked = { msg: '업데이트했습니다. 새 세션부터 반영됩니다.', ok: true };
+  });
   async function submit() {
     const source = add.draft.trim();
     if (!source || add.busy) return;
@@ -99,7 +129,7 @@ export function pluginsPanel(call, { onChange } = {}) {
       Object.assign(add, { open: false, draft: '', busy: false });
       sel = name;
       await load();
-    } catch (e) { add.busy = false; add.err = human(e.message); draw(); }
+    } catch (e) { add.busy = false; add.err = human(e.message, '설치'); draw(); }
   }
   // 꼴 (사용자 2026-10-31): 왼쪽은 플러그인 목록(이름·판·등급·export), 오른쪽은 고른 플러그인의 자세한 내용. 좁으면 목록이 위로
   function draw() {
@@ -126,7 +156,32 @@ export function pluginsPanel(call, { onChange } = {}) {
     const inp = el('input', { placeholder: '폴더 경로 또는 GitHub 주소', 'aria-label': '폴더 경로 또는 GitHub 주소', spellcheck: 'false', value: add.draft, disabled: add.busy,
       oninput: () => { add.draft = inp.value; btn.disabled = !add.draft.trim(); }, onkeydown: (e) => { if (e.key === 'Enter') void submit(); } });
     if (!add.busy) queueMicrotask(() => { if (inp.isConnected) { inp.focus(); inp.setSelectionRange(add.draft.length, add.draft.length); } });
-    return el('section', { class: 'addform' }, el('h3', {}, '플러그인 추가'), el('div', { class: 'row' }, inp, btn), add.err ? el('p', { class: 'err' }, add.err) : null);
+    return el('div', {}, el('section', { class: 'addform' }, el('h3', {}, '플러그인 추가'), el('div', { class: 'row' }, inp, btn), add.err ? el('p', { class: 'err' }, add.err) : null),
+      createForm());
+  }
+  /** 새로 만들기 (ticket plugin-editor) — 이름과 만들 곳. 빈 플러그인(slcode-plugin.json 과 part main)을 만들고 설치까지 한 뒤 든 것 탭을 연다 */
+  function createForm() {
+    const dirOf = () => `${mk.parent.trim().replace(/[\\/]+$/, '')}/${mk.name.trim()}`;
+    const go = async () => {
+      if (mk.busy || !mk.name.trim() || !mk.parent.trim()) return;
+      mk.busy = true; mk.err = null; draw();
+      try {
+        const r = await call('plugins.new', { dir: dirOf() });
+        Object.assign(mk, { name: '', busy: false });
+        add.open = false; sel = r.name;
+        Object.assign(of(r.name), { tab: 'items', up: { msg: '만들었습니다', ok: true } });
+        await load();
+      } catch (e) { mk.busy = false; mk.err = human(e.message); draw(); }
+    };
+    const hint = el('p', { class: 'note' });
+    const btn = el('button', { class: 'solid', onclick: () => void go() }, mk.busy ? '만드는 중…' : '만들기');
+    const paint = () => { btn.disabled = mk.busy || !mk.name.trim() || !mk.parent.trim(); hint.textContent = mk.name.trim() ? `${dirOf()} 에 만들고 설치합니다.` : '빈 플러그인(slcode-plugin.json 과 part main)을 만들고 바로 설치합니다.'; };
+    const keys = (e) => { if (e.key === 'Enter') void go(); };
+    const name = el('input', { placeholder: '이름', 'aria-label': '새 플러그인 이름', spellcheck: 'false', value: mk.name, disabled: mk.busy, oninput: () => { mk.name = name.value; paint(); }, onkeydown: keys });
+    const parent = el('input', { placeholder: '만들 곳', 'aria-label': '만들 곳', spellcheck: 'false', value: mk.parent, disabled: mk.busy, oninput: () => { mk.parent = parent.value; paint(); }, onkeydown: keys });
+    paint();
+    return el('section', { class: 'addform mkform' }, el('h3', {}, '새로 만들기'),
+      el('div', { class: 'row' }, name, parent, btn), hint, mk.err ? el('p', { class: 'err' }, mk.err) : null);
   }
 
   /** 적용 막대 — 바꾼 것이 있을 때만 보인다. 바꿀 때는 화면을 다시 그리지 않고 이것만 바꾼다(다시 그리면 입력칸을 떠나며 누른 다음 스위치의 클릭이 사라진다) */
@@ -178,7 +233,7 @@ export function pluginsPanel(call, { onChange } = {}) {
   }
 
   function plugin(r) {
-    const s = of(r.name);
+    const s = of(r.name); s.row = r;
     // 내장 플러그인(ticket slcode-builtin-orchestrate)은 설치하지 않아 업데이트·설정·export 가 없다 — 보기만, 켜고 끄기는 프로필 화면
     const off = !!s.busy || !!r.builtin;
     if (s.ins === undefined) queueMicrotask(() => { if (s.ins === undefined) inspect(r.name); });
@@ -196,7 +251,8 @@ export function pluginsPanel(call, { onChange } = {}) {
       r.parts.length ? el('div', { class: 'grp' }, el('h4', {}, 'part'), ...partLines(r, s, off)) : null,
       // 애드온 (ticket slcode-plugin-addon) — 켜고 끄는 단위가 아니라 스위치가 없다. part 는 위 목록에 함께 있다. 빠진 것은 사유를 보인다
       r.addons.length ? el('div', { class: 'grp' }, el('h4', {}, '애드온'), ...r.addons.map((a) => line(a.name, a.on ? a.version : `${a.version} · 빠짐: ${a.why}`, null, a.on ? null : 'blocked'))) : null,
-      r.options.length ? el('div', { class: 'grp' }, el('h4', {}, '옵션'), ...r.options.map((o) => option(r, o, off))) : null];
+      r.options.length ? el('div', { class: 'grp' }, el('h4', {}, '옵션'), ...r.options.map((o) => option(r, o, off))) : null,
+      r.editable ? manifestEditor(r, s) : null];
     const ins = s.ins?.parts ? s.ins : null;
     const tabs = [['set', '설정'], ['items', '든 것', ins && ins.parts.reduce((n, p) => n + p.items.length, 0)], ['probs', '오류·경고', ins?.problems.length]];
     const nav = el('nav', { class: 'ptabs', 'aria-label': '플러그인 상세' }, ...tabs.map(([key, label, n]) => el('button', {
@@ -208,25 +264,29 @@ export function pluginsPanel(call, { onChange } = {}) {
     else if (s.tab === 'probs') main = [diagnostics(s, ins)];
     else if (!ins.parts.length) main = [el('p', { class: 'none' }, '등록된 part가 없습니다.')];
     else main = [explorer(s, ins)];
-    return el('section', { class: 'plug' }, head, nav, ...main,
+    if (!r.editable && s.tab !== 'probs') main.unshift(copyBox(r, s));
+    const band = editedBand(r, s);
+    return el('section', { class: 'plug' }, head, band, nav, ...main,
       s.notes.length ? el('ul', { class: 'warns' }, ...s.notes.map((x) => el('li', {}, x))) : null,
-      s.err ? el('p', { class: 'err' }, s.err) : null);
+      s.err && !band ? el('p', { class: 'err' }, s.err) : null);
   }
 
   // ---- 든 것과 오류 (ticket plugin-inspect)
   const forItem = (p, it) => p.file && (p.file === it.file || it.file.startsWith(`${p.file}/`));
   const back = (label, onclick) => el('button', { class: 'iback', onclick }, '‹ ', label);
   function problemTitle(msg) {
-    if (msg.includes('is not a valid JSON object')) return 'JSON 형식을 확인해야 합니다.';
+    if (msg.includes('is not a valid JSON object')) return 'JSON 형식이 아닙니다.';
     if (/^Could not resolve /.test(msg)) return '파일을 찾을 수 없습니다.';
-    if (msg.includes('does not exist in the built plugin')) return '빌드 결과에 참조한 파일이 없습니다.';
+    if (msg.includes('does not exist in the built plugin')) return '참조한 파일이 빌드 결과에 없습니다.';
     if (msg.includes('unknown key ')) return '설정에 알 수 없는 키가 있습니다.';
     if (msg.includes('no boolean option ')) return '조건에 쓰인 옵션이 없습니다.';
     if (msg.startsWith('overrides ')) return '다른 part의 파일을 덮어씁니다.';
     if (msg.startsWith('not executable:')) return '실행 권한이 없습니다.';
     if (msg.startsWith('no description:')) return '설명이 비어 있습니다.';
     if (msg.startsWith('Claude does not load a subagent without')) return '서브에이전트에 이름과 설명이 필요합니다.';
-    if (/^line \d+: Property .* does not exist/.test(msg)) return '이 타입에는 해당 속성이 없습니다.';
+    if (/compat must be "claude"/.test(msg)) return '명령 훅에는 "compat": "claude" 가 있어야 합니다.';
+    if (/description 이 비었습니다/.test(msg)) return '명령 설명이 비어 있습니다.';
+    if (/^line \d+: Property .* does not exist/.test(msg)) return '이 타입에는 없는 속성입니다.';
     return null;
   }
   function problemMessage(p) {
@@ -261,10 +321,12 @@ export function pluginsPanel(call, { onChange } = {}) {
       el('h4', { tabindex: '-1' }, it.name),
       it.description ? el('p', { class: 'idesc' }, it.description) : null,
       it.detail ? el('p', { class: 'idetail' }, it.detail) : null,
-      source(it),
+      itemActions(s, it),
+      s.editing?.key === key(it) ? editor(s, it) : source(it),
       ...['error', 'warning'].flatMap((lv) => {
         const issues = problems.filter((p) => p.level === lv);
-        return issues.length ? [el('section', { class: 'iissues' }, el('h5', { class: lv }, `${lv === 'error' ? '오류' : '경고'} ${issues.length}`), ...issues.map(problemMessage))] : [];
+        return issues.length ? [el('section', { class: 'iissues' }, el('h5', { class: lv }, `${lv === 'error' ? '오류' : '경고'} ${issues.length}`), ...issues.map(problemMessage),
+          s.stale ? el('p', { class: 'note' }, '고치기 전 결과입니다. 위에서 다시 검사합니다.') : null)] : [];
       }));
   }
 
@@ -281,7 +343,8 @@ export function pluginsPanel(call, { onChange } = {}) {
     const search = el('input', { type: 'search', placeholder: '이름 또는 경로 검색', 'aria-label': '이름 또는 경로 검색', value: s.query, oninput: () => { s.query = search.value; render(); } });
     const narrow = () => !!page.querySelector('.iback')?.offsetWidth;
     function pick(entry) {
-      s.selected = entry?.it ?? null; s.reading = true;
+      if (!leaveEditor(s)) return;
+      s.selected = entry?.it ?? null; s.reading = true; s.creating = null;
       if (entry) s.open.add(`kind.${entry.it.kind}`);
       render();
       page.scrollTop = 0;
@@ -299,7 +362,7 @@ export function pluginsPanel(call, { onChange } = {}) {
             el('div', { class: 'inames' }, ...g.slice(0, NAMES_MAX).map((e) => el('button', { title: e.it.description || e.it.file, onclick: () => pick(e) }, e.it.name)),
               g.length > NAMES_MAX ? el('button', { class: 'more', onclick: () => expand(k) }, `외 ${g.length - NAMES_MAX}개`) : null));
         })),
-        entries.length ? null : el('p', { class: 'none' }, '등록된 항목이 없습니다.'));
+        entries.length ? null : el('p', { class: 'none' }, s.row?.editable ? '등록된 항목이 없습니다. 아래에서 새 항목을 만듭니다.' : '등록된 항목이 없습니다.'));
     }
     function render() {
       const q = s.query.trim().toLowerCase();
@@ -326,7 +389,7 @@ export function pluginsPanel(call, { onChange } = {}) {
       const cur = s.selected && entries.find(({ it }) => it === s.selected);
       frame.classList.toggle('reading', s.reading);
       page.replaceChildren(back('목록', () => { s.reading = false; frame.classList.remove('reading'); list.querySelector('[aria-current]')?.focus(); }),
-        cur ? reader(s, cur.it, cur.part, ins) : overview());
+        s.creating ? createItem(s, ins) : cur ? reader(s, cur.it, cur.part, ins) : overview());
     }
     /** 칸의 높이 = 창 높이 - 칸 위의 페이지 - 그래도 넘치는 만큼(칸 아래 여백). 창이 아주 낮으면 FIT_MIN 을 지키고 페이지가 스크롤한다.
      *  다시 그려 떨어진 칸은 다음 resize 에 듣기를 그만둔다 */
@@ -350,9 +413,170 @@ export function pluginsPanel(call, { onChange } = {}) {
     }
     frame.addEventListener('keydown', (e) => { if (e.key === 'Escape' && s.wide && !e.defaultPrevented) { setWide(false); wide.focus(); } });
     setWide(!!s.wide);
-    frame.append(el('div', { class: 'ibrowser' }, el('div', { class: 'isearch' }, search, wide), list), page);
+    frame.append(el('div', { class: 'ibrowser' }, el('div', { class: 'isearch' }, search, wide), list,
+      s.row?.editable ? el('button', { class: 'inew', onclick: () => { if (!leaveEditor(s)) return; s.creating = { kind: 'skill', name: '', event: 'Stop', part: ins.parts[0].name }; s.reading = true; render(); } }, plus(), '새 항목') : null), page);
     render();
     return frame;
+  }
+
+  // ---- 만들기·고치기 (ticket plugin-editor, 시안 A) — 저장은 원본 폴더만, 반영은 띠의 업데이트
+  /** 항목의 정체 — 한 파일에 여럿이 든 항목은 at 까지 */
+  const key = (it) => `${it.file}#${it.at ? JSON.stringify(it.at) : it.name}`;
+  /** 저장하지 않은 편집이 있으면 묻고, 떠나도 되면 참 */
+  function leaveEditor(s) {
+    if (s.editing && s.draft !== s.editing.text && !confirm('저장하지 않은 내용을 버릴까요?')) return false;
+    s.editing = null; s.confirmDel = false;
+    return true;
+  }
+  /** 원본을 고친 뒤 — 검사 결과는 고치기 전의 것이 되고, 목록의 edited(띠)를 다시 읽는다 */
+  const touched = (s) => { s.stale = true; s.checked = null; };
+  function itemActions(s, it) {
+    if (!s.row?.editable || s.editing) return null;
+    const what = it.at ? `${it.file} 에서 이 항목을 뺍니다.` : /\/(SKILL\.md|COMMAND\.(ts|js)|FLOW\.ya?ml)$/.test(it.file) ? `${it.file.replace(/\/[^/]+$/, '/')} 폴더를 지웁니다.` : `지울 파일: ${it.file}`;
+    if (s.confirmDel) return el('div', { class: 'iacts confirm' }, el('span', {}, what),
+      el('button', { class: 'danger', onclick: () => act(s.row.name, '지우는 중', async () => {
+        await call('plugins.itemRemove', { name: s.row.name, file: it.file, at: it.at ?? null });
+        Object.assign(s, { confirmDel: false, selected: null, reading: false, ins: undefined }); touched(s); // 위치(at)가 당겨질 수 있어 다시 읽는다
+      }) }, '지우기'),
+      el('button', { onclick: () => { s.confirmDel = false; draw(); } }, '취소'));
+    return el('div', { class: 'iacts' },
+      s.saved?.key === key(it) ? el('span', { class: 'saved' }, s.saved.msg) : el('span', {}),
+      it.truncated ? null : el('button', { onclick: () => { s.editing = { key: key(it), text: it.text ?? '' }; s.draft = it.text ?? ''; s.saved = null; draw(); queueMicrotask(() => root.querySelector('.ieditor textarea')?.focus()); } }, '고치기'),
+      el('button', { class: 'ghost', onclick: () => { s.confirmDel = true; draw(); } }, '지우기'));
+  }
+  /** 고정폭 편집 칸 — Tab 은 두 칸, Ctrl+S 는 저장. 글에 맞춰 높이를 늘린다 */
+  function textarea(value, oninput, onsave) {
+    const t = el('textarea', { spellcheck: 'false', 'aria-label': '파일 내용', oninput: () => { oninput(t.value); fit(); },
+      onkeydown: (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); onsave(); }
+        if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); t.setRangeText('  ', t.selectionStart, t.selectionEnd, 'end'); oninput(t.value); }
+      } });
+    t.value = value;
+    const fit = () => { t.style.height = 'auto'; t.style.height = `${Math.max(200, t.scrollHeight + 4)}px`; };
+    requestAnimationFrame(fit);
+    return t;
+  }
+  function editor(s, it) {
+    const save = () => act(s.row.name, '저장하는 중', async () => {
+      await call('plugins.itemSave', { name: s.row.name, file: it.file, text: s.draft, at: it.at ?? null });
+      it.text = s.draft;
+      if (/\.md$/.test(it.file)) { const d = /^description:[ \t]*(.*)$/m.exec(s.draft.split(/\n---\s*\n/)[0] ?? ''); if (d) it.description = d[1].trim().replace(/^(['"])(.*)\1$/, '$2') || null; }
+      s.editing = null; s.saved = { key: key(it), msg: '저장했습니다' }; touched(s);
+    });
+    return el('div', { class: 'ieditor' },
+      el('div', { class: 'isrchead' }, el('code', {}, it.at ? `${it.file} · ${it.name}` : it.file),
+        el('button', { onclick: () => { if (leaveEditor(s)) draw(); } }, '취소'),
+        el('button', { class: 'solid', disabled: !!s.busy, onclick: save }, s.busy ? `${s.busy}…` : '저장')),
+      textarea(s.draft, (v) => { s.draft = v; }, save),
+      el('p', { class: 'note' }, '원본 폴더에만 저장됩니다(Ctrl+S). 세션에는 업데이트로 반영합니다.'));
+  }
+  /** 새 항목 칸 — 종류·이름(명령 훅은 이벤트)·part. 만들면 그 항목의 편집기를 연다 */
+  function createItem(s, ins) {
+    const c = s.creating;
+    const isEvent = c.kind === 'hookCommand';
+    const go = () => {
+      if (s.busy || (!isEvent && !ITEM_NAME.test(c.name))) return;
+      void act(s.row.name, '만드는 중', async () => {
+        const made = await call('plugins.itemAdd', { name: s.row.name, part: c.part, kind: c.kind, item: isEvent ? c.event : c.name });
+        const it = { kind: made.kind, name: made.name, description: null, detail: null, file: made.file, only: c.kind === 'agent' ? 'claude' : null, text: made.text, ...(made.at ? { at: made.at } : {}) };
+        ins.parts.find((p) => p.name === c.part).items.push(it);
+        Object.assign(s, { creating: null, selected: it, reading: true, editing: { key: key(it), text: it.text }, draft: it.text, saved: null });
+        s.open.add(`kind.${it.kind}`); touched(s);
+        queueMicrotask(() => root.querySelector('.ieditor textarea')?.focus());
+      });
+    };
+    const hint = el('p', { class: 'note' });
+    const make = el('button', { class: 'solid', onclick: go }, '만들기');
+    const paint = () => {
+      const ok = isEvent || ITEM_NAME.test(c.name);
+      make.disabled = !ok || !!s.busy;
+      hint.textContent = !isEvent && c.name && !ok ? '이름은 소문자·숫자·- 로 씁니다.' : `만들 항목: ${c.part}/${TARGET[c.kind](isEvent ? c.event : c.name || '<이름>')}`;
+    };
+    const name = isEvent
+      ? el('select', { 'aria-label': '이벤트', onchange: (e) => { c.event = e.target.value; paint(); } }, ...HOOK_EVENTS.map((ev) => el('option', { value: ev, selected: ev === c.event }, ev)))
+      : el('input', { placeholder: '이름 (소문자·숫자·-)', 'aria-label': '새 항목 이름', spellcheck: 'false', value: c.name, oninput: (e) => { c.name = e.target.value; paint(); },
+        onkeydown: (e) => { if (e.key === 'Enter') go(); if (e.key === 'Escape') { s.creating = null; draw(); } } });
+    paint();
+    if (!isEvent) queueMicrotask(() => { if (name.isConnected && document.activeElement?.tagName !== 'INPUT') name.focus(); });
+    return el('article', { class: 'icreate', 'aria-label': '새 항목' },
+      el('h4', { tabindex: '-1' }, '새 항목'),
+      el('div', { class: 'kinds', role: 'radiogroup', 'aria-label': '종류' }, ...NEW_KINDS.map(([k, label]) => el('button', { role: 'radio', 'aria-checked': String(c.kind === k), onclick: () => { c.kind = k; draw(); } }, label))),
+      el('div', { class: 'row' }, name,
+        ins.parts.length > 1 ? el('select', { 'aria-label': 'part', onchange: (e) => { c.part = e.target.value; paint(); } }, ...ins.parts.map((p) => el('option', { value: p.name, selected: p.name === c.part }, `part ${p.name}`))) : null,
+        make, el('button', { onclick: () => { s.creating = null; draw(); } }, '취소')),
+      hint);
+  }
+  /** 구성 고치기 — part·옵션을 더하고 빼고, 그 밖의 칸(판·required·when·env)은 slcode-plugin.json 을 글로.
+   *  목록은 원본 폴더의 검사 결과(s.ins)다 — 위의 스위치는 설치본 기준이라 아직 설치하지 않은 바꿈이 보이지 않는다 */
+  function manifestEditor(r, s) {
+    const change = (label, op) => act(r.name, label, async () => { await call('plugins.manifest', { name: r.name, ...op }); Object.assign(s, { partAdd: null, optAdd: null, ins: undefined }); touched(s); });
+    const src = s.ins?.parts ? s.ins : null;
+    if (!src) return el('div', { class: 'grp medit' }, el('h4', {}, '구성 고치기'), el('p', { class: 'note' }, s.ins?.error ? `원본 폴더를 읽지 못했습니다. ${s.ins.error}` : '원본 폴더를 읽는 중…'));
+    const own = src.parts.filter((p) => !p.addon);
+    const partAdd = s.partAdd === null ? el('button', { class: 'madd', onclick: () => { s.partAdd = ''; draw(); } }, plus(), 'part 추가')
+      : el('div', { class: 'mrow' },
+        el('input', { placeholder: 'part 이름', 'aria-label': '새 part 이름', spellcheck: 'false', value: s.partAdd, oninput: (e) => { s.partAdd = e.target.value; }, onkeydown: (e) => { if (e.key === 'Enter' && s.partAdd.trim()) change('part 를 추가하는 중', { addPart: s.partAdd.trim() }); } }),
+        el('button', { class: 'solid', onclick: () => s.partAdd.trim() && change('part 를 추가하는 중', { addPart: s.partAdd.trim() }) }, '추가'),
+        el('button', { onclick: () => { s.partAdd = null; draw(); } }, '취소'));
+    const o = s.optAdd;
+    const optAdd = !o ? el('button', { class: 'madd', onclick: () => { s.optAdd = { name: '', type: 'boolean', default: '', label: '' }; draw(); } }, plus(), '옵션 추가')
+      : el('div', { class: 'mrow' },
+        el('input', { placeholder: '옵션 이름', 'aria-label': '옵션 이름', spellcheck: 'false', value: o.name, oninput: (e) => { o.name = e.target.value; } }),
+        el('select', { 'aria-label': '꼴', onchange: (e) => { o.type = e.target.value; } }, ...['boolean', 'string', 'number'].map((t) => el('option', { value: t, selected: o.type === t }, t))),
+        el('input', { placeholder: '기본값 (선택)', 'aria-label': '기본값', value: o.default, oninput: (e) => { o.default = e.target.value; } }),
+        el('input', { placeholder: '표시 이름 (선택)', 'aria-label': '표시 이름', value: o.label, oninput: (e) => { o.label = e.target.value; } }),
+        el('button', { class: 'solid', onclick: () => {
+          if (!o.name.trim()) return;
+          const d = o.default.trim() === '' ? undefined : o.type === 'boolean' ? o.default.trim() === 'true' : o.type === 'number' ? Number(o.default) : o.default;
+          change('옵션을 추가하는 중', { addOption: { name: o.name.trim(), type: o.type, ...(d !== undefined ? { default: d } : {}), ...(o.label.trim() ? { label: o.label.trim() } : {}) } });
+        } }, '추가'),
+        el('button', { onclick: () => { s.optAdd = null; draw(); } }, '취소'));
+    const m = s.manifest;
+    const text = m ? el('div', { class: 'ieditor' },
+      el('div', { class: 'isrchead' }, el('code', {}, 'slcode-plugin.json'),
+        el('button', { onclick: () => { if (m.draft === m.text || confirm('저장하지 않은 내용을 버릴까요?')) { s.manifest = null; draw(); } } }, '취소'),
+        el('button', { class: 'solid', disabled: !!s.busy, onclick: () => act(r.name, '저장하는 중', async () => { await call('plugins.itemSave', { name: r.name, file: 'slcode-plugin.json', text: m.draft }); Object.assign(s, { manifest: null, ins: undefined }); touched(s); }) }, '저장')),
+      textarea(m.draft, (v) => { m.draft = v; }, () => {}))
+      : el('button', { class: 'madd', onclick: () => act(r.name, '읽는 중', async () => { const { text: t } = await call('plugins.manifest', { name: r.name }); s.manifest = { text: t, draft: t }; }) }, 'slcode-plugin.json 고치기');
+    return el('div', { class: 'grp medit' }, el('h4', {}, '구성 고치기'),
+      el('p', { class: 'note' }, '원본 폴더의 slcode-plugin.json 을 고칩니다. 세션에는 업데이트로 반영합니다.'),
+      ...own.map((p) => line(p.name, p.required ? '필수' : null,
+        own.length > 1 ? el('button', { class: 'ghost', disabled: !!s.busy, onclick: () => confirm(`${p.name} part 와 그 폴더를 지울까요?`) && change('part 를 지우는 중', { removePart: p.name }) }, '지우기') : null)),
+      partAdd,
+      ...src.options.map((op) => line(op.label ?? op.name, `${op.name} · ${op.type} · 기본 ${JSON.stringify(op.default)}`, el('button', { class: 'ghost', disabled: !!s.busy, onclick: () => change('옵션을 지우는 중', { removeOption: op.name }) }, '지우기'))),
+      optAdd, text);
+  }
+  /** 원본 폴더가 없는 플러그인 — 복사본을 만들어 고친다 (사용자 2026-12-11). 복사한 폴더로 다시 설치하고 그 뒤 업데이트는 그 폴더에서 */
+  function copyBox(r, s) {
+    const why = r.builtin ? 'slcode 내장 플러그인이라 고칠 원본 폴더가 없습니다.' : /^https?:\/\//.test(r.source) ? 'GitHub 에서 받은 플러그인이라 고칠 원본 폴더가 없습니다.' : `원본 폴더가 없습니다: ${r.source}`;
+    if (!s.copying) return el('div', { class: 'copybox' }, el('span', {}, why), el('button', { disabled: !!s.busy, onclick: () => { s.copying = { dir: `~/slcode-plugins/${r.name}` }; draw(); } }, '복사해서 고치기'));
+    const inp = el('input', { 'aria-label': '복사할 폴더', spellcheck: 'false', value: s.copying.dir, oninput: () => { s.copying.dir = inp.value; } });
+    return el('div', { class: 'copybox open' },
+      el('p', {}, r.builtin ? '이 폴더로 복사해 설치합니다. 복사본이 내장판 대신 쓰이고, 지우면 원래대로 돌아옵니다.' : '이 폴더로 복사해 다시 설치합니다. 이후 업데이트도 여기서 합니다.'),
+      el('div', { class: 'mrow' }, inp,
+        el('button', { class: 'solid', disabled: !!s.busy, onclick: () => act(r.name, '복사하는 중', async () => { await call('plugins.copy', { name: r.name, dir: s.copying.dir.trim() }); Object.assign(s, { copying: null, ins: undefined, up: { msg: '복사본으로 바꿨습니다', ok: true } }); }) }, '복사'),
+        el('button', { onclick: () => { s.copying = null; draw(); } }, '취소')));
+  }
+  /** 고친 내용이 설치되지 않았을 때의 띠 — 검사(dry-run: 원본 폴더를 임시로 빌드해 본다)와 업데이트(검사에 오류가 있으면 실패) */
+  function editedBand(r, s) {
+    if (!r.editable || (!r.edited && !s.checked && !s.err)) return null;
+    const check = async () => {
+      if (s.busy) return;
+      s.busy = '검사하는 중'; s.err = null; s.checked = null; draw();
+      await inspect(r.name);
+      s.busy = null;
+      const e = s.ins?.problems?.filter((p) => p.level === 'error').length ?? 0, w = (s.ins?.problems?.length ?? 0) - e;
+      s.checked = s.ins?.error ? { msg: `검사하지 못했습니다. ${s.ins.error}`, bad: true } : { msg: e ? `오류 ${e} · 경고 ${w} (업데이트 불가)` : `오류 없음 · 경고 ${w}`, bad: e > 0 };
+      draw();
+    };
+    const probs = s.tab !== 'probs' && (s.checked?.bad || /하지 않았습니다\.$/.test(s.err ?? '')) ? el('button', { class: 'link', onclick: () => { s.tab = 'probs'; draw(); } }, '오류·경고 보기') : null;
+    return el('div', { class: `eband${r.edited ? '' : ' done'}` },
+      r.edited ? el('span', { class: 'what' }, '고친 내용이 아직 반영되지 않았습니다.') : null,
+      s.checked ? el('span', { class: s.checked.bad ? 'errtxt' : 'oktxt' }, s.checked.msg) : null,
+      r.edited ? el('button', { disabled: !!s.busy, onclick: check }, s.busy === '검사하는 중' ? '검사하는 중…' : '검사') : null,
+      r.edited ? el('button', { class: 'solid', disabled: !!s.busy, onclick: () => update(r) }, s.busy === '검사하고 업데이트하는 중' ? '업데이트하는 중…' : '업데이트') : null,
+      s.err ? el('span', { class: 'errtxt full' }, s.err) : null,
+      probs);
   }
 
   function diagnostics(s, ins) {
@@ -374,8 +598,8 @@ export function pluginsPanel(call, { onChange } = {}) {
     }
     const lost = SHOWN.filter((h) => ins.lost[h]?.length);
     return el('div', { class: 'idiagnostics' }, report.length ?
-      [severity('먼저 고칠 오류', errors, 'error', true), severity('확인할 경고', warnings, 'warning', !errors.length)] :
-      el('p', { class: 'none' }, '발견된 오류와 경고가 없습니다.'),
+      [severity('오류', errors, 'error', true), severity('경고', warnings, 'warning', !errors.length)] :
+      el('p', { class: 'none' }, '오류와 경고가 없습니다.'),
       lost.length ? el('section', { class: 'icompat' }, el('h4', {}, '하네스별로 빠지는 항목'), ...lost.map((h) =>
         fold(s, `lost.${h}`, `${HARNESS[h]} · ${ins.lost[h].length}개`, el('ul', {}, ...ins.lost[h].map((x) => el('li', {}, x)))))) : null);
   }

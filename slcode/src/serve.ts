@@ -32,6 +32,7 @@ import { cleanInspect, inspectUsage } from './inspectDb.js';
 import { providerMethod, PROVIDER_METHODS } from './providerMethods.js';
 import { profileMethod, PROFILE_METHODS } from './profileMethods.js';
 import { listPlugins } from 'slcode-plugin/agentPlugins';
+import { addItem, copyPlugin, editManifest, editRoot, manifestText, removeItem, saveItem, type ItemKind, type ManifestOp } from 'slcode-plugin/agentEdit';
 
 export const WEB_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'web');
 const TYPES: Record<string, string> = {
@@ -262,18 +263,32 @@ export function fileHandler(req: http.IncomingMessage, res: http.ServerResponse,
   return true;
 }
 
-export const PLUGIN_METHODS = ['plugins.list', 'plugins.inspect', 'plugins.set', 'plugins.add', 'plugins.update'] as const;
+export const PLUGIN_METHODS = ['plugins.list', 'plugins.inspect', 'plugins.set', 'plugins.add', 'plugins.update',
+  'plugins.new', 'plugins.copy', 'plugins.itemSave', 'plugins.itemAdd', 'plugins.itemRemove', 'plugins.manifest'] as const;
 /** 에이전트 플러그인 관리 화면의 요청 (ticket slcode-agent-plugin-ui) — 시작 화면만 쓴다: 웹은 startPage 의 api/, superlite 카드는 `slcode start-call`.
  *  대화 화면(serve)에는 두지 않는다 (ticket slcode-agent-plugin-export-action, 사용자 2026-11-01). 바꾸는 것은 `slcode plugin set·export` 를 자식으로 돌린다:
  *  같은 경로이고, 빌드·하네스 CLI(claude·codex)가 serve 의 중계를 멈추지 않게 */
 export async function pluginMethod(dir: string, method: (typeof PLUGIN_METHODS)[number], params: unknown): Promise<unknown> {
-  const p = (params ?? {}) as { name?: unknown; set?: unknown; to?: unknown; remove?: unknown; source?: unknown };
+  const p = (params ?? {}) as { name?: unknown; set?: unknown; to?: unknown; remove?: unknown; source?: unknown; dir?: unknown; file?: unknown; text?: unknown; at?: unknown; part?: unknown; kind?: unknown; item?: unknown };
+  /** 창이 준 폴더 — 절대 경로나 ~ 로 시작하는 경로만 (상대 경로는 서버가 뜬 폴더 기준이 된다) */
+  const folder = (v: unknown, usage: string) => {
+    const f = typeof v === 'string' ? v.trim().replace(/^~(?=\/|$)/, os.homedir()) : '';
+    if (!path.isAbsolute(f)) throw new CoreError(ERR.badRequest, usage);
+    return f;
+  };
+  const named = (usage: string) => { if (typeof p.name !== 'string' || !p.name) throw new CoreError(ERR.badRequest, usage); return p.name; };
+  const at = Array.isArray(p.at) && p.at.every((x) => typeof x === 'string' || typeof x === 'number') ? p.at as (string | number)[] : null;
+  /** 원본 폴더만 쓰는 편집 — 빌드가 없어 이 프로세스에서. 실패는 bad_request */
+  const edit = <T>(fn: () => T): T => { try { return fn(); } catch (e) { throw new CoreError(ERR.badRequest, (e as Error).message); } };
   switch (method) {
     case 'plugins.list': return { plugins: listPlugins(dir, BUILTIN_DIR) };
-    // 든 것과 오류·경고 (ticket plugin-inspect) — 임시 빌드·tsc 검사가 serve 의 중계를 멈추지 않게 자식으로
+    // 든 것과 오류·경고 (ticket plugin-inspect) — 임시 빌드·tsc 검사가 serve 의 중계를 멈추지 않게 자식으로.
+    // 고칠 수 있는 플러그인은 설치본이 아니라 원본 폴더를 본다 — 고친 내용이 든 것에 보이게 (ticket plugin-editor)
     case 'plugins.inspect': {
-      if (typeof p.name !== 'string' || !p.name) throw new CoreError(ERR.badRequest, 'plugins.inspect {name: <installed name | absolute folder>}');
-      return JSON.parse((await pluginCli(dir, ['inspect', p.name, '--json'])).out);
+      const name = named('plugins.inspect {name: <installed name | absolute folder>}');
+      let target = name;
+      try { target = editRoot(name, dir); } catch {}
+      return JSON.parse((await pluginCli(dir, ['inspect', target, '--json'])).out);
     }
     case 'plugins.set': {
       if (typeof p.name !== 'string' || !Array.isArray(p.set) || !p.set.length || !p.set.every((a) => typeof a === 'string')) throw new CoreError(ERR.badRequest, 'plugins.set {name, set: ["<part>=on|off" | "<option>=<value>", ...]}');
@@ -284,13 +299,50 @@ export async function pluginMethod(dir: string, method: (typeof PLUGIN_METHODS)[
     case 'plugins.add': {
       const src = typeof p.source === 'string' ? p.source.trim().replace(/^~(?=\/|$)/, os.homedir()) : '';
       if (!/^https:\/\//.test(src) && !path.isAbsolute(src)) throw new CoreError(ERR.badRequest, 'plugins.add {source: <absolute folder path | github url>}');
-      const r = await pluginCli(dir, ['add', src]);
+      const r = await pluginCli(dir, ['add', src, '--strict']); // 창의 설치·업데이트는 검사에 오류가 있으면 실패 (ticket plugin-editor, 사용자 2026-12-12)
       return { ...(JSON.parse(r.out) as object), warnings: r.err };
     }
     case 'plugins.update': {
       if (typeof p.name !== 'string') throw new CoreError(ERR.badRequest, 'plugins.update {name}');
-      const r = await pluginCli(dir, ['update', p.name]);
+      const r = await pluginCli(dir, ['update', p.name, '--strict']);
       return { ...(JSON.parse(r.out) as object), warnings: r.err };
+    }
+    // ---- 만들기·고치기 (ticket plugin-editor) — 편집은 원본 폴더만 쓰고, 세션에는 업데이트로 반영한다
+    case 'plugins.new': {
+      const r = await pluginCli(dir, ['new', folder(p.dir, 'plugins.new {dir: <absolute folder>}')]);
+      return { ...(JSON.parse(r.out) as object), warnings: r.err };
+    }
+    case 'plugins.copy': {
+      const name = named('plugins.copy {name, dir: <absolute folder>}');
+      const to = folder(p.dir, 'plugins.copy {name, dir: <absolute folder>}');
+      let warnings: string[] = [];
+      const r = await copyPlugin(name, to, dir, process.env, BUILTIN_DIR, async (d) => { const x = await pluginCli(dir, ['add', d]); warnings = x.err; return JSON.parse(x.out); })
+        .catch((e) => { throw e instanceof CoreError ? e : new CoreError(ERR.badRequest, (e as Error).message); });
+      return { ...r, warnings };
+    }
+    case 'plugins.itemSave': {
+      const name = named('plugins.itemSave {name, file, text, at?}');
+      if (typeof p.file !== 'string' || typeof p.text !== 'string') throw new CoreError(ERR.badRequest, 'plugins.itemSave {name, file, text, at?}');
+      edit(() => saveItem(name, p.file as string, p.text as string, at, dir));
+      return {};
+    }
+    case 'plugins.itemAdd': {
+      const name = named('plugins.itemAdd {name, part, kind, item}');
+      if (typeof p.part !== 'string' || typeof p.kind !== 'string' || typeof p.item !== 'string') throw new CoreError(ERR.badRequest, 'plugins.itemAdd {name, part, kind, item}');
+      return edit(() => addItem(name, p.part as string, p.kind as ItemKind, p.item as string, dir));
+    }
+    case 'plugins.itemRemove': {
+      const name = named('plugins.itemRemove {name, file, at?}');
+      if (typeof p.file !== 'string') throw new CoreError(ERR.badRequest, 'plugins.itemRemove {name, file, at?}');
+      edit(() => removeItem(name, p.file as string, at, dir));
+      return {};
+    }
+    case 'plugins.manifest': {
+      const name = named('plugins.manifest {name, addPart | removePart | addOption | removeOption}');
+      const { name: _n, ...op } = p as Record<string, unknown>;
+      if (!Object.keys(op).length) return { text: edit(() => manifestText(name, dir)) }; // 바꿈이 없으면 원문 — 화면이 글로 고칠 때
+      edit(() => editManifest(name, op as ManifestOp, dir));
+      return {};
     }
   }
 }

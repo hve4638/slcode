@@ -3,7 +3,8 @@ import { type AddonState } from './agentAddons.js';
 export type ItemKind = 'skill' | 'instruction' | 'hook' | 'command' | 'mcp' | 'flow' | 'agent' | 'bin' | 'raw' | 'file';
 /** 든 것 하나 — file 은 part 의 root 기준 "<part>/<경로>". only 는 그 하네스만 받는 raw/ 의 것. text 는 글 파일의 내용(훅 command 항목·MCP 서버는 그 JSON).
  *  variants 는 skill 의 SKILL.md 옆에 있는 SKILL.*.md(예: SKILL.ko.md) — 하네스는 읽지 않는다. 어느 것이 번역본인지는 화면(slcode web/skilldoc.js)이 가린다:
- *  채팅의 스킬 미리보기와 같은 규칙을 한 곳에 두려고 (사용자 2026-12-11). 파일 이름 순 */
+ *  채팅의 스킬 미리보기와 같은 규칙을 한 곳에 두려고 (사용자 2026-12-11). 파일 이름 순.
+ *  at 은 한 파일에 여럿이 든 항목(hooks.json 의 command 항목·raw/claude hooks.json 의 묶음·.mcp.json 서버)의 그 JSON 안의 위치 — 편집기가 그 항목만 바꾸고 뺀다 (ticket plugin-editor) */
 export type InspectItem = {
     kind: ItemKind;
     name: string;
@@ -14,6 +15,7 @@ export type InspectItem = {
     text?: string;
     truncated?: true;
     variants?: InspectVariant[];
+    at?: (string | number)[];
 };
 export type InspectVariant = {
     file: string;

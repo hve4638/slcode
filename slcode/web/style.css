@@ -1382,6 +1382,49 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .ppanel ul { margin: 4px 0 4px; padding-left: 18px; font-size: 12px; }
 .ppanel ul.warns { color: var(--acf-warn); }
 .ppanel li { overflow-wrap: anywhere; }
+/* 만들기·고치기 (ticket plugin-editor, 시안 A) — 새로 만들기 칸, 항목의 고치기·지우기와 편집기, 새 항목 칸, 구성 고치기, 복사해서 고치기, 고친 내용의 띠 */
+.ppanel .mkform { margin-top: 8px; border-top: 1px solid var(--acf-line); }
+.ppanel .mkform .note { margin: 6px 0 0; text-align: left; }
+.ppanel :is(.iacts, .ieditor .isrchead, .mrow, .copybox, .icreate, .medit, .eband) button { height: 26px; padding: 0 10px; border: 1px solid var(--acf-line); border-radius: 6px; background: transparent; color: inherit; font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; }
+.ppanel :is(.iacts, .ieditor .isrchead, .mrow, .copybox, .icreate, .eband) button.solid { border-color: var(--acf-accent); background: var(--acf-accent); color: var(--acf-on-accent); }
+.ppanel :is(.iacts, .medit) button.ghost { border-color: transparent; color: var(--acf-muted); }
+.ppanel :is(.iacts, .medit) button.ghost:hover { color: var(--acf-err); }
+.ppanel :is(.iacts, .ieditor .isrchead, .mrow, .copybox, .icreate, .medit, .eband) button:disabled { opacity: .5; cursor: default; }
+.ppanel .iacts button.danger { border-color: var(--acf-err); color: var(--acf-err); }
+.ppanel .iacts { display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 12px; }
+.ppanel .iacts > span:first-child { margin-right: auto; }
+.ppanel .iacts .saved { color: var(--acf-ok); }
+.ppanel .iacts.confirm > span { color: var(--acf-err); }
+.ppanel .ieditor { margin-top: 14px; border-top: 1px solid var(--acf-line); }
+.ppanel .ieditor .isrchead { gap: 6px; }
+.ppanel .ieditor textarea { display: block; box-sizing: border-box; width: 100%; margin: 10px 0 4px; padding: 10px 12px; border: 1px solid var(--acf-line); border-radius: 6px; background: var(--acf-bg); color: inherit; font: 12.5px/1.6 var(--acf-mono); resize: vertical; tab-size: 2; }
+.ppanel .ieditor textarea:focus { outline: 2px solid color-mix(in srgb, var(--acf-accent) 50%, transparent); outline-offset: -1px; }
+.ppanel .ieditor .note { text-align: left; margin: 0; }
+.ppanel .ibrowser button.inew { display: flex; flex: none; align-items: center; gap: 6px; margin: 6px 8px 8px; height: 28px; padding: 0 10px; border: 1px dashed var(--acf-line); border-radius: 6px; background: transparent; color: var(--acf-muted); font-size: 12.5px; cursor: pointer; }
+.ppanel .ibrowser button.inew:hover { color: var(--acf-fg); border-color: var(--acf-muted); }
+.ppanel :is(.inew, .madd) svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; }
+.ppanel .icreate { padding: 16px 18px; }
+.ppanel .icreate h4 { margin-top: 0; }
+.ppanel .icreate .kinds { display: flex; flex-wrap: wrap; gap: 4px; margin: 10px 0; }
+.ppanel .icreate .kinds button[aria-checked=true] { border-color: var(--acf-accent); color: var(--acf-accent); background: color-mix(in srgb, var(--acf-accent) 8%, transparent); }
+.ppanel .icreate .row, .ppanel .mrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.ppanel .icreate .note { text-align: left; }
+.ppanel :is(.icreate, .mrow, .copybox) :is(input, select) { height: 26px; min-width: 0; padding: 0 8px; border: 1px solid var(--acf-line); border-radius: 6px; background: transparent; color: inherit; font: 12.5px var(--acf-mono); }
+.ppanel :is(.icreate, .copybox) input, .ppanel .mrow input { flex: 1 1 110px; }
+.ppanel .medit { padding-top: 4px; border-top: 1px dashed var(--acf-line); }
+.ppanel .medit > .note { text-align: left; margin: 2px 0 4px; }
+.ppanel .medit button.madd { display: inline-flex; align-items: center; gap: 5px; margin: 6px 6px 4px 0; border-style: dashed; color: var(--acf-muted); }
+.ppanel .copybox { display: flex; align-items: center; gap: 10px; margin: 10px 0 4px; padding: 8px 12px; border-radius: 8px; background: var(--acf-soft); font-size: 12.5px; color: var(--acf-muted); }
+.ppanel .copybox > span { margin-right: auto; }
+.ppanel .copybox.open { display: block; }
+.ppanel .copybox.open p { margin: 0 0 6px; text-align: left; }
+.ppanel .eband { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 2px 0 8px; padding: 7px 10px 7px 12px; border-radius: 8px; background: color-mix(in srgb, var(--acf-accent) 9%, transparent); font-size: 12.5px; }
+.ppanel .eband.done { background: var(--acf-soft); }
+.ppanel .eband > .what, .ppanel .eband.done > :first-child { margin-right: auto; }
+.ppanel .eband .oktxt { color: var(--acf-ok); }
+.ppanel .eband .errtxt { color: var(--acf-err); }
+.ppanel .eband .full { order: 9; flex-basis: 100%; }
+.ppanel .eband button.link { order: 10; height: auto; padding: 0; border: 0; color: var(--acf-accent); }
 .ppanel pre { margin: 4px 0 6px; padding: 8px; max-height: 320px; overflow: auto; border-radius: 6px; background: var(--acf-soft); font: 12px/1.4 var(--acf-mono, ui-monospace, monospace); }
 .ppanel code { font: 12px var(--acf-mono, ui-monospace, monospace); }
 
