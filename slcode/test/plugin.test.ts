@@ -414,7 +414,7 @@ async function mountCard(state: unknown, hostImpl: (method: string, ...a: unknow
   const el = fakeEl();
   const ctx = {
     state, card: 'card-1', tabId: 't1', storage: { get: async () => ({}), set: async () => {} },
-    post: async (m: any) => { posts.push(m); order.push(`post:${m?.type}`); }, onMessage: (cb: typeof fromRenderer) => { fromRenderer = cb; order.push('sub'); return () => {}; }, setTitle: async () => {}, setState: async (v: unknown) => { states.push(v); },
+    post: async (m: any) => { posts.push(m); order.push(`post:${m?.type}`); }, onMessage: (cb: typeof fromRenderer) => { fromRenderer = cb; order.push('sub'); return () => {}; }, setTitle: async () => {}, setIcon: async () => {}, setState: async (v: unknown) => { states.push(v); },
     views: { open: async (...a: unknown[]) => { replace.push(['open', ...a]); } },
     commitReplace: async () => { replace.push(['commit']); }, cancelReplace: async () => { replace.push(['cancel']); }, cancelStaged: async () => { replace.push(['cancelStaged']); },
     // 알림 (ticket slcode-notify-presets) — notes 는 상자에 오를 글만, sent 는 동그라미(preset)·clear 까지 모두
