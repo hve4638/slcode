@@ -70,6 +70,8 @@ export type SessionInfo = {
   parent?: { id: string; kind: 'child' | 'fork' | 'pair'; seq?: number };
   /** `slcode team new` 로 띄운 팀원의 관여 옵션 (ticket slcode-team-agent) — meta 에 남는다. 끊으면(cut) 입력 제어·출력 수신·질문 수신이 꺼진다 */
   team?: TeamOptions;
+  /** custom 프로바이더 세션의 프로바이더 id (SessionMeta.provider, ticket slcode-custom-provider) — vendor 는 그 엔진이다. 화면은 벤더 로고 대신 프로바이더 표시를 쓴다 */
+  provider?: string;
   /** 이 세션은 팀원을 만들지 못한다 — 설정의 "새 세션 팀원" 을 끄고 열었거나 noTeam 팀원 */
   noTeam?: boolean;
   /** 리더가 입력을 쥔 팀원이라 화면 입력을 받지 않는다 — 입력 제어가 켜져 있고 끊지 않았고 리더가 소유할(또는 소유자 유예 중일) 때 */

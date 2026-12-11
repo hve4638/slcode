@@ -96,6 +96,11 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .hdr .boot.err { color: var(--acf-err); }
 .acf .hdr .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .acf .hdr .name-row { position: relative; display: flex; align-items: center; max-width: 100%; min-width: 0; }
+.acf .hdr .vmark { flex: none; width: 16px; height: 16px; display: grid; place-items: center; } /* 세션 이름 앞 하네스 아이콘 + 관계 배지 (app.js paintMark) */
+.acf .hdr .vmark[hidden] { display: none; }
+.acf .hdr .vmark svg { width: 16px; height: 16px; overflow: visible; fill: var(--acf-muted); }
+.acf .hdr .vmark svg.claude { fill: #D97757; }
+.acf .hdr .vmark svg .bd { fill: var(--acf-accent); }
 .acf .hdr .title { cursor: text; }
 .acf .hdr .name-row button.ico { width: 22px; height: 22px; flex: none; padding: 0; border: 0; background: transparent; color: var(--acf-muted); border-radius: 6px; display: grid; place-items: center; cursor: pointer; }
 /* 연필은 이름 줄에 올렸을 때만 (사용자 2026-10-07) — 키보드 포커스로도 보인다.

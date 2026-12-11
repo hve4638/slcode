@@ -35,6 +35,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   const title = h('span', { class: 'title' }, DEFAULT_NAME);
   const setTitle = (t) => { title.textContent = t || DEFAULT_NAME; };
   const nameRow = h('div', { class: 'name-row' }, title); // 연필 버튼은 iconBtn 정의 뒤에 붙인다
+  const mark = h('span', { class: 'vmark', hidden: '' }); // 세션 이름 앞 하네스 아이콘 — paintMark
   const pill = h('span', { class: 'pill starting' }, STATE_LABEL.starting);
   // 오른쪽 사이드바는 기본으로 닫혀 있고 헤더 오른쪽 끝 버튼으로 연다. 연 상태는 브라우저에 기억한다 (사용자 2026-10-13).
   // 좁으면(820px 이하) 본문 위에 겹쳐 여는데 이건 기억하지 않는다 — 카드가 다시 로드될 때마다 피드를 덮지 않게. 본문을 누르면 닫힌다
@@ -562,7 +563,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   const center = h('div', { class: 'main' }, feed, below);
   center.addEventListener('pointerdown', () => el.classList.remove('peek'));
   el.append(
-    h('header', { class: 'hdr' }, nameRow, dualLeft, pill, inspWrap, rawReqBtn, bootEl, exportNote, h('span', { class: 'gap' }), dualRight, updBtn, gearBtn, sideBtn),
+    h('header', { class: 'hdr' }, mark, nameRow, dualLeft, pill, inspWrap, rawReqBtn, bootEl, exportNote, h('span', { class: 'gap' }), dualRight, updBtn, gearBtn, sideBtn),
     center,
     side,
     settingsUi.el, prvDlg,
@@ -1071,6 +1072,25 @@ export function mountAgentFront(root, transport, opts = {}) {
     codex: 'M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z',
   };
   const logo = (vendor) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', `lg ${vendor}`); s.innerHTML = `<path${vendor === 'codex' ? ' fill-rule="evenodd"' : ''} d="${LOGOS[vendor] ?? LOGOS.claude}"/>`; return s; };
+  // 머리 줄 하네스 아이콘 (ticket slcode-card-vendor-icon·session-relation-badge, 사용자 2026-12-12) — 세션 이름 앞에 세션 목록과 같은 LOGOS. custom 프로바이더는 벤더 토글과 같은 플러그.
+  // 오른쪽 아래 관계 배지(사용자 후보 4J)는 리더가 띄운 팀원(parent.kind child)만 — 입력 제어가 켜져 있으면 서브에이전트(아래 쐐기), 아니면 팀원(이중 막대). 화면에서 끊은 서브에이전트는
+  // 입력 제어가 꺼져 팀원이 된다. detached 는 parent 가 없고, 복제·짝에는 달지 않는다. 배지 둘레는 mask 로 파낸다 — 웹은 한 문서에 세션 화면이 여러 개라 mask id 를 화면마다 따로.
+  // 카드·탭 아이콘(플러그인 icons/*.svg, views/session.js applyIcon)도 같은 모양·규칙이다 — 바꾸면 같이
+  const BADGE = { sub: 'M14.6 14.5h7.8c1 0 1.5 1.1 1 1.9l-3.9 6.2c-.5.8-1.5.8-2 0l-3.9-6.2c-.5-.8 0-1.9 1-1.9z', team: 'M15.1 14.5h6.8a1.6 1.6 0 0 1 0 3.2h-6.8a1.6 1.6 0 0 1 0-3.2zM15.1 20.3h6.8a1.6 1.6 0 0 1 0 3.2h-6.8a1.6 1.6 0 0 1 0-3.2z' };
+  const REL_NAME = { sub: '서브에이전트', team: '팀원' };
+  const markId = `vm${Math.random().toString(36).slice(2, 10)}`;
+  function paintMark() {
+    const v = info?.vendor;
+    mark.hidden = !v;
+    if (!v) return;
+    const custom = !!info.provider, rel = info.parent?.kind === 'child' ? (info.team?.inputControl ? 'sub' : 'team') : null;
+    const body = custom ? `<path transform="scale(1.5)" d="${VENDOR_ICON.custom}"/>` : `<path${v === 'codex' ? ' fill-rule="evenodd"' : ''} d="${LOGOS[v] ?? LOGOS.claude}"/>`;
+    const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', custom ? 'custom' : v);
+    s.innerHTML = rel ? `<mask id="${markId}"><rect width="24" height="24" fill="#fff"/><path d="${BADGE[rel]}" stroke="#000" stroke-width="3.6" stroke-linejoin="round"/></mask><g mask="url(#${markId})">${body}</g><path class="bd" d="${BADGE[rel]}"/>` : body;
+    mark.replaceChildren(s);
+    const leader = rel && family?.sessions.find((x) => x.id === info.parent.id);
+    mark.title = [custom ? models?.provider?.name ?? info.provider : VENDOR_NAME[v], rel ? `${REL_NAME[rel]} · 리더: ${leader ? famName(leader) : info.parent.id}` : null].filter(Boolean).join(' · ');
+  }
   const icon = (name) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.innerHTML = ICONS[name]; return s; };
   inspBtn.prepend(icon('inspect'));
   const iconBtn = (name, title, onclick) => h('button', { class: 'ico', title, 'aria-label': title, onclick }, icon(name));
@@ -2032,7 +2052,7 @@ export function mountAgentFront(root, transport, opts = {}) {
     let r;
     try { r = await rpc('serve.sessions'); } catch { return; }
     if (JSON.stringify(r) === JSON.stringify(family)) return;
-    family = r; paintFamily(); paintLock();
+    family = r; paintFamily(); paintLock(); paintMark();
     if (refused && r.sessions.some((s) => s.id === refused && s.live)) location.reload(); // 안내를 보던 세션이 다시 켜졌다
   }
   setInterval(() => { if (connected && !document.hidden && !behind()) void loadFamily(); }, 5000);
@@ -2655,7 +2675,7 @@ export function mountAgentFront(root, transport, opts = {}) {
     finally { attaching = false; }
     if (first && r.summary) { more = !!r.more; oldest = r.history[0]?.seq ?? 0; }
     if (first && r.prompts) outlineSeed(r.prompts);
-    info = r.info; setTitle(info.title); syncInspect(); paintLock(); loadKids(); loadBg(); loadFlow();
+    info = r.info; setTitle(info.title); paintMark(); syncInspect(); paintLock(); loadKids(); loadBg(); loadFlow();
     if (r.draft && !input.value) { input.value = r.draft; input.oninput(); } // 다시 로드된 화면 — 쓰던 글을 되살린다 (치던 중이면 그대로)
     replayHistory(r.history, first ? r.summary : null);
     loadInputHistory();
@@ -2670,7 +2690,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   let attaching = false;
   transport.onEvent((m) => {
     if (m.event === 'session.event' && m.params.id === current) { if (!attaching) render(m.params, true); }
-    else if (m.event === 'session.changed' && m.params.id === current) { info = m.params; setTitle(info.title); syncInspect(); renderMode(); renderSide(); paintVendor(); paintLock(); }
+    else if (m.event === 'session.changed' && m.params.id === current) { info = m.params; setTitle(info.title); paintMark(); syncInspect(); renderMode(); renderSide(); paintVendor(); paintLock(); }
     else if (m.event === 'session.children' && m.params.id === current) paintKids(m.params.children);
     else if (m.event === 'session.bg' && m.params.id === current) paintBg(m.params.tasks);
     else if (m.event === 'session.flow' && m.params.id === current) paintFlow(m.params.view);
@@ -2717,7 +2737,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   async function loadModels() {
     // 옛 core(재기동 전) 는 session.models 가 없어 에러가 온다 — 빈 알약을 남기지 말고 숨긴다 (2026-09-27 실측)
     let r; try { r = await rpc('session.models', { id: current }); } catch { modelBtn.style.display = 'none'; return; }
-    models = r; renderModels();
+    models = r; renderModels(); paintMark();
   }
   function renderModels() {
     // 다른 벤더 칸을 보는 중 — 그 벤더의 기억해 둔 목록을 그리고, 고르면 그 벤더로 바꾼다 (showVendor)

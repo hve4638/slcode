@@ -129,7 +129,7 @@ export function mount(el, ctx) {
     takeover: !!st.takeover, from: st.from ?? null, // 핸드오프의 숨긴 새 카드 — 소유권을 가져오고, 붙으면 옛 카드(from)의 자리로 교체를 확정한다
     handoff: null, // 옛 카드 — 숨긴 새 카드를 기다리는 제한 시간
     seen: !!st.seen, // 사이드바가 눌러 연 새 카드 — 붙으면 "봤다" 신호를 한 번 (ticket slcode-sidebar-orca)
-    title: null, state: null, dot: null, conn: null, unsub: null, attached: false, hello: false, lost: false, closing: false,
+    title: null, state: null, dot: null, icon: null, conn: null, unsub: null, attached: false, hello: false, lost: false, closing: false,
     web: null, url: null, frame: null, shown: null, port: null, fwd: new Map(), portSeq: 0,
     nextId: 1, pending: new Map(), starting: null, note: null, error: null,
     fatal: null, early: 0, // 이 시도에서 slcode 가 낸 {fatal}, 살아 있는 것을 보지 못한 채 연달아 끝난 횟수
@@ -179,7 +179,7 @@ export function mount(el, ctx) {
     }
   }
   function onEvent(event, p) {
-    if (event === 'session.changed') { c.state = p.state; c.title = p.title; applyTitle(); dot(); return; }
+    if (event === 'session.changed') { c.state = p.state; c.title = p.title; applyTitle(); applyIcon(p); dot(); return; }
     if (event === 'session.closed') {
       c.state = 'exited'; dot(); countLive();
       // 일부러 끝났다(ENDED — land 한 팀원의 slcode close, 리더가 닫은 팀원, 답하고 닫힌 서브에이전트) — "연결 끊김" 으로 남기지 않고 닫기 요청([D], 사용자가 확인한다).
@@ -220,6 +220,14 @@ export function mount(el, ctx) {
   const alive = setInterval(() => dot(true), ALIVE_MS);
 
   // ---- 카드 표면
+  /** 카드·탭 아이콘 = 세션 벤더 + 관계 배지 (ticket slcode-card-vendor-icon·session-relation-badge, 사용자 2026-12-12). icons/<벤더>[-sub|-team].svg — 배지 규칙은
+   *  대화 화면 머리 줄(web/app.js vendorMark)과 같다: 리더가 띄운 팀원(parent.kind child)만, 입력 제어가 켜져 있으면 서브에이전트, 아니면 팀원.
+   *  custom 프로바이더 세션과 세션 없는 카드(시작 화면·고르기)는 agent. 값이 바뀔 때만 부른다 — 보존 card 의 보관소에 적힌다 */
+  function applyIcon(info) {
+    const rel = info?.parent?.kind === 'child' ? (info.team?.inputControl ? '-sub' : '-team') : '';
+    const icon = !info || info.provider ? 'agent' : `icons/${info.vendor}${rel}.svg`;
+    if (icon !== c.icon) { c.icon = icon; void ctx.setIcon(icon); }
+  }
   function applyTitle() { void ctx.setTitle(c.title || (c.pick && !c.id ? PICK_NAME : c.start ? START_NAME : DEFAULT_NAME)); } // 카드 제목 = 세션 이름, 없으면 SLCode
   /** 무엇을 띄우는가 — 카드 모드 화면(web.files, 주소 없음)이면 'port', 아니면 /svc 주소 */
   const shownKey = () => (c.web ? 'port' : c.url);
@@ -408,7 +416,7 @@ export function mount(el, ctx) {
     detach();
     const saved = ctx.setState({ key: c.key, id: null, start: c.start });
     if (flat.on) { await saved; location.reload(); return {}; }
-    applyTitle(); render(); dot();
+    applyTitle(); applyIcon(null); render(); dot();
     return {};
   }
 
@@ -495,7 +503,7 @@ export function mount(el, ctx) {
     try {
       const r = await request('session.attach', { id: c.id, since: FAR });
       c.state = r.info.state; c.title = r.info.title;
-      applyTitle(); dot();
+      applyTitle(); applyIcon(r.info); dot();
       // 알림 기록은 창마다 메모리에 있다 — 나중에 연 창·새로 고친 창은 요청이 뜬 순간을 놓쳤으므로 붙을 때 기다리는 요청을 다시 알린다 (ticket slcode-attach-pending-approval-dot)
       for (const q of r.pending) ask(q);
       if (c.seen) { c.seen = false; seenNow(); void ctx.setState({ key: c.key, id: c.id }); }
