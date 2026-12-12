@@ -68,7 +68,20 @@ html, body { margin: 0; height: 100%; background: var(--acf-bg); }
 .acf { font: 15px/1.55 var(--acf-sans); color: var(--acf-fg); background: var(--acf-bg); height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); min-height: 320px; }
 .acf.side-open { grid-template-columns: minmax(0, 1fr) 300px; }
 .acf * { box-sizing: border-box; }
-.acf, .acf * { scrollbar-width: thin; scrollbar-color: var(--acf-line) transparent; }
+/* 스크롤 막대 — 15px, 모서리 둥근 직사각형, 양 끝 화살표 (사용자 2026-12-12, ticket pill-list-scrollbar·code-block-cut-off).
+   표준 scrollbar-color 만 주면 Windows Chromium 이 오버레이 막대로 그려 스크롤하기 전에는 코드 블록의 가로 막대가 보이지 않는다.
+   ::-webkit-scrollbar 로 그린 막대는 늘 보인다. Chromium 은 요소에 scrollbar-width·color 가 있으면 이 규칙을 버리므로 표준 속성은 Firefox 에만 준다.
+   scrollbar-width: thin 을 따로 건 작은 영역은 표준 막대 그대로다 */
+.acf ::-webkit-scrollbar { width: 15px; height: 15px; background: transparent; }
+.acf ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--acf-muted) 45%, transparent); border: 3px solid transparent; border-radius: 6px; background-clip: padding-box; } /* 보이는 둥글기 = 6px - 테두리 3px */
+.acf ::-webkit-scrollbar-thumb:hover { background-color: var(--acf-muted); }
+.acf ::-webkit-scrollbar-corner { background: transparent; }
+.acf ::-webkit-scrollbar-button:single-button { display: block; width: 15px; height: 15px; background: no-repeat center / 8px; }
+.acf ::-webkit-scrollbar-button:single-button:vertical:decrement { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'><path d='M4 2L7 6H1z' fill='%238b8d93' fill-opacity='.7'/></svg>"); }
+.acf ::-webkit-scrollbar-button:single-button:vertical:increment { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'><path d='M4 6L1 2h6z' fill='%238b8d93' fill-opacity='.7'/></svg>"); }
+.acf ::-webkit-scrollbar-button:single-button:horizontal:decrement { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'><path d='M2 4l4-3v6z' fill='%238b8d93' fill-opacity='.7'/></svg>"); }
+.acf ::-webkit-scrollbar-button:single-button:horizontal:increment { background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'><path d='M6 4L2 1v6z' fill='%238b8d93' fill-opacity='.7'/></svg>"); }
+@supports not selector(::-webkit-scrollbar) { .acf, .acf * { scrollbar-color: color-mix(in srgb, var(--acf-muted) 45%, transparent) transparent; } }
 .acf button { font: inherit; color: inherit; background: var(--acf-panel); border: 1px solid var(--acf-line); border-radius: 8px; padding: 5px 11px; cursor: pointer; }
 .acf button:hover { background: var(--acf-soft); }
 .acf button.primary { background: var(--acf-accent); border-color: var(--acf-accent); color: var(--acf-on-accent); }
@@ -750,7 +763,9 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .composer .field { position: relative; min-width: 0; }
 .acf .composer .field > textarea { display: block; width: 100%; }
 /* 층은 textarea 크기를 따르기만 한다 — 층이 높이에 끼면 글을 지울 때 fitInput 이 옛 글 높이를 잰다 */
-.acf .composer .input-hl { position: absolute; inset: 0; pointer-events: none; color: transparent; line-height: 1.5; padding: 4px 6px; white-space: pre-wrap; overflow-wrap: break-word; overflow-y: auto; scrollbar-color: transparent transparent; }
+.acf .composer .input-hl { position: absolute; inset: 0; pointer-events: none; color: transparent; line-height: 1.5; padding: 4px 6px; white-space: pre-wrap; overflow-wrap: break-word; overflow-y: auto; }
+.acf .composer .input-hl::-webkit-scrollbar-thumb, .acf .composer .input-hl::-webkit-scrollbar-button:single-button { background: none; } /* 막대 자리는 textarea 와 같은 폭으로 두고 그리지만 않는다 — 폭이 다르면 줄바꿈이 어긋난다 */
+@supports not selector(::-webkit-scrollbar) { .acf .composer .input-hl { scrollbar-color: transparent transparent; } }
 .acf .slash { color: light-dark(#1f6fc4, #a4d7ff); }
 /* 명령이 있을 때는 층이 글 전체를 그린다(app.js paintInputHl) — 두 겹이면 명령 글자가 굵어 보인다 (사용자 2026-12-04). 커서는 textarea 의 것 */
 .acf .composer textarea.hl { color: transparent; caret-color: var(--acf-fg); }
