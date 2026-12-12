@@ -9,6 +9,9 @@
   --acf-line: light-dark(#e2e3e8, #2c2c31); --acf-soft: light-dark(#ececef, #26262b); --acf-accent: light-dark(#2f6fed, #6b9cff); --acf-on-accent: #fff;
   --acf-ok: light-dark(#17834a, #3ec27a); --acf-warn: light-dark(#b45f06, #f0a23a); --acf-err: light-dark(#c93a3a, #ef6b6b); --acf-user: light-dark(#eaecf1, #26262b);
   --acf-shadow: light-dark(rgba(0,0,0,.12), rgba(0,0,0,.4));
+  /* 세그먼트(회색 바탕 줄 안의 칸 묶음)에서 고른 칸. 라이트는 panel 칸을 그림자로 띄우고, 다크는 글자색을 조금 섞어 바탕 줄보다 밝힌 채 그림자를 뺀다.
+     다크 테마는 --acf-panel 이 --acf-soft 보다 어두워 panel+그림자로 칠하면 파인 구멍처럼 보였다 (ticket vendor-toggle-brand-color, 사용자 2026-12-13 다크만 D안) */
+  --acf-pressed: light-dark(var(--acf-panel), color-mix(in srgb, var(--acf-fg) 10%, transparent)); --acf-pressed-shadow: light-dark(var(--acf-shadow), transparent);
 }
 [data-theme="light"], [data-theme$="-light"] { color-scheme: light; }
 [data-theme="dark"], [data-theme$="-dark"] { color-scheme: dark; }
@@ -614,7 +617,7 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .hero-h { font-size: 13px; color: var(--acf-muted); }
 .acf .hero-seg { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; padding: 2px; border-radius: 10px; background: var(--acf-soft); }
 .acf .hero-seg .seg { border: 0; padding: 6px 14px; border-radius: 8px; background: transparent; color: var(--acf-muted); font-size: 13px; cursor: pointer; }
-.acf .hero-seg .seg[aria-pressed=true] { background: var(--acf-panel); color: var(--acf-fg); box-shadow: 0 1px 2px var(--acf-shadow); }
+.acf .hero-seg .seg[aria-pressed=true] { background: var(--acf-pressed); color: var(--acf-fg); box-shadow: 0 1px 2px var(--acf-pressed-shadow); }
 .acf .hero-seg .seg[disabled] { cursor: default; }
 .acf .hero-sum { font-size: 12px; color: var(--acf-fg); min-height: 1.4em; }
 .acf .hero-note { font-size: 11px; color: var(--acf-muted); }
@@ -624,10 +627,13 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .hero-back { font-size: 12px; margin-bottom: 10px; }
 /* 모델 메뉴 맨 위 벤더 토글 — 첫 메시지 뒤엔 지금 벤더만 칠한 채 흐리게 (ticket slcode-vendor-model-picker) */
 .acf .menu.acf-models .vendor { display: flex; gap: 2px; padding: 2px; margin-bottom: 6px; border-radius: 8px; background: var(--acf-soft); }
-.acf .menu.acf-models .vendor .seg { flex: 1 1 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 0; padding: 6px 0; border-radius: 6px; background: transparent; color: var(--acf-muted); font-size: 13px; white-space: nowrap; }
-/* 칸은 단색 아이콘, 지금 칸만 이름을 붙여 넓힌다 (ticket slcode-vendor-picker-tidy) */
+.acf .menu.acf-models .vendor .seg { flex: 1 1 0; display: inline-flex; align-items: center; justify-content: center; border: 0; padding: 6px 0; border-radius: 6px; background: transparent; color: var(--acf-muted); }
+/* 칸은 단색 아이콘만, 네 칸 폭이 같고 고른 칸은 배경으로 구별한다 (ticket vendor-toggle-brand-color) */
 .acf .menu.acf-models .vendor .seg svg { width: 15px; height: 15px; flex: none; fill: currentColor; }
-.acf .menu.acf-models .vendor .seg[aria-pressed=true] { flex-grow: 2.6; background: var(--acf-panel); color: var(--acf-fg); box-shadow: 0 1px 2px var(--acf-shadow); }
+.acf .menu.acf-models .vendor .seg[aria-pressed=true] { background: var(--acf-pressed); color: var(--acf-fg); box-shadow: 0 1px 2px var(--acf-pressed-shadow); }
+/* 고른 칸 아이콘은 세션 목록 LOGOS 와 같은 대표 색. Codex 는 OpenAI 지침(Blossom 에 색을 넣지 않는다), Custom 은 근거가 없어 흰색 그대로 (ticket vendor-toggle-brand-color, 사용자 2026-12-13) */
+.acf .menu.acf-models .vendor .seg[aria-pressed=true].claude { color: #D97757; }
+.acf .menu.acf-models .vendor .seg[aria-pressed=true].antigravity { color: #4f8df5; }
 .acf .menu.acf-models .vendor.locked { opacity: .5; }
 .acf .menu.acf-models .vendor.locked .seg { cursor: default; }
 .acf .menu.acf-models .note { padding: 7px 10px; color: var(--acf-muted); }
@@ -703,7 +709,7 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf dialog.settings .cats { display: inline-flex; gap: 2px; margin-bottom: 10px; padding: 2px; border-radius: 8px; background: var(--acf-soft); }
 .acf dialog.settings button.cat { padding: 3px 14px; border: 0; border-radius: 6px; background: transparent; color: var(--acf-muted); font-size: 13px; }
 .acf dialog.settings button.cat:hover { background: transparent; color: var(--acf-fg); }
-.acf dialog.settings button.cat[aria-pressed=true] { background: var(--acf-panel); color: var(--acf-fg); box-shadow: 0 1px 2px var(--acf-shadow); }
+.acf dialog.settings button.cat[aria-pressed=true] { background: var(--acf-pressed); color: var(--acf-fg); box-shadow: 0 1px 2px var(--acf-pressed-shadow); }
 .acf dialog.settings .themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
 .acf dialog.settings button.theme { display: flex; flex-direction: column; gap: 5px; padding: 5px; border-radius: 10px; background: transparent; }
 .acf dialog.settings button.theme:hover { background: var(--acf-soft); }
@@ -946,7 +952,7 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf dialog.inspect .itabs:empty { display: none; }
 .acf dialog.inspect button.tab { flex: 1; padding: 4px 14px; border: 0; border-radius: 6px; background: transparent; color: var(--acf-muted); font-size: 13px; }
 .acf dialog.inspect button.tab:hover { color: var(--acf-fg); }
-.acf dialog.inspect button.tab[aria-pressed=true] { background: var(--acf-panel); color: var(--acf-fg); box-shadow: 0 1px 2px var(--acf-shadow); }
+.acf dialog.inspect button.tab[aria-pressed=true] { background: var(--acf-pressed); color: var(--acf-fg); box-shadow: 0 1px 2px var(--acf-pressed-shadow); }
 .acf dialog.inspect .ipane { position: relative; flex: 1; min-height: 0; overflow-y: auto; padding: 14px 16px 20px; }
 .acf dialog.inspect .cbarwrap { position: sticky; top: -14px; z-index: 1; margin: -14px -16px 0; padding: 14px 16px 1px; background: var(--acf-panel); border-bottom: 1px solid var(--acf-line); }
 .acf dialog.inspect .dim { color: var(--acf-muted); } .acf dialog.inspect .err { color: var(--acf-err); }
@@ -1051,7 +1057,7 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf dialog.inspect .dseg { margin-left: auto; display: flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--acf-soft); }
 .acf dialog.inspect .dseg button { padding: 3px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--acf-muted); font-size: 12px; }
 .acf dialog.inspect .dseg button:hover { color: var(--acf-fg); }
-.acf dialog.inspect .dseg button[aria-pressed=true] { background: var(--acf-panel); color: var(--acf-fg); box-shadow: 0 1px 2px var(--acf-shadow); }
+.acf dialog.inspect .dseg button[aria-pressed=true] { background: var(--acf-pressed); color: var(--acf-fg); box-shadow: 0 1px 2px var(--acf-pressed-shadow); }
 .acf dialog.inspect .tsum { margin: 0 4px 10px; }
 .acf dialog.inspect .dhead b { font-size: 15px; }
 /* 대화 — 한 줄기 (사용자 2026-11-30 갈아엎기, GPT 검토 안 1). 역할이 바뀌는 자리의 작은 표식, 내용 상자, 도구 호출·결과를 한 상자에 */
@@ -1173,7 +1179,7 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .act-dlg .views { display: inline-flex; padding: 2px; border: 1px solid var(--acf-line); border-radius: 999px; background: var(--acf-soft); }
 .acf .act-dlg .views button { font: 13px var(--acf-sans); color: var(--acf-muted); background: none; border: 0; padding: 3px 14px; border-radius: 999px; cursor: pointer; }
 .acf .act-dlg .views button:hover:not(.on) { color: var(--acf-fg); }
-.acf .act-dlg .views button.on { background: var(--acf-panel); color: var(--acf-fg); font-weight: 600; box-shadow: 0 1px 2px var(--acf-shadow); cursor: default; }
+.acf .act-dlg .views button.on { background: var(--acf-pressed); color: var(--acf-fg); box-shadow: 0 1px 2px var(--acf-pressed-shadow); font-weight: 600; cursor: default; }
 .acf dialog.act-dlg > .body { height: min(560px, calc(100dvh - 120px)); padding-top: 14px; display: flex; flex-direction: column; overflow: hidden; }
 .acf .act-dlg > .body > div { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 14px; }
 .acf .act-dlg .k { font-size: 12px; color: var(--acf-muted); }
@@ -2133,7 +2139,7 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .prpanel.prv .note.err { color: var(--acf-err); }
 .prpanel.prv .seg { display: inline-flex; flex-shrink: 0; gap: 2px; padding: 2px; border-radius: 7px; background: var(--acf-soft); }
 .prpanel.prv .seg button { height: 24px; padding: 0 10px; border: 0; border-radius: 5px; background: transparent; color: var(--acf-muted); font-size: 12px; }
-.prpanel.prv .seg button[aria-pressed=true] { background: var(--acf-bg); color: var(--acf-fg); box-shadow: 0 1px 2px var(--acf-shadow); cursor: default; }
+.prpanel.prv .seg button[aria-pressed=true] { background: var(--acf-pressed); color: var(--acf-fg); box-shadow: 0 1px 2px var(--acf-pressed-shadow); cursor: default; }
 .prpanel.prv .seg button:disabled:not([aria-pressed=true]) { opacity: .4; cursor: not-allowed; }
 .prpanel.prv .row.kv { gap: 8px; }
 .prpanel.prv .add { margin-top: 4px; }
@@ -2384,7 +2390,7 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 :is(.acf .skillpop, .ppanel) .sk-tabs { flex: none; display: flex; align-items: center; gap: 2px; margin-left: auto; padding: 2px; border-radius: 7px; background: var(--acf-soft); } /* 세그먼트 — 회색 홈 안에 고른 칸만 떠 있다 (사용자 2026-12-09) */
 :is(.acf .skillpop, .ppanel) .sk-tab { border: 0; cursor: pointer; font-family: inherit; background: transparent; border-radius: 5px; padding: 1px 8px; font-size: 12px; line-height: 18px; color: var(--acf-muted); }
 :is(.acf .skillpop, .ppanel) .sk-tab:hover { background: transparent; color: var(--acf-fg); }
-:is(.acf .skillpop, .ppanel) .sk-tab[aria-pressed=true] { background: var(--acf-panel); color: var(--acf-fg); font-weight: 600; box-shadow: 0 1px 2px rgb(0 0 0 / .3); }
+:is(.acf .skillpop, .ppanel) .sk-tab[aria-pressed=true] { background: var(--acf-pressed); color: var(--acf-fg); box-shadow: 0 1px 2px var(--acf-pressed-shadow); font-weight: 600; }
 :is(.acf, .ppanel) .menu.sk-langs { min-width: 80px; }
 .acf .skillpop .sk-body { border-top: 1px solid var(--acf-line); padding-top: 8px; overflow-y: auto; min-height: 0; flex: 1; word-break: break-word; }
 :is(.acf .skillpop, .ppanel) .sk-body > :first-child { margin-top: 0; }
