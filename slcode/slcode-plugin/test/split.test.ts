@@ -25,7 +25,7 @@ const cli = (args: string[], env: NodeJS.ProcessEnv = {}) => spawnSync(process.e
 test('단독 명령: add·list·remove 를 --dir 또는 $SLCODE_DIR 의 상태 폴더에, 틀린 인자는 usage 로 2', () => {
   const dir = tmp('state');
   const src = plugin('solo');
-  const add = cli(['add', src, '--dir', dir]);
+  const add = cli(['add', src, '--dir', dir, '--json']);
   assert.equal(add.status, 0, add.stderr);
   assert.equal(JSON.parse(add.stdout).name, 'solo');
   const list = cli(['list', '--json'], { SLCODE_DIR: dir });

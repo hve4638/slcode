@@ -91,7 +91,7 @@ test('CLI: plugin remove 는 의존이 있으면 거절하고 --cascade 로 함�
   assert.notEqual(no.code, 0);
   assert.match(no.stderr, /orchestration depend on superlite: remove them first or use --cascade/);
   assert.equal(listPlugins(dir).length, 1, '거절이면 그대로');
-  const yes = await run(['remove', 'superlite', '--cascade']);
+  const yes = await run(['remove', 'superlite', '--cascade', '--json']);
   assert.equal(yes.code, 0, yes.stderr);
   assert.deepEqual(JSON.parse(yes.stdout), { name: 'superlite', removed: true, addons: ['orchestration'] });
   assert.equal(listPlugins(dir).length, 0);

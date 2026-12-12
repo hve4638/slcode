@@ -288,7 +288,7 @@ export async function pluginMethod(dir: string, method: (typeof PLUGIN_METHODS)[
       const name = named('plugins.inspect {name: <installed name | absolute folder>}');
       let target = name;
       try { target = editRoot(name, dir); } catch {}
-      return JSON.parse((await pluginCli(dir, ['inspect', target, '--json'])).out);
+      return JSON.parse((await pluginCli(dir, ['inspect', target])).out);
     }
     case 'plugins.set': {
       if (typeof p.name !== 'string' || !Array.isArray(p.set) || !p.set.length || !p.set.every((a) => typeof a === 'string')) throw new CoreError(ERR.badRequest, 'plugins.set {name, set: ["<part>=on|off" | "<option>=<value>", ...]}');
@@ -346,10 +346,10 @@ export async function pluginMethod(dir: string, method: (typeof PLUGIN_METHODS)[
     }
   }
 }
-/** `slcode plugin <args>` 를 그 상태 폴더로 — out 은 stdout(JSON), err 는 stderr 의 [slcode] 경고 줄. 실패면 그 error: 줄로 던진다 */
+/** `slcode plugin <args> --json` 을 그 상태 폴더로 — out 은 stdout(JSON, CLI 의 기본은 사람이 읽는 글), err 는 stderr 의 [slcode] 경고 줄. 실패면 그 error: 줄로 던진다 */
 function pluginCli(dir: string, args: string[]): Promise<{ out: string; err: string[] }> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [path.join(PKG, 'dist', 'cli.js'), 'plugin', ...args, '--dir', dir], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const child = spawn(process.execPath, [path.join(PKG, 'dist', 'cli.js'), 'plugin', ...args, '--json', '--dir', dir], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     let out = '', err = '';
     child.stdout.setEncoding('utf8').on('data', (d) => (out += d));
     child.stderr.setEncoding('utf8').on('data', (d) => (err += d));

@@ -347,7 +347,7 @@ test('화면 요청(profile.*): 웹 api·카드 start-call 이 CLI 와 같은 �
   const un = await run(dir, ['profile', 'set', 'x', '--unset', 'core', '--json']);
   assert.equal(un.code, 0, un.stderr);
   assert.deepEqual(JSON.parse(un.stdout).profile.plugins, {});
-  assert.deepEqual(JSON.parse((await run(dir, ['profile', 'rename', 'x', 'y'])).stdout), { from: 'x', to: 'y' });
+  assert.deepEqual(JSON.parse((await run(dir, ['profile', 'rename', 'x', 'y', '--json'])).stdout), { from: 'x', to: 'y' });
   assert.equal((await run(dir, ['profile', 'rename', 'y'])).code, 2);
   const viaCard = JSON.parse((await run(dir, ['start-call', 'profile.list'])).stdout);
   assert.deepEqual(viaCard.profiles.map((r: any) => r.name), ['default', 'bare', 'y']);

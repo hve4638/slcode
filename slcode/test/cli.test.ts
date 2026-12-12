@@ -42,6 +42,9 @@ test('--help 는 도움말(종료 0); 모르는 동사·없는 폴더·옛 동�
   const dir = tmp('slcode-cli-');
   const h = await run(dir, ['--help']);
   assert.equal(h.code, 0); assert.match(h.stdout, /^usage: slcode \[옵션\] \| slcode <동사>/); assert.match(h.stdout, /respond <s> <req> allow\|deny/);
+  // 셸 파이프로 받아도 끝까지 — execFile 의 소켓 쌍과 달리 파이프에서는 바로 exit 하면 8KB 에서 잘렸다 (agent-toolkit-verify 9번)
+  const piped = await new Promise<string>((r) => execFile('sh', ['-c', '"$0" --import "$1" "$2" --help | cat', process.execPath, TSX, CLI], { env: { ...process.env, SLCODE_DIR: dir } }, (_e, out) => r(out)));
+  assert.equal(piped, h.stdout); assert.match(piped, /profile list/);
   assert.equal((await run(dir, ['bogus'])).code, 2);
   assert.equal((await run(dir, ['send', 'x', 'hi'])).code, 2, '옛 동사에 폴백 별칭 없음');
   assert.equal((await run(dir, ['shutdown'])).code, 2);

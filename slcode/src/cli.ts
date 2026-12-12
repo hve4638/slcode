@@ -169,7 +169,7 @@ flow 절차 (세션 안의 에이전트가 친다 — Claude·Antigravity 세션
 * flow var <식>                  flow 변수(FLOW.yaml 의 vars)를 넣거나 읽고 값만 출력한다. 변수는 <flow>:<이름>, 수, "글"(큰따옴표)을 + 로 잇는다(수는 - 도).
                                  <flow>:<이름>=<식> 은 넣고 그 값을 출력한다. 예: flow var leader:count=leader:count+1 · flow var 'leader:parent="claude:이름"'
 * flow inspect [<flow>]          진행 중인 그 flow(빼면 맨 위)의 변수 — 이름·타입·값
-플러그인 (Claude·Codex 세션에 싣는다. 바꾼 설정은 새 세션부터, 떠 있는 세션은 사이드바의 다시 싣기로 — Codex 는 skill 만)
+플러그인 (Claude·Codex 세션에 싣는다. 바꾼 설정은 새 세션부터, 떠 있는 세션은 사이드바의 다시 싣기로 — Codex 는 skill 만. 결과는 글로, --json 이면 JSON)
   plugin new <folder>            빈 플러그인(slcode-plugin.json 과 part main)을 만들고 설치한다. 이름은 폴더 이름
   plugin add <folder|github url> [--strict]
                                  slcode-plugin.json(애드온은 slcode-addon.json)이 있는 원본 폴더를 설치한다. 같은 내용이면 아무것도 하지 않는다
@@ -191,7 +191,7 @@ flow 절차 (세션 안의 에이전트가 친다 — Claude·Antigravity 세션
                                  codex 는 restricted: bin/ PATH·env·raw/ 가 빠지고, 지시문·훅은 codex 의 훅 검토(Trust all)를 거쳐야 돈다 — 리빌드할 때마다
   hook <claude|codex> <plugin folder> <event>
                                  export 한 플러그인의 js/ts 훅을 한 번 돌린다 (훅 입력 JSON 은 stdin, 출력은 하네스 훅 JSON) — hooks.json 이 부르는 것
-세션 시작 프로필 (new --profile 로 고른다. 바꾼 프로필은 그 프로필로 띄우는 다음 기동부터. Codex 세션은 따르지 않는다)
+세션 시작 프로필 (new --profile 로 고른다. 바꾼 프로필은 그 프로필로 띄우는 다음 기동부터. Codex 세션은 따르지 않는다. 결과는 글로, --json 이면 JSON)
   기본 제공: default (slcode 추천 — 전부 싣고 slcode 와 겹치는 Claude 도구 Agent·Workflow·ListAgents·SendMessage·EnterWorktree·ExitWorktree 를 뺀다), bare (slcode 요소 없음 — 플러그인·slcode 지시문·도구·프롬프트 고정을 빼고 Claude 는 설정 그대로). 고칠 수 없다
   profile add <name> [--from P] [<key>=<value> ...]
                                  새 프로필 — P(생략 시 default)의 값으로 시작하고 profile set 과 같은 값을 얹는다
@@ -302,7 +302,8 @@ if (provider) {
 if (flags.mode !== undefined && !(PERMISSION_MODES as readonly string[]).includes(flags.mode)) usage(`unknown mode '${flags.mode}' (${PERMISSION_MODES.join('|')})`);
 if (bare && positionals.length) usage(`동사 없는 slcode 는 옵션만 받는다: ${positionals.join(' ')} — 새 세션은 slcode new <folder>`);
 const [cmd, ...rest] = bare ? ['start'] : positionals;
-if (!cmd || flags.help) { console.log(HELP); process.exit(0); }
+// 파이프로 받으면 stdout 쓰기가 비동기라 바로 exit 하면 앞 8KB 만 나간다 — 다 쓴 뒤 끝낸다. | head 처럼 먼저 닫히면(EPIPE) 조용히 끝낸다
+if (!cmd || flags.help) { process.stdout.on('error', () => process.exit(0)); await new Promise((r) => process.stdout.write(HELP + '\n', r)); process.exit(0); }
 const print = (o: unknown) => console.log(JSON.stringify(o, null, 2));
 
 const err = (msg: string) => { if (!msg.startsWith('warning:')) lastError = msg; console.error(`[slcode] ${msg}`); };
@@ -1241,10 +1242,10 @@ try {
     case 'profile': {
       const [sub, ...args] = rest;
       const { addProfile, listProfiles, removeProfile, renameProfile, setProfile } = await import('./profiles.js');
-      if (sub === 'add') { if (args.length < 1) usage('profile add <name> [--from <profile>] [<key>=<value> ...]'); print(await addProfile(args[0], flags.from, P.dir, args.slice(1))); break; }
-      if (sub === 'remove') { if (args.length !== 1) usage('profile remove <name>'); print(await removeProfile(args[0], P.dir)); break; }
+      if (sub === 'add') { if (args.length < 1) usage('profile add <name> [--from <profile>] [<key>=<value> ...]'); const r = await addProfile(args[0], flags.from, P.dir, args.slice(1)); if (flags.json) print(r); else console.log(`${r.name} 프로필을 만들었습니다 (${r.from} 에서 시작)\n${describeProfile(r.name, listProfiles(P.dir).find((x) => x.name === r.name)!.profile)}`); break; }
+      if (sub === 'remove') { if (args.length !== 1) usage('profile remove <name>'); const r = await removeProfile(args[0], P.dir); if (flags.json) print(r); else console.log(r.removed ? `${r.name} 프로필을 지웠습니다` : `${r.name} 프로필은 없습니다`); break; }
       if (sub === 'set') { const unset = flags.unset ?? []; if (args.length < 1 || (args.length < 2 && !unset.length)) usage('profile set <name> [--unset <key> ...] <key>=<value> ...'); const r = await setProfile(args[0], args.slice(1), P.dir, unset); if (flags.json) print(r); else console.log(describeProfile(r.name, r.profile)); break; }
-      if (sub === 'rename') { if (args.length !== 2) usage('profile rename <old> <new>'); print(await renameProfile(args[0], args[1], P.dir)); break; }
+      if (sub === 'rename') { if (args.length !== 2) usage('profile rename <old> <new>'); const r = await renameProfile(args[0], args[1], P.dir); if (flags.json) print(r); else console.log(`${r.from} 프로필의 이름을 ${r.to} 로 바꿨습니다`); break; }
       if (sub !== 'list') usage('profile add|remove|set|rename|list');
       const rows = listProfiles(P.dir);
       if (flags.json) { print(rows); break; }

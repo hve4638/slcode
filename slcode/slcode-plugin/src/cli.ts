@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // slcode-plugin 명령 (ticket slcode-plugin-split) — `slcode-plugin <add|update|remove|set|list|export|hook> …`. `slcode plugin …` 도 같은 함수(pluginCommand)를 부른다.
-// 쓰는 쪽(superlite-for-agents)은 자기 폴더에 넣어 간 사본을 자기 node 로 부른다: `<node> <사본>/dist/cli.js add <폴더>`. 결과는 stdout JSON(list·export 는 --json 일 때).
+// 쓰는 쪽(superlite-for-agents)은 자기 폴더에 넣어 간 사본을 자기 node 로 부른다: `<node> <사본>/dist/cli.js add <폴더>`. 결과는 stdout 에 사람이 읽는 글, --json 이면 JSON.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { addPlugin, agentPaths, exportPlugin, listPlugins, orphanAddons, refreshLauncher, removePlugin, scriptWarnings, setPlugin, updatePlugin } from './agentPlugins.js';
+import { addPlugin, agentPaths, type AddResult, exportPlugin, listPlugins, orphanAddons, refreshLauncher, removePlugin, scriptWarnings, setPlugin, updatePlugin } from './agentPlugins.js';
 import { defaultStateDir } from './paths.js';
+import type { ExportResult } from './agentExport.js';
 import { inspectPlugin, inspectText, type InspectOptions } from './agentInspect.js';
 import { newPlugin } from './agentEdit.js';
 import { PLUGIN_VERSION } from './launcher.js';
@@ -22,6 +23,8 @@ export async function pluginCommand(sub: string | undefined, args: string[], fla
     if (lines.length) err(`${name}: js/ts hooks\n${lines.join('\n')}`);
   };
   try { refreshLauncher(agentPaths(dir)); } catch {} // 이 사본의 node 로 훅 런처를 맞춘다 (launcher.ts)
+  /** 결과 — 기본은 사람이 읽는 글, --json 이면 객체 그대로 (export·list·inspect 와 같은 규칙, ticket agent-toolkit-adopt) */
+  const show = (r: unknown, text: string) => { if (flags.json) print(r); else console.log(text); };
   if (sub === 'add' || sub === 'update') { // update 는 기록된 출처에서 다시 (ticket slcode-plugin-manager-add)
     if (args.length !== 1) usage(sub === 'add' ? 'plugin add <folder|github url> [--strict]' : 'plugin update <name> [--strict]');
     // --strict: 설치할 폴더를 먼저 검사해 오류가 하나라도 있으면 설치하지 않는다 — 플러그인 창의 설치·업데이트 (ticket plugin-editor, 사용자 2026-12-12)
@@ -30,14 +33,14 @@ export async function pluginCommand(sub: string | undefined, args: string[], fla
       if (errors.length) throw new Error(`not installed: ${errors.length} error(s) — ${errors.map((p) => `${p.file ?? '-'}: ${p.message}`).join('; ')}`);
     } : undefined;
     const r = sub === 'add' ? await addPlugin(args[0], dir, process.env, undefined, check) : await updatePlugin(args[0], dir, process.env, check);
-    print(r); if (r.build) await scriptReport(r.base ?? r.name, r.build); return;
+    show(r, addText(r, sub)); if (r.build) await scriptReport(r.base ?? r.name, r.build); return;
   }
   if (sub === 'new') { // 빈 템플릿을 만들고 설치까지 (ticket plugin-editor)
     if (args.length !== 1) usage('plugin new <folder>');
-    print(await newPlugin(args[0], dir)); return;
+    const r = await newPlugin(args[0], dir); show(r, addText(r, 'new')); return;
   }
-  if (sub === 'remove') { if (args.length !== 1) usage('plugin remove <name> [--cascade]'); print(await removePlugin(args[0], dir, process.env, !!flags.cascade)); return; }
-  if (sub === 'set') { if (args.length < 2) usage('plugin set <name> <part>=on|off <option>=<value> ...'); const r = await setPlugin(args[0], args.slice(1), dir); print(r); await scriptReport(r.name, r.build); return; }
+  if (sub === 'remove') { if (args.length !== 1) usage('plugin remove <name> [--cascade]'); const r = await removePlugin(args[0], dir, process.env, !!flags.cascade); show(r, [r.removed ? `${r.name} 를 지웠습니다` : `${r.name} 는 설치되어 있지 않습니다`, ...(r.addons?.length ? [`  함께 지운 애드온: ${r.addons.join(', ')}`] : []), ...exportLines(r.exports, '해제')].join('\n')); return; }
+  if (sub === 'set') { if (args.length < 2) usage('plugin set <name> <part>=on|off <option>=<value> ...'); const r = await setPlugin(args[0], args.slice(1), dir); show(r, [`${r.name} 설정을 바꿨습니다 (빌드 ${r.build})`, ...exportLines(r.exports, '갱신')].join('\n')); await scriptReport(r.name, r.build); return; }
   if (sub === 'export') {
     if (args.length !== 1 || !flags.to?.length) usage('plugin export <name> --to claude|codex ... [--remove]');
     const rs = await exportPlugin(args[0], flags.to!, !!flags.remove, dir);
@@ -89,6 +92,16 @@ export async function pluginCommand(sub: string | undefined, args: string[], fla
   for (const a of orphans) console.log(`${a.name} ${a.version}  addon of ${a.base}, which is not installed (not loaded)`);
 }
 
+/** add·update·new 의 글 — 바뀐 것, 하네스별 빠지는 것, 뺀 애드온, 다시 이은 export */
+function addText(r: AddResult, sub: string): string {
+  const who = r.base ? `${r.name} ${r.version} (${r.base} 의 애드온)` : `${r.name} ${r.version}`;
+  const head = !r.changed ? `${who}: 바뀐 것이 없습니다` : `${who} 를 ${sub === 'new' ? '만들고 설치했습니다' : sub === 'update' ? '업데이트했습니다' : '설치했습니다'}${r.build ? ` (빌드 ${r.build})` : ''}`;
+  const lost = Object.entries(r.lost).filter(([, l]) => l.length).map(([h, l]) => `  ${h} 에서 빠지는 것: ${l.join('; ')}`);
+  return [head, ...lost, ...(r.leftOut ?? []).map((x) => `  ${x}`), ...exportLines(r.exports, '갱신')].join('\n');
+}
+/** 설치·설정·지우기에 따라 다시 잇거나 푼 export */
+const exportLines = (rs: ExportResult[] | undefined, verb: string) => (rs?.length ? [`  export ${verb}: ${rs.map((x) => x.harness).join(', ')}`, ...rs.flatMap((x) => x.notes.filter((n) => n !== 'not exported').map((n) => `  참고: ${n}`))] : []);
+
 const HELP = `slcode-plugin ${PLUGIN_VERSION} — slcode 플러그인을 설치하고 터미널의 claude·codex 에 export 한다
   new <folder>                   빈 플러그인(slcode-plugin.json 과 part main)을 만들고 설치한다. 이름은 폴더 이름
   add <folder|github url> [--strict]
@@ -106,7 +119,7 @@ const HELP = `slcode-plugin ${PLUGIN_VERSION} — slcode 플러그인을 설치�
                                  터미널에서 직접 띄우는 claude·codex 에 기본 설정의 빌드를 등록한다(마켓플레이스 slcode). 바꾼 설정·새 판은 다시 export 하지 않아도 반영된다
   hook <claude|codex> <plugin folder> <event>
                                  export 한 플러그인의 js/ts 훅을 한 번 돌린다 (훅 입력 JSON 은 stdin) — 훅 명령이 부르는 것
-상태 폴더: --dir D, 없으면 $SLCODE_DIR, 없으면 ~/.local/state/slcode (slcode 와 같은 폴더). --version [--json]`;
+결과는 글로, --json 이면 JSON. 상태 폴더: --dir D, 없으면 $SLCODE_DIR, 없으면 ~/.local/state/slcode (slcode 와 같은 폴더). --version [--json]`;
 
 /** 단독 진입 — argv 는 node·스크립트 뒤 */
 export async function main(argv: string[]): Promise<number> {
