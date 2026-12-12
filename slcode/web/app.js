@@ -233,7 +233,7 @@ export function mountAgentFront(root, transport, opts = {}) {
       .finally(async () => { switching = null; await loadModels(); paintVendor(); });
   }
   // 시작 프로필 — 첫 메시지 전에 채팅창 가운데에서 고른다 (ticket slcode-session-profile, 사용자 2026-10-30). session.setProfile 은 setVendor 처럼 같은 세션 id 로
-  // core 를 그 프로필로 다시 띄운다. 첫 메시지 뒤엔 가운데 고르기를 감추고 세션 구성 창의 세션 탭에서 고른다 — 턴이 끝난 뒤 같은 대화로 다시 뜬다
+  // core 를 그 프로필로 다시 띄운다. 첫 메시지 뒤엔 가운데 고르기를 감추고 사이드바의 프로필 줄(ticket chat-profile-switch)이나 세션 구성 창의 세션 탭에서 고른다 — 턴이 끝난 뒤 같은 대화로 다시 뜬다
   // (ticket slcode-profile-builtin-revamp, 사용자 결정 2026-12-04). 옛 core(session.profiles 없음)면 보이지 않는다
   let profilesNow = null, profWant = null, profSending = false, backing = false; // profWant: 누른 뒤 아직 core 가 받지 않은 프로필
   async function loadProfiles() {
@@ -253,7 +253,25 @@ export function mountAgentFront(root, transport, opts = {}) {
       ...(profiles ? [h('div', { class: 'hero-h' }, '프로필'),
       h('div', { class: 'hero-seg' }, ...profiles.profiles.map((p) => h('button', { class: 'seg', 'aria-pressed': String(p.name === cur), title: p.summary, onclick: () => switchProfile(p.name) }, p.name))),
       h('div', { class: 'hero-sum' }, profiles.profiles.find((p) => p.name === cur)?.summary ?? ''),
-      h('div', { class: 'hero-note' }, profWant && profWant !== profiles.current ? '첫 메시지를 보낼 때 이 프로필로 띄웁니다' : '첫 메시지 뒤에는 세션 구성 창에서 바꿉니다')] : []));
+      h('div', { class: 'hero-note' }, profWant && profWant !== profiles.current ? '첫 메시지를 보낼 때 이 프로필로 띄웁니다' : '첫 메시지 뒤에는 사이드바의 프로필 줄에서 바꿉니다')] : []));
+  }
+  // 채팅 중 프로필 바꾸기 (ticket chat-profile-switch, 사용자 2026-12-12 '임시로 사이드바') — 사이드바의 '프로필' 줄을 누르면 그 아래에 고르기 메뉴.
+  // 첫 메시지 뒤면 턴이 끝난 뒤 같은 대화로 다시 뜨고 프롬프트 캐시가 버려진다. 메뉴는 사이드바 밖에 둔다 — renderSide 가 사이드바를 다시 그리면 열린 popover 가 닫힌다
+  const profMenu = h('div', { class: 'menu acf-prof', popover: '' });
+  let profRow = null; // 메뉴를 붙일 사이드바 줄 — renderSide 마다 새로 만든다
+  profMenu.ontoggle = () => {
+    if (!profMenu.matches(':popover-open') || !profRow) return;
+    const r = profRow.getBoundingClientRect();
+    profMenu.style.top = `${r.bottom + 4}px`; profMenu.style.bottom = 'auto';
+    profMenu.style.left = `${Math.max(8, Math.min(r.left, innerWidth - profMenu.offsetWidth - 8))}px`;
+  };
+  function paintProfMenu() {
+    if (!profilesNow) return;
+    const cur = profWant ?? profilesNow.current;
+    profMenu.replaceChildren(
+      ...profilesNow.profiles.map((p) => h('button', { class: 'item', 'aria-checked': String(p.name === cur), onclick: () => { profMenu.hidePopover(); switchProfile(p.name); } },
+        h('span', { class: 'pn' }, h('span', {}, p.name), p.summary ? h('span', { class: 's' }, p.summary) : null))),
+      h('div', { class: 'note' }, turned ? '바꾸면 지금 턴이 끝난 뒤 같은 대화로 다시 뜹니다. 프롬프트 캐시는 버려집니다' : '첫 메시지를 보낼 때 고른 프로필로 띄웁니다'));
   }
   // 시작 화면으로 — 이 빈 세션은 닫고 지운다. 카드는 플러그인이 같은 카드에 시작 화면을 다시 그리고, 웹은 진입 프로세스가 같은 주소에 시작 화면을 다시 연다
   async function backToStart() {
@@ -566,7 +584,7 @@ export function mountAgentFront(root, transport, opts = {}) {
     h('header', { class: 'hdr' }, mark, nameRow, dualLeft, pill, inspWrap, rawReqBtn, bootEl, exportNote, h('span', { class: 'gap' }), dualRight, updBtn, gearBtn, sideBtn),
     center,
     side,
-    settingsUi.el, prvDlg,
+    settingsUi.el, prvDlg, profMenu,
   );
   root.append(el);
 
@@ -2404,11 +2422,15 @@ export function mountAgentFront(root, transport, opts = {}) {
     // 할 일이 있을 때만 — 누르면 그 자리로(승인 카드) 또는 창의 그 항목으로
     const go = (cls, ico, text, onclick) => h('button', { class: `row go ${cls}`, onclick }, icon(ico), h('span', { class: 'v' }, text));
     const vendor = info?.vendor ?? ready?.vendor;
-    // 지금 프로필 (ticket profile-start-friction, 사용자 2026-12-09) — default 도 늘 보이고 누르면 세션 구성 창의 세션 탭(프로필 바꾸기 자리). 첫 메시지 전에 고른 것은 고른 이름.
+    // 지금 프로필 (ticket profile-start-friction, 사용자 2026-12-09) — default 도 늘 보이고 누르면 프로필 고르기 메뉴(ticket chat-profile-switch), 바꿀 수 없으면 세션 구성 창의 세션 탭. 첫 메시지 전에 고른 것은 고른 이름.
     // 올리면 요약 줄과 실린 에이전트 플러그인. 프로필을 따르지 않는 Antigravity 는 뺀다
     const profile = vendor === 'antigravity' ? null : profWant ?? profilesNow?.current ?? plugs?.profile;
     const profTip = profile && [profilesNow?.profiles.find((p) => p.name === profile)?.summary, profWant && profWant !== profilesNow?.current ? '첫 메시지를 보낼 때 적용합니다' : null,
-      `실린 플러그인: ${(plugs?.plugins ?? []).filter((p) => p.current != null).map((p) => `${p.name} ${p.version}`).join(', ') || '없음'}`, '누르면 세션 구성'].filter(Boolean).join('\n');
+      `실린 플러그인: ${(plugs?.plugins ?? []).filter((p) => p.current != null).map((p) => `${p.name} ${p.version}`).join(', ') || '없음'}`, profilesNow && !info?.locked ? '누르면 프로필 바꾸기' : '누르면 세션 구성'].filter(Boolean).join('\n');
+    // 바꿀 수 있으면(입력 제어 중인 팀원이 아니고 session.profiles 를 받았으면) 고르기 메뉴, 아니면 전처럼 세션 구성 창의 세션 탭
+    const canSwitch = !!profilesNow && !info?.locked;
+    profRow = profile ? h('button', { class: 'row go', title: profTip, onclick: () => { if (canSwitch) { paintProfMenu(); profMenu.togglePopover(); } else pv.open('session'); } }, icon('layers'), h('span', { class: 'v' }, `프로필 ${profile}`)) : null;
+    if (profMenu.matches(':popover-open')) { if (profRow && canSwitch) paintProfMenu(); else profMenu.hidePopover(); }
     const failed = mcpList().filter((m) => m.status === 'failed');
     const pend = [...cards.entries()].filter(([, c]) => !c.classList.contains('resolved'));
     const cur = sysp?.current, newer = cur && sysp.latest != null && sysp.latest > cur.version;
@@ -2418,7 +2440,7 @@ export function mountAgentFront(root, transport, opts = {}) {
         row(icon('cpu'), h('span', { class: 'v' }, modelName || ready?.model || '—')),
         idRow(icon('hash'), current, '세션 id'),
         idRow(logo(vendor ?? 'claude'), info?.vendorSessionId ?? ready?.vendorSessionId, vendor === 'codex' ? 'Codex thread id' : vendor === 'antigravity' ? 'Antigravity 대화 id' : 'Claude Code 세션 id'),
-        profile ? h('button', { class: 'row go', title: profTip, onclick: () => pv.open('session') }, icon('layers'), h('span', { class: 'v' }, `프로필 ${profile}`)) : null,
+        profRow,
         ...pend.map(([, c]) => go('warn', 'hand', `승인 대기 · ${c._mark.querySelector('.kind').textContent} · ${c._mark.querySelector('.what').textContent}`, () => showDock(c))),
         failed.length ? go('err', 'triangleAlert', `MCP ${failed.map((m) => m.name).join(', ')} 실패`, () => pv.open('tool', `t${failed[0].name}`)) : null,
         cur && sysp.failed ? go('err', 'triangleAlert', `system prompt ${cur.name} 적용 못 함`, () => pv.open('prompt', 'sp')) : null,
