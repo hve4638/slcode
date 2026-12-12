@@ -75,7 +75,7 @@ nodes:
     run: |
       if [ -n "$ARG_dir" ] && [ -n "$ARG_wt" ]; then echo "give dir or wt, not both: a wt teammate works in a new worktree of this checkout" >&2; exit 1; fi
       if [ -n "$ARG_dir" ]; then mkdir -p "$ARG_dir" || exit 1; fi
-      slcode orchestrate new worker ${ARG_dir:+--cwd "$ARG_dir"} ${ARG_wt:+--worktree} -n "$ARG_name" -- "$ARG_instructions"
+      slcode orchestrate new worker -t ${ARG_dir:+--cwd "$ARG_dir"} ${ARG_wt:+--worktree} -n "$ARG_name" -- "$ARG_instructions"
   sync:
     run: |
       if [ -z "$VAR_wt" ]; then echo "this teammate does not work in a worktree: nothing to sync"; exit 0; fi

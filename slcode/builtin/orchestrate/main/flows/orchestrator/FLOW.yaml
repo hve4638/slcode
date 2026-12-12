@@ -36,12 +36,12 @@ nodes:
     run: |
       if [ -n "$ARG_dir" ] && [ -n "$ARG_wt" ]; then echo "give dir or wt, not both: a wt teammate works in a new worktree of this checkout" >&2; exit 1; fi
       if [ -n "$ARG_dir" ]; then mkdir -p "$ARG_dir" || exit 1; fi
-      slcode orchestrate new leader ${ARG_dir:+--cwd "$ARG_dir"} ${ARG_wt:+--worktree} -n "$ARG_name" -- "$ARG_instructions"
+      slcode orchestrate new leader -t ${ARG_dir:+--cwd "$ARG_dir"} ${ARG_wt:+--worktree} -n "$ARG_name" -- "$ARG_instructions"
   start-worker:
     run: |
       if [ -n "$ARG_dir" ] && [ -n "$ARG_wt" ]; then echo "give dir or wt, not both: a wt teammate works in a new worktree of this checkout" >&2; exit 1; fi
       if [ -n "$ARG_dir" ]; then mkdir -p "$ARG_dir" || exit 1; fi
-      slcode orchestrate new worker ${ARG_dir:+--cwd "$ARG_dir"} ${ARG_wt:+--worktree} -n "$ARG_name" -- "$ARG_instructions"
+      slcode orchestrate new worker -t ${ARG_dir:+--cwd "$ARG_dir"} ${ARG_wt:+--worktree} -n "$ARG_name" -- "$ARG_instructions"
   list-team:
     # 이 세션 아래의 팀원·worktree·상태를 한 번에 (ticket slcode-orchestrate-rules, wtree list 와 비슷하게)
     run: slcode team list

@@ -38,8 +38,8 @@
       "help": "Start a teammate of a live slcode session, like slcode team new run in it, and open its card in the deck of this terminal; prints the teammate id",
       "args": [
         { "name": "leader", "kind": "option", "value": "id", "help": "the leader session (required) — pass SLCODE_SESSION_ID of the shell that asked" },
-        { "name": "subagent", "kind": "flag", "help": "relation preset subagent" },
-        { "name": "teammate", "kind": "flag", "help": "relation preset teammate (the default)" },
+        { "name": "subagent", "kind": "flag", "help": "relation preset subagent (the default)" },
+        { "name": "teammate", "kind": "flag", "help": "relation preset teammate" },
         { "name": "detached", "kind": "flag", "help": "relation preset detached" },
         { "name": "cwd", "kind": "option", "value": "dir", "help": "folder it works in (default: this shell's cwd); not with --worktree" },
         { "name": "worktree", "kind": "option", "value": "name", "help": "run it in a new git worktree <repo>.worktrees/<name> on a new branch <name> (a / becomes - in the folder) from the HEAD of this shell's cwd" },

@@ -89,6 +89,6 @@ ws/
 이 파일을 읽는 것은 flow 의 tool 이 부르는 두 명령뿐이다. `slcode team new` 와 `slcode team merge-worktree` 는 이 파일을 보지 않는다.
 
 ```
-slcode orchestrate new leader|worker -n <이름> [--cwd <폴더> | --worktree] -- <지시>
+slcode orchestrate new leader|worker -t -n <이름> [--cwd <폴더> | --worktree] -- <지시>
 slcode orchestrate merge leader|worker -- <메시지>
 ```

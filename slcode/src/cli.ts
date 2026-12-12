@@ -113,9 +113,9 @@ const HELP = `usage: slcode [옵션] | slcode <동사> ...   (<s>·<to> 는 세�
                                  --worktree: 지금 폴더가 속한 git checkout 의 HEAD 에서 새 브랜치 <name>(feat/x 도 된다)을 만들어 <repo>.worktrees/<name 의 / 를 -> 에서 띄운다.
                                  name 을 빼면 -n 이름에서 짓는다. 가른 브랜치는 git config branch.<name>.slcodeparent 에 적는다.
                                  추적하지 않는 파일은 .worktreeinclude 에 적은 것만 복사한다. --cwd 와 함께 쓰지 않는다.
-                                 --subagent: 리더가 입력을 쥐고 답을 받는다, 답하면 닫히고 다시 시키면 다시 뜬다, 리더가 닫히면 같이 닫힌다, 질문 도구·팀원 만들기는 못 한다.
+                                 --subagent(기본): 리더가 입력을 쥐고 답을 받는다, 답하면 닫히고 다시 시키면 다시 뜬다, 리더가 닫히면 같이 닫힌다, 질문 도구·팀원 만들기는 못 한다.
                                  --wait: 첫 지시의 답을 기다려 id 대신 그 답을 출력한다 (답을 받는 팀원만).
-                                 --teammate(기본): 첫 지시 뒤에는 메시지로만 주고받고 리더가 닫혀도 산다. --detached: 리더와 상관없는 세션.
+                                 --teammate: 첫 지시 뒤에는 메시지로만 주고받고 리더가 닫혀도 산다. --detached: 리더와 상관없는 세션.
                                  -s·-t·-d 는 관계 프리셋, -o 는 그 위에 얹는 옵션 (true|false): link inputControl outputToLeader askToLeader endWithLeader endWithAnswer noTeam cleanWithLeader notifyEnd selfEnd.
                                  notifyEnd: 리더가 닫지 않았는데 팀원이 끝나면 리더에게 kind=closed 메시지 (--subagent 기본 켜짐).
                                  cleanWithLeader: 리더가 닫힐 때 worktree 를 잃을 작업이 없으면 지운다 (endWithLeader 가 있어야, --subagent 기본 켜짐).
@@ -142,7 +142,7 @@ const HELP = `usage: slcode [옵션] | slcode <동사> ...   (<s>·<to> 는 세�
                                  줄마다 이름·id·상태·flow 위치·worktree 브랜치와 부모 브랜치(no commits | not merged | merged | removed)·폴더.
 내장 orchestrate (orchestrator·leader·worker flow 의 tool 이 부른다 — docs/orchestrate.md)
   orchestrate new leader|worker -n <name> [--cwd <folder> | --worktree] -- <지시>
-                                 그 역할의 flow 로 팀원을 띄운다 (team new --flow <역할> --var parent=<이 세션> 과 같다, worktree 면 wt=true).
+                                 그 역할의 flow 로 팀원을 띄운다 (team new --flow <역할> --var parent=<이 세션> 과 같다, worktree 면 wt=true). 관계 옵션도 team new 와 같아 flow 의 tool 은 -t 를 준다.
                                  .slcode/orchestrate/tiered.yaml 에 이 repo 의 규칙이 있으면 worktree 폴더·브랜치 이름 꼴·붙일 지침 파일을 그 규칙으로 정한다.
   orchestrate merge leader|worker -- <메시지>
                                  이 세션의 worktree 브랜치를 부모 브랜치에 합친다. 방식은 tiered.yaml 의 merge-in, 없으면 worker squash·leader no-ff.
@@ -453,7 +453,7 @@ function varPairs(pairs: string[], cmd: string): Record<string, string> {
   return out;
 }
 /** `slcode team new` (ticket slcode-team-agent, 사용자 결정 2026-11-07~08) — 세션 안의 모델이 Bash 로 친다. 그 세션(리더)의 core 에 팀원을 청하고 id 를 출력하고 바로 끝난다.
- *  관계 프리셋(--subagent·--teammate·--detached, 생략하면 teammate)이 관여 옵션의 기본값을 채우고 -o 의 JSON 이 그 위에 얹힌다. 주지 않은 값은 리더를 따른다(core).
+ *  관계 프리셋(--subagent·--teammate·--detached, 생략하면 subagent — Subagent 도구와 같게, ticket team-new-default-subagent)이 관여 옵션의 기본값을 채우고 -o 의 JSON 이 그 위에 얹힌다. 주지 않은 값은 리더를 따른다(core).
  *  지시는 `--` 뒤, 없으면 stdin 이 파이프·파일일 때만 (heredoc) — Claude Code Bash 도구의 stdin 은 닫히지 않는 소켓이라 그대로 읽으면 멈춘다.
  *  superlite 안이면 그 터미널의 deck 끝에 팀원 카드를 조용히 연다(보기만 하는 카드 — 못 열어도 팀원은 돈다) */
 async function teamNew(args: string[], role?: Role): Promise<void> {
@@ -468,7 +468,7 @@ async function teamNew(args: string[], role?: Role): Promise<void> {
   if (flags.options !== undefined) {
     try { given = JSON.parse(flags.options); if (!given || typeof given !== 'object' || Array.isArray(given)) throw 0; } catch { usage(`--options needs a JSON object, e.g. -o '{"endWithLeader":true}'`); }
   }
-  const team = { ...TEAM_PRESETS[tpl[0] ?? 'teammate'], ...given };
+  const team = { ...TEAM_PRESETS[tpl[0] ?? 'subagent'], ...given };
   // 리더 닫힘 정리는 수명 연동이 있어야 한다 — 프리셋의 값이면 -o 로 수명 연동만 꺼도 같이 끈다 (따로 켰으면 core 가 거절한다)
   if (given.cleanWithLeader === undefined && !team.endWithLeader) team.cleanWithLeader = false;
   let cwd = folderArg(flags.cwd);

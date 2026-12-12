@@ -130,7 +130,7 @@ test('팀원 띄우기는 tool 로: orchestrator 의 leader·worker, leader 의 
     assert.equal(r.call?.steps.length, 1, `${name}:${exit}`);
     assert.equal(r.call?.ok, true, `${name}:${exit}`);
     assert.deepEqual(told, [], `${name}:${exit} 메시지는 오지 않는다`);
-    assert.deepEqual(fs.readFileSync(calls, 'utf8').trim().split('\n'), [`orchestrate|new|${flow}|-n|NX|--|do it's job|`], `${name}:${exit}`);
+    assert.deepEqual(fs.readFileSync(calls, 'utf8').trim().split('\n'), [`orchestrate|new|${flow}|-t|-n|NX|--|do it's job|`], `${name}:${exit}`);
     assert.equal(f.status().view?.node, back, `${name}:${exit}`);
     // team tool — 팀원 목록을 보이고 일하던 노드로 돌아온다 (ticket slcode-orchestrate-rules)
     fs.writeFileSync(calls, '');
@@ -196,11 +196,11 @@ test('등록 tool 의 dir·wt: dir 은 없으면 만들고 --cwd 로, wt 는 --w
     const dir = path.join(r.root, 'new', 'place');
     await r.f.tool(name, exit, { name: 'NX', instructions: 'go', dir });
     assert.ok(fs.statSync(dir).isDirectory(), `${name}:${exit} dir 을 만든다`);
-    assert.deepEqual(r.calls(), [`orchestrate|new|${flow}|--cwd|${dir}|-n|NX|--|go|`], `${name}:${exit}`);
+    assert.deepEqual(r.calls(), [`orchestrate|new|${flow}|-t|--cwd|${dir}|-n|NX|--|go|`], `${name}:${exit}`);
     await r.f.close();
     r = await scriptRun(name, vars);
     await r.f.tool(name, exit, { name: 'NX', instructions: 'go', wt: 'true' });
-    assert.deepEqual(r.calls(), [`orchestrate|new|${flow}|--worktree|-n|NX|--|go|`], `${name}:${exit}`);
+    assert.deepEqual(r.calls(), [`orchestrate|new|${flow}|-t|--worktree|-n|NX|--|go|`], `${name}:${exit}`);
     await r.f.close();
     r = await scriptRun(name, vars);
     const both = await r.f.tool(name, exit, { name: 'NX', instructions: 'go', dir, wt: 'true' });

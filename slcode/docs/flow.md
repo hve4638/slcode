@@ -31,7 +31,7 @@ EOF
 
 값은 글·수·true/false 만 받고 글로 바꾼다. next·tool 이 받는 인자는 노드 글의 목록에 `{name, dir?, wt?: squash|rebase}` 처럼 보인다. `?` 가 붙은 키는 빼도 되고, 빼면 스크립트의 `ARG_<이름>` 은 빈 글이다. 값 목록이 붙은 키는 그 가운데 하나만 받는다. 모르는 키, 빠진 키, 목록 밖의 값은 거절한다.
 
-`slcode team new --flow <flow | 경로>` 로 띄운 팀원은 뜨자마자 그 flow 에 들어간다. 이름은 팀원 폴더(`--worktree` 면 그 worktree)에서 찾는다. 에이전트 정의의 frontmatter `flow:` 가 기본값이고, 그 경로는 정의 파일 폴더 기준이다. 시작하지 못하면 팀원은 뜨지 않고 `team new` 가 같은 거절 글로 종료 코드 2 를 낸다. `--wait` 와는 쓰지 않는다. `--var <이름>=<값>` 은 그 flow 의 변수 처음 값이다.
+`slcode team new --flow <flow | 경로>` 로 띄운 팀원은 뜨자마자 그 flow 에 들어간다. 이름은 팀원 폴더(`--worktree` 면 그 worktree)에서 찾는다. 에이전트 정의의 frontmatter `flow:` 가 기본값이고, 그 경로는 정의 파일 폴더 기준이다. 시작하지 못하면 팀원은 뜨지 않고 `team new` 가 같은 거절 글로 종료 코드 2 를 낸다. `--wait` 와는 쓰지 않는다. 관계 옵션을 빼면 subagent 라 첫 답을 하고 닫히니, flow 팀원은 보통 `-t` 로 띄운다. `--var <이름>=<값>` 은 그 flow 의 변수 처음 값이다.
 
 ## tool
 
