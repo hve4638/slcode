@@ -1,4 +1,4 @@
-// dual chat 의 짝 기록 읽기 (ticket slcode-dual-chat-reader, 사용자 2026-12-11) — ReadPair 도구(teamTools.pairTools)가 돌려주는 정리본과 이미 준 부분의 기억.
+// side chat 의 짝 기록 읽기 (ticket slcode-dual-chat-reader, 사용자 2026-12-11) — ReadPair 도구(teamTools.pairTools)가 돌려주는 정리본과 이미 준 부분의 기억.
 // 정리본: 사용자 말·상대의 글은 그대로, 도구는 화면의 도구 줄과 같은 한 줄(web/tools.js — 사본을 두지 않는다), 생각·서브에이전트 안·성공한 결과는 뺀다. detail 이면 그것들을 더한다.
 // 자기 참조: 읽는 쪽이 이미 가진 것(ReadPair 결과, 읽는 쪽이 보낸 메시지, 인용 묶음)은 한 줄로 줄인다 — 서로의 기록이 서로를 감싸며 커지지 않게.
 // 기억은 이 객체(세션의 MCP 서버 프로세스) 메모리에만 — 디스크 형식 없음. 턴 단위로 어디까지(seq) 줬는지를 정리본·detail 따로 센다.
@@ -8,7 +8,7 @@ import { failLabel, toolArg, toolLabel } from '../web/tools.js';
 
 export const READ_PAIR = 'ReadPair';
 export type ReadArgs = { from?: number; to?: number; detail?: boolean; again?: boolean };
-/** 읽는 상대 — side 는 상대의 자리: 짝(Neon)이 읽으면 main, 메인이 읽으면 pair */
+/** 읽는 상대 — side 는 상대의 자리: 짝이 읽으면 main, 메인이 읽으면 pair */
 export type PairTarget = { id: string; title: string | null; side: 'main' | 'pair' };
 
 type Turn = { n: number; key: number; events: LoggedEvent[]; done: boolean };
@@ -31,7 +31,7 @@ function turnsOf(events: readonly LoggedEvent[]): Turn[] {
   return turns;
 }
 
-/** 사용자 줄 — 인용(> 로 시작하는 줄) 묶음은 첫 줄과 줄 수로 줄인다 (dual chat 의 인용은 대개 읽는 쪽의 글이다) */
+/** 사용자 줄 — 인용(> 로 시작하는 줄) 묶음은 첫 줄과 줄 수로 줄인다 (side chat 의 인용은 대개 읽는 쪽의 글이다) */
 function userText(text: string): string {
   const out: string[] = [];
   const lines = text.split('\n');

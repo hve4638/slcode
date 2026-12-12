@@ -177,8 +177,8 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   } else {
     if (!isDir(opts.cwd)) throw new CoreError(ERR.badRequest, `not a folder: ${opts.cwd}`);
     if (opts.profile !== undefined && !getProfile(opts.profile, P.dir)) throw new CoreError(ERR.badRequest, `no profile ${opts.profile} (slcode profile list)`);
-    // 시작 화면에서 연 새 세션은 그 폴더에서 마지막으로 만든 세션의 프로필로 시작한다 (ticket profile-start-friction, 사용자 2026-12-06) — 프로필을 세션마다 다시 고르지 않게
-    const profile = opts.profile ?? (opts.fromStart ? lastProfile(P.sessionsDir, opts.cwd, P.dir) : undefined);
+    // 시작 화면에서 연 새 세션과 side chat 의 새 짝(빈 새 채팅, ticket dualchat-any-vendor)은 그 폴더에서 마지막으로 만든 세션의 프로필로 시작한다 (ticket profile-start-friction, 사용자 2026-12-06) — 프로필을 세션마다 다시 고르지 않게
+    const profile = opts.profile ?? (opts.fromStart || opts.parent?.kind === 'pair' ? lastProfile(P.sessionsDir, opts.cwd, P.dir) : undefined);
     for (const k of Object.keys(opts.env ?? {})) { const why = sessionEnvError(k); if (why) throw new CoreError(ERR.badRequest, why); }
     { const why = sessionParamsError(opts.params ?? {}); if (why) throw new CoreError(ERR.badRequest, why); }
     // custom provider (ticket slcode-custom-provider) — 벤더는 그 프로바이더의 엔진. 지금은 리더의 프로바이더를 물려받는 팀원만 이 길로 온다 (화면은 session.setVendor)

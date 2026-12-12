@@ -66,7 +66,7 @@ html, body { margin: 0; height: 100%; background: var(--acf-bg); }
 #root { position: relative; height: 100%; container-type: inline-size; } /* 좁은 화면 기준은 창이 아니라 이 컨테이너 폭 — superlite 카드 안에서는 카드 폭 (ticket agent-plugin-card) */
 
 /* 헤더 한 줄 + 본문, 사이드바는 열었을 때만 오른쪽 칸 (사용자 2026-10-13) */
-.session-slot { position: absolute; inset: 0; container-type: inline-size; } /* 컨테이너 — dual chat 의 좁은 칸도 제 폭으로 좁은 화면 규칙을 받는다 */ /* 웹의 세션 화면 하나. 숨겨도 레이아웃을 유지해 스크롤이 그대로다 (index.html, ticket slcode-web-session-url) */
+.session-slot { position: absolute; inset: 0; container-type: inline-size; } /* 컨테이너 — side chat 의 좁은 칸도 제 폭으로 좁은 화면 규칙을 받는다 */ /* 웹의 세션 화면 하나. 숨겨도 레이아웃을 유지해 스크롤이 그대로다 (index.html, ticket slcode-web-session-url) */
 .session-slot[inert] { visibility: hidden; }
 .acf { font: 15px/1.55 var(--acf-sans); color: var(--acf-fg); background: var(--acf-bg); height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); min-height: 320px; }
 .acf.side-open { grid-template-columns: minmax(0, 1fr) 300px; }
@@ -2316,7 +2316,7 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 }
 .acf .hdr button.insp.rawtg.on { color: var(--acf-accent); border-color: color-mix(in srgb, var(--acf-accent) 45%, var(--acf-line)); background: color-mix(in srgb, var(--acf-accent) 10%, transparent); }
 
-/* ---- dual chat (ticket slcode-dual-chat, 사용자 2026-12-05) — 웹 화면 틀(dual.js)이 #root 에 배치 클래스를 단다. 나란히·겹친 창, 한 칸 집중 */
+/* ---- side chat (ticket slcode-dual-chat, 사용자 2026-12-05) — 웹 화면 틀(dual.js)이 #root 에 배치 클래스를 단다. 나란히·겹친 창, 한 칸 집중 */
 #root.dual { overflow: clip; } /* 겹친 창을 화면 밖으로 치우거나 키워 넘쳐도 페이지에 스크롤바가 생기지 않게. hidden 이 아니라 clip — hidden 은 밖에 걸친 입력창에 초점이 가면 #root 를 스크롤해 화면 전체가 밀린다 */
 #root.dual > .session-slot { overflow: hidden; box-sizing: border-box; } /* 칸 안 내용이 넘쳐도 페이지에 가로 스크롤바가 생기지 않게. 테두리를 폭 안에 — 밖이면 짝 칸이 1px 왼쪽으로 겹쳐 경계선 강조 띠가 선 기준으로 좌우 2px·4px 로 어긋났다 */
 #root.dual-split > .dual-main { right: var(--dual-w); }
@@ -2336,13 +2336,12 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 #root.dual-focus-pair > .dual-pair { inset: 0 !important; width: auto !important; height: auto !important; border: 0; border-radius: 0; box-shadow: none; resize: none; }
 .acf .hdr .dual-left, .acf .hdr .dual-right { display: contents; }
 /* 두 칸의 머리 (Fable·Astra 합의안, 사용자 2026-12-05) — 업데이트·설정은 한 번만: 나란히면 짝 칸(창 오른쪽 위), 짝 칸이 좁거나(dual.js SLIM_W) 겹친 창이면 메인 칸, 집중 중이면 보이는 칸.
-   짝 칸은 이름 대신 'Neon', 집중 중에는 탭이 이름 자리. 두 칸일 때 오른쪽 순서는 [집중] [사이드바] | [업데이트] [설정] */
+   짝 칸은 이름 없이(사용자 2026-12-13), 집중 중에는 탭이 이름 자리. 두 칸일 때 오른쪽 순서는 [집중] [사이드바] | [업데이트] [설정] */
 #root.dual-split:not(.dual-slim):not(.dual-focus-main) > .dual-main .hdr :is(.upd, .gear), #root:is(.dual-float, .dual-slim):not(.dual-focus-pair) > .dual-pair .hdr :is(.upd, .gear) { display: none; }
 #root.dual > .dual-pair .hdr .name-row, #root.dual-focus-main > .dual-main .hdr .name-row { display: none; }
 #root.dual > .session-slot .hdr .side-tg { order: 2; }
 #root.dual > .session-slot .hdr .upd { order: 4; margin-left: 8px; }
 #root.dual > .session-slot .hdr .gear { order: 5; }
-.acf .hdr .dual-name { font-weight: 600; font-size: 16px; white-space: nowrap; }
 .acf .hdr .dual-tabs { display: inline-flex; gap: 2px; flex: none; }
 .acf .hdr .dual-tabs button { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border: 1px solid var(--acf-line); border-radius: 7px; background: transparent; color: var(--acf-muted); font: 12.5px var(--acf-sans); cursor: pointer; white-space: nowrap; }
 .acf .hdr .dual-tabs button.cur { color: var(--acf-fg); background: var(--acf-soft); font-weight: 600; }

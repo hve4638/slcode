@@ -100,7 +100,7 @@ const HELP = `usage: slcode [옵션] | slcode <동사> ...   (<s>·<to> 는 세�
                                  보낸 이는 --from, 없으면 지금 세션, 세션 밖이면 unknown. --re 는 그 메시지의 답장으로.
                                  받는 세션이 일하는 중이어도 바로 넣는다 (Claude 는 다음 도구 호출 사이에). --lazy 면 받는 세션이 일을 마친 뒤에.
                                  팀원 세션 안에서 <to> 가 leader 면 리더 세션 (SLCODE_PARENT_ID). 같은 이름이 여럿이면 자기 팀(리더·팀원)의 것
-                                 세션 안에서 <to>·<s> 가 pair 면 dual chat 의 짝 (mail·ask·last·log 등)
+                                 세션 안에서 <to>·<s> 가 pair 면 side chat 의 짝 (mail·ask·last·log 등)
   mail claude:<name> <text> [--from <s>]
                                  Claude Code 세션에 보낸다 (<name> 은 Claude Code 의 세션 이름). 세션 안에서, 또는 --from 으로 보내는 slcode 세션을 정해서.
                                  slcode 세션은 Claude Code 의 세션 목록에 slcode-<제목> 으로 보이고 SendMessage 로 받는다
@@ -325,7 +325,7 @@ function resolve(s: string | undefined): string {
   if (hits.length > 1) { err(`ambiguous title "${s}": ${hits.map((m) => `${m.id} (${m.cwd})`).join(', ')}`); process.exit(2); }
   return s;
 }
-/** dual chat 의 짝 주소 (ticket slcode-dual-chat) — 세션 안에서 'pair' 는 그 세션의 짝(짝 쪽이면 메인). 짝이 없거나 세션 밖이면 그대로 */
+/** side chat 의 짝 주소 (ticket slcode-dual-chat) — 세션 안에서 'pair' 는 그 세션의 짝(짝 쪽이면 메인). 짝이 없거나 세션 밖이면 그대로 */
 function pairAlias(s: string): string {
   const me = process.env.SLCODE_SESSION_ID;
   return s === 'pair' && me ? pairOf(EventLog.list(P.sessionsDir), me) ?? s : s;

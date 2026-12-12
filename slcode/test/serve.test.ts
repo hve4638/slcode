@@ -14,7 +14,6 @@ import { EventLog } from '../src/eventLog.ts';
 import { pidAlive } from '../src/lock.ts';
 import { familySessions, pairOf, spawnCore } from '../src/live.ts';
 import { familyPrompt } from '../src/prompt.ts';
-import { fileURLToPath } from 'node:url';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 function isolated() { process.env.SLCODE_GRACE_SECS = '1'; return fs.mkdtempSync(path.join(os.tmpdir(), 'slcode-serve-')); }
@@ -541,7 +540,7 @@ test('가족: 부모 다음에 자식, 메인 위의 부모는 빼고, 지워진
   assert.ok((await familySessions(sessionsDir, 'a')).every((s) => !s.live));
 });
 
-test('dual chat 짝 찾기(pairOf): 메인이면 가장 최근 짝, 짝이면 그 메인, 자식·복제본은 짝이 아니다 (ticket slcode-dual-chat)', () => {
+test('side chat 짝 찾기(pairOf): 메인이면 가장 최근 짝, 짝이면 그 메인, 자식·복제본은 짝이 아니다 (ticket slcode-dual-chat)', () => {
   const m = (id: string, createdAt: number, parent?: { id: string; kind: 'child' | 'fork' | 'pair' }) => ({ id, vendor: 'claude' as const, cwd: '/w', title: null, vendorSessionId: null, createdAt, permissionMode: null, raw: false, ...(parent ? { parent } : {}) });
   const metas = [m('a', 1), m('p1', 2, { id: 'a', kind: 'pair' }), m('p2', 3, { id: 'a', kind: 'pair' }), m('c', 4, { id: 'a', kind: 'child' }), m('b', 5), m('f', 6, { id: 'b', kind: 'fork' })];
   assert.equal(pairOf(metas, 'a'), 'p2', '가장 최근에 만든 짝');
@@ -551,7 +550,7 @@ test('dual chat 짝 찾기(pairOf): 메인이면 가장 최근 짝, 짝이면 �
   assert.equal(pairOf(metas, 'none'), null);
 });
 
-test('dual chat 프롬프트: 짝 세션에만 # slcode pair 절 — pair 주소로 메인을 읽고 부른다 (ticket slcode-dual-chat)', () => {
+test('side chat 프롬프트: 짝 세션에만 # slcode pair 절 — pair 주소로 메인을 읽고 부른다 (ticket slcode-dual-chat)', () => {
   const p = familyPrompt({ team: false, leader: null, options: null, tools: false, pair: 'abcd1234' });
   assert.match(p, /# slcode pair\nThis session is the pair of slcode session abcd1234/);
   assert.match(p, /slcode last pair/); assert.match(p, /slcode mail pair/);
@@ -561,12 +560,11 @@ test('dual chat 프롬프트: 짝 세션에만 # slcode pair 절 — pair 주소
   assert.match(t, /ReadPair tool \(slcode MCP server\)/); assert.doesNotMatch(t, /slcode last pair/); assert.match(t, /slcode mail pair/);
 });
 
-test('serve.pair: 같은 폴더에 antigravity Neon 짝을 만들고(meta.parent kind pair) 다시 부르면 같은 짝, 짝에서 부르면 거절, 웹을 닫으면 짝도 닫힌다 (가짜 agy, ticket slcode-dual-chat)', { timeout: 60000 }, async () => {
+test('serve.pair: 같은 폴더에 빈 새 세션으로 짝을 만들고(meta.parent kind pair, 기본 벤더·제목 없음) 다시 부르면 같은 짝, fresh 면 새 짝, 짝에서 부르면 거절, 웹을 닫으면 짝도 닫힌다 (ticket slcode-dual-chat, dualchat-any-vendor)', { timeout: 60000 }, async () => {
   const dir = isolated();
   process.env.SLCODE_GRACE_SECS = '30';
-  process.env.SLCODE_AGY_BIN = `${process.execPath} ${path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'fake-agy.mjs')}`;
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'slcode-work-'));
-  const h = await serveSession({ dir, cwd: work, title: 'main' });
+  const h = await serveSession({ dir, cwd: work, title: 'main', profile: 'bare' });
   const main = h.session.id;
   const auth = { method: 'core.auth', params: { token: '' } };
   const [, first, again, bad] = await wsCalls(h.url!, [auth, { method: 'serve.pair', params: { id: main } }, { method: 'serve.pair', params: { id: main } }, { method: 'serve.pair', params: { id: 'zzzz' } }]);
@@ -578,12 +576,23 @@ test('serve.pair: 같은 폴더에 antigravity Neon 짝을 만들고(meta.parent
   assert.match(self.error.message, /itself a pair/);
   const meta = EventLog.list(corePaths(dir).sessionsDir).find((x) => x.id === pid)!;
   assert.deepEqual(meta.parent, { id: main, kind: 'pair' });
-  assert.equal(meta.vendor, 'antigravity'); assert.equal(meta.model, 'gemini-4-neon'); assert.equal(meta.cwd, work);
-  assert.equal(meta.title, 'main · Neon');
+  assert.equal(meta.vendor, 'claude'); assert.equal(meta.model, undefined); assert.equal(meta.effort, undefined); assert.equal(meta.cwd, work);
+  assert.equal(meta.title, null);
+  assert.equal(meta.profile, 'bare', '시작 화면처럼 그 폴더의 마지막 프로필로');
   const corePid = meta.pid!;
   assert.ok(corePid && pidAlive(corePid));
+  // 짝 칸의 /new (ticket dualchat-any-vendor) — fresh 면 있는 짝을 두고 새로 만들고, 그 뒤엔 새 짝이 그 메인의 짝이다
+  const [, fresh, after] = await wsCalls(h.url!, [auth, { method: 'serve.pair', params: { id: main, fresh: true } }, { method: 'serve.pair', params: { id: main } }]);
+  const pid2 = fresh.result.id as string;
+  assert.ok(pid2 && pid2 !== pid);
+  assert.equal(after.result.id, pid2, '새 짝을 준다');
+  const metas = EventLog.list(corePaths(dir).sessionsDir);
+  assert.deepEqual(metas.find((x) => x.id === pid2)!.parent, { id: main, kind: 'pair' });
+  assert.ok(metas.some((x) => x.id === pid), '옛 짝은 남는다');
+  const corePid2 = metas.find((x) => x.id === pid2)!.pid!;
   await h.close('test');
   assert.ok(await waitGone(corePid), '웹(serve)을 닫으면 짝 core 도 닫힌다');
+  assert.ok(await waitGone(corePid2), '새 짝 core 도');
 });
 
 test('세션 주소: /ws?id= 는 켜진 자손에만 붙고, 관계 없는 세션·없는 id·꺼진 자손은 메인 소켓에 붙어 그 세션을 열지 않는다', async () => {

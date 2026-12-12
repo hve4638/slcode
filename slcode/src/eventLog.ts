@@ -10,7 +10,7 @@ import type { PromptRef } from './promptLibrary.js';
 import { cwdSlug, sessionDir, sessionRoots } from './paths.js';
 
 /** seq 는 kind fork 의 복제 지점 — 원본 기록에서 복제본에 들어간 마지막 턴 끝(turn.end·session.imported)의 seq (ticket slcode-session-fork). 복제본 자신의 일은 제 기록의 session.imported(fork) 뒤다 */
-/** child 는 link 팀원, fork 는 복제, pair 는 dual chat 의 짝(Neon) — 짝 쪽에만 적고 메인 쪽은 meta 를 훑어 찾는다 (live.pairOf, ticket slcode-dual-chat) */
+/** child 는 link 팀원, fork 는 복제, pair 는 side chat 의 짝 — 짝 쪽에만 적고 메인 쪽은 meta 를 훑어 찾는다 (live.pairOf, ticket slcode-dual-chat) */
 export type SessionParent = { id: string; kind: 'child' | 'fork' | 'pair'; seq?: number };
 
 export type SessionMeta = {
@@ -56,7 +56,7 @@ export type SessionMeta = {
   params?: Record<string, string>;
   /** 시작 화면에서 연 새 세션 — 첫 메시지 전엔 시작 화면으로 돌아갈 수 있다 (protocol SessionInfo.fromStart) */
   fromStart?: boolean;
-  /** 이 세션을 낳은 세션 (ticket slcode-web-session-url) — child 는 link 팀원(ticket slcode-team-agent), fork 는 복제, pair 는 dual chat 의 짝(ticket slcode-dual-chat). 메인 세션에는 없다. 자식 쪽만 적고 자식 목록은 meta 를 훑어 구한다. 지워져 찾을 수 없는 부모는 없는 것으로 다룬다 */
+  /** 이 세션을 낳은 세션 (ticket slcode-web-session-url) — child 는 link 팀원(ticket slcode-team-agent), fork 는 복제, pair 는 side chat 의 짝(ticket slcode-dual-chat). 메인 세션에는 없다. 자식 쪽만 적고 자식 목록은 meta 를 훑어 구한다. 지워져 찾을 수 없는 부모는 없는 것으로 다룬다 */
   parent?: SessionParent;
   /** `slcode team new` 로 띄운 팀원의 관여 옵션 (ticket slcode-team-agent) — 끊으면 cut 과 함께 입력 제어·출력 수신·질문 수신이 꺼진다 */
   team?: TeamOptions;

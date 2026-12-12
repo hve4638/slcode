@@ -37,7 +37,7 @@ One that takes arguments lists them after the command as {name, note?, kind: a|b
  *  만드는 법과 돌아오는 메시지 꼴을 받는다. tools 면(Claude) subagent 는 MCP 도구(teamTools.ts)로, 아니면(Codex) CLI 로. 둘 다 아니면 빈 문자열. 메시지의 kind 는 core.ts 가 보내는 것과 같다.
  *  에이전트 정의(teamAgents.ts, 사용자 2026-11-09): agent 면 그 본문을 싣고, 만들 수 있는 세션에 agents 가 있으면 이름·설명을 늘어놓는다.
  *  flows 는 팀과 상관없이 모든 세션에 이름·설명을 늘어놓는다 (ticket slcode-builtin-orchestrate, 2026-12-01) */
-export function familyPrompt(o: { team: boolean; leader: string | null; options: TeamOptions | null; tools: boolean; agent?: TeamAgent | null; /** dual chat 의 짝이면 메인 세션 id (ticket slcode-dual-chat) */ pair?: string | null; /** 모델이 보는 ReadPair 도구 이름 — slcode 도구를 실은 Claude·ACP 세션만 (ticket slcode-dual-chat-reader) */ pairTool?: string | null; agents?: { name: string; description: string }[]; /** 세션 지시에 싣는 flow — hidden·잘못된 것은 부르는 쪽이 뺀다 */ flows?: { name: string; description: string }[]; worktree?: Worktree | null; parentBranch?: string | null; /** 모델이 보는 Subagent 도구 이름 — Claude 는 mcp__slcode__Subagent, ACP(agy) 는 mcp_slcode_Subagent */ subagentTool?: string }): string {
+export function familyPrompt(o: { team: boolean; leader: string | null; options: TeamOptions | null; tools: boolean; agent?: TeamAgent | null; /** side chat 의 짝이면 메인 세션 id (ticket slcode-dual-chat) */ pair?: string | null; /** 모델이 보는 ReadPair 도구 이름 — slcode 도구를 실은 Claude·ACP 세션만 (ticket slcode-dual-chat-reader) */ pairTool?: string | null; agents?: { name: string; description: string }[]; /** 세션 지시에 싣는 flow — hidden·잘못된 것은 부르는 쪽이 뺀다 */ flows?: { name: string; description: string }[]; worktree?: Worktree | null; parentBranch?: string | null; /** 모델이 보는 Subagent 도구 이름 — Claude 는 mcp__slcode__Subagent, ACP(agy) 는 mcp_slcode_Subagent */ subagentTool?: string }): string {
   const parts: string[] = [];
   const t = o.options;
   if (o.leader && t) parts.push([
@@ -60,7 +60,7 @@ export function familyPrompt(o: { team: boolean; leader: string | null; options:
     `Uncommitted changes in ${w.from} and untracked files (dependencies, .env and the like) are not here, except files that .worktreeinclude lists. Set up what you need.`,
     `\`slcode team clean-worktree --self\` removes this worktree and the branch ${w.branch} without closing this session. It refuses while they hold work that is not in ${o.parentBranch ?? `the HEAD of ${w.from}`} and prints a --key that discards it.`,
   ].join('\n'));
-  // dual chat 의 짝 (ticket slcode-dual-chat, 사용자 2026-12-05) — 메인 기록은 ReadPair 도구로 읽는다(ticket slcode-dual-chat-reader, 사용자 2026-12-11). slcode 도구를 끈 세션(bare)은 CLI 로.
+  // side chat 의 짝 (ticket slcode-dual-chat, 사용자 2026-12-05) — 메인 기록은 ReadPair 도구로 읽는다(ticket slcode-dual-chat-reader, 사용자 2026-12-11). slcode 도구를 끈 세션(bare)은 CLI 로.
   // 메인에게 묻는 것은 짝이 스스로 판단한다. 메인 쪽에는 이 절이 없다 — 짝은 세션 도중에 생기고, 메인은 ReadPair 의 설명으로 안다
   if (o.pair) parts.push([
     '# slcode pair',

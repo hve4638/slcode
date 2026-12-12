@@ -43,8 +43,6 @@ const TYPES: Record<string, string> = {
 };
 /** 화면 연결(웹·stdio)에서는 부를 수 없는 제어 메서드 — 소유권·웹 주소 등록(토큰이 붙은 url 을 돌려준다)·core 교체는 serve 의 제어 연결만 */
 const CONTROL_ONLY = new Set(['core.own', 'serve.register', 'core.retire']);
-/** dual chat 짝의 모델 (ticket slcode-dual-chat) — agy 목록에 없으면 어댑터가 알리고 벤더 기본으로 돈다 */
-const PAIR_MODEL = 'gemini-4-neon';
 /** 프레임의 요청·응답 id — 앞머리만 본다 (첨부가 실린 큰 프레임을 해석하지 않게). 화면·core 는 id 를 맨 앞에 쓴다 ({id, method, params}·{id, result}). 아니면 null */
 const idOf = (line: string): string | null => /^\{"id":(-?\d+|"(?:[^"\\]|\\.)*")[,}]/.exec(line)?.[1] ?? null;
 /** 인증 전 줄 세워 둘 수 있는 요청 수 — 인증 안 된 원격 클라이언트가 serve 메모리를 키우지 못하게 */
@@ -497,20 +495,22 @@ export async function serveSession(opts: ServeOptions): Promise<ServeHandle> {
           if (kind === 'web') await ownFork((await spawnCore({ dir: P.dir, cwd: fork.meta.cwd, resume: fork.meta.id })).sock, fork.meta.id);
           return { id: fork.meta.id };
         }
-        case 'serve.pair': { // dual chat 의 짝 (ticket slcode-dual-chat) — 있으면 그것(꺼져 있으면 다시 띄운다), 없으면 같은 폴더의 Neon 세션을 새로 만든다
-          const id = String((m.params as { id?: unknown } | undefined)?.id ?? '');
+        case 'serve.pair': { // side chat 의 짝 (ticket slcode-dual-chat) — 있으면 그것(꺼져 있으면 다시 띄운다), 없으면 같은 폴더에 빈 새 세션을 만든다(ticket dualchat-any-vendor)
+          const p = m.params as { id?: unknown; fresh?: unknown } | undefined;
+          const id = String(p?.id ?? '');
           const fam = await familySessions(P.sessionsDir, sid, kind === 'superlite');
           if (!fam.some((s) => s.id === id)) throw new CoreError(ERR.badRequest, `session ${id} is not reachable from this screen`);
           const metas = EventLog.list(P.sessionsDir);
           const me = metas.find((x) => x.id === id)!;
           if (me.parent?.kind === 'pair') throw new CoreError(ERR.badRequest, `session ${id} is itself a pair`);
           // 웹을 닫으면 짝도 닫힌다 — 복제본처럼 이 serve 가 소유한다. 카드는 화면이 플러그인에 그 카드를 열어 달라고 하고, 그 카드가 소유를 가져간다
-          const have = pairOf(metas, id);
+          // fresh(짝 칸의 /new) — 있는 짝은 두고 새로 만든다. 가장 늦게 만든 짝이라 그 뒤 pairOf 가 이것을 고른다
+          const have = p?.fresh === true ? null : pairOf(metas, id);
           if (have) {
             if (!fam.find((s) => s.id === have)?.live) await ownFork((await spawnCore({ dir: P.dir, cwd: me.cwd, resume: have })).sock, have);
             return { id: have };
           }
-          const pair = await spawnCore({ dir: P.dir, cwd: me.cwd, vendor: 'antigravity', model: PAIR_MODEL, effort: 'low', title: `${me.title ?? id} · Neon`, parent: { id, kind: 'pair' } });
+          const pair = await spawnCore({ dir: P.dir, cwd: me.cwd, parent: { id, kind: 'pair' } }) // 시작 화면에서 연 새 세션과 같은 기본값 — 프로필·모델은 그 화면에서 고른다;
           await ownFork(pair.sock, pair.id);
           log(`paired ${id} with ${pair.id}`);
           return { id: pair.id };

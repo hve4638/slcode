@@ -20,7 +20,7 @@ const NO_LIMIT_MS = 2147483647;
 /** 세션이 보는 도구 이름 — mcp__<서버 키>__<도구>. 서버 키 slcode 는 core 의 mcpServers 키다. 이 이름들은 승인을 묻지 않는다 */
 export const TEAM_TOOL_NAMES = ['mcp__slcode__Subagent', 'mcp__slcode__ContinueSubagent'] as const;
 /** flow 도구 (ticket slcode-flow-core, slcode-flow-next-tool) — 모든 Claude·ACP 세션에, 승인을 묻지 않는다 */
-/** dual chat 의 짝 기록 읽기 (ticket slcode-dual-chat-reader) — 모든 Claude·ACP 세션에, 승인을 묻지 않는다 */
+/** side chat 의 짝 기록 읽기 (ticket slcode-dual-chat-reader) — 모든 Claude·ACP 세션에, 승인을 묻지 않는다 */
 export const PAIR_TOOL_NAME = `mcp__slcode__${READ_PAIR}`;
 export const FLOW_TOOL_NAMES = ['mcp__slcode__FlowEnter', 'mcp__slcode__FlowNext', 'mcp__slcode__FlowTool', 'mcp__slcode__FlowLeave', 'mcp__slcode__FlowStatus'] as const;
 
@@ -177,14 +177,14 @@ export function flowTools(o: TeamToolsOptions) {
   ] as const;
 }
 
-/** ReadPair (ticket slcode-dual-chat-reader, 사용자 2026-12-11) — dual chat 의 상대 기록을 정리본으로. 짝(Neon)은 메인을, 메인은 짝을 읽는다.
+/** ReadPair (ticket slcode-dual-chat-reader, 사용자 2026-12-11) — side chat 의 상대 기록을 정리본으로. 짝은 메인을, 메인은 짝을 읽는다.
  *  짝은 세션 도중에 생기므로 모든 세션에 둔다(짝이 없으면 그렇다고 답한다). 기록은 이 프로세스가 events.jsonl 을 바로 읽는다 — 이미 준 부분의 기억(PairReader)이 이 프로세스에 있어서.
  *  상태 폴더는 이 세션의 CLI 와 같은 값($SLCODE_DIR) */
 export function pairTools(o: TeamToolsOptions) {
   const self = o.env.SLCODE_SESSION_ID ?? '';
   const reader = new PairReader(self);
   return [tool(READ_PAIR,
-    'Read the record of the session paired with you in slcode dual chat, where the user sees two chats side by side: the main session if you are its pair, or the pair chat beside you if you are the main session. '
+    'Read the record of the session paired with you in slcode side chat, where the user sees two chats side by side: the main session if you are its pair, or the pair chat beside you if you are the main session. '
       + 'With no arguments it gives the latest turn; from and to pick turns by number. The user\'s words and the session\'s text come as they are and each tool call as one line; thinking, successful tool results and the steps inside subagents are left out unless you pass detail. '
       + 'It remembers what it gave you in this session and gives only the new part, so pass again if you no longer have it. Without a pair it says so.',
     {
@@ -198,7 +198,7 @@ export function pairTools(o: TeamToolsOptions) {
       const metas = EventLog.list(sessionsDir);
       const other = self ? pairOf(metas, self) : null;
       const log = other ? EventLog.open(sessionsDir, other) : null;
-      if (!log) return text('You have no pair session: the user has not opened dual chat for this session.');
+      if (!log) return text('You have no pair session: the user has not opened side chat for this session.');
       const side = metas.find((m) => m.id === self)?.parent?.kind === 'pair' ? 'main' : 'pair';
       const r = reader.read({ id: log.meta.id, title: log.meta.title, side }, log.all, a);
       return text(r.text, !!r.isError);

@@ -49,7 +49,7 @@ function mount(id) {
   if (id) slots.set(id, slot);
   slot.front = mountAgentFront(el, transport, {
     sessionId: id ?? undefined, navigate, preload,
-    dual: { quote: (from, text) => void dual.quote(from, text), open: (id) => dual.open(id), exit: (id) => dual.exit(id) }, ownsKeys: () => dual.ownsKeys(slot),
+    dual: { quote: (from, text) => void dual.quote(from, text), open: (id) => dual.open(id), exit: (id) => dual.exit(id), replace: (from, to) => dual.replace(from, to) }, ownsKeys: () => dual.ownsKeys(slot),
     onState: (state) => { slot.state = state; dual.sync(); }, // 집중 중 가려진 칸의 탭 점
     onAttach: (sid, info) => {
       slot.info = info;
@@ -83,7 +83,7 @@ function navigate(id) {
   history.pushState(null, '', urlOf(id));
   show(id);
 }
-// dual chat (ticket slcode-dual-chat) — 보이는 화면 옆에 짝 화면을 함께. 화면 상태는 이 브라우저에 기억한다
+// side chat (ticket slcode-dual-chat) — 보이는 화면 옆에 짝 화면을 함께. 화면 상태는 이 브라우저에 기억한다
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
 const dual = dualLayout({ root, slots, mount, navigate, store, visible: () => visible });
 function preload(ids) { for (const id of ids.filter((x) => !slots.has(x)).slice(0, PRELOAD_MAX)) mount(id); }
