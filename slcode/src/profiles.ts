@@ -16,6 +16,7 @@ import { BUILTIN_DIR } from './client.js';
 import { deletePrompt, latestVersion, movePrompt, promptNames } from './promptLibrary.js';
 import { instructionFiles, instructionText } from './contextFiles.js';
 import { isUnitKey, unitValue, type ContextFiles, type UnitValue } from './units.js';
+import type { Vendor } from './protocol.js';
 
 /** Claude 가 읽을 것 — 끄면 그 출처의 CLAUDE.md·skill·플러그인·MCP·훅·권한이 함께 빠진다 (SDK settingSources). userMd 는 사용자 CLAUDE.md —
  *  사용자 설정을 읽으면 그것만 따로 끄고, 읽지 않으면 slcode 가 싣는다. contextFiles 는 프로젝트 지침 파일을 slcode 가 실을 규칙(contextFiles.ts), null 은 Claude Code 에 맡긴다 */
@@ -27,7 +28,7 @@ export type Units = Record<string, UnitValue>;
  *  세션에 싣는 쪽(slcode-plugin agentPlugins.PluginLayer)이 이 꼴을 받는다.
  *  prompt 는 고른 system prompt 의 이름 (promptLibrary.ts, ticket slcode-prompt-library) — 없으면 벤더 기본(Claude Code 가 만드는 그대로, 덮어쓰지 않는다).
  *  0.6.x 의 claude.{user,…,prompt} 는 읽지 않는다 — units 의 claude.user 등과 prompt 로 옮겼다(0.x 구판 호환 없음, 사용자 2026-12-02) */
-export type Profile = PluginLayer & { prompt?: string; units?: Units };
+export type Profile = PluginLayer & { prompt?: string; units?: Units; child?: ChildPolicy };
 export const DEFAULT_PROFILE = 'default';
 // 기본 제공 (ticket slcode-profile-builtin-revamp, 사용자 2026-12-04, 조사 ws docs/report/slcode-profile-builtin-revamp/profile-units.html).
 // default 는 slcode 가 추천하는 세팅 — 플러그인·slcode 요소를 전부 싣고, Claude 사용자·프로젝트 설정은 읽지 않는다(필요하면 claude.user·claude.project 를 켜 통째로 — 하나씩 싣는 우회로는 두지 않는다, 사용자 2026-12-11). Claude Code 도구 중 slcode 와 겹치는 것(Agent·Workflow ↔ Subagent·teammate·flow, ListAgents·SendMessage ↔ slcode mail)과
@@ -87,6 +88,72 @@ export function sessionProfile(name: string | undefined, stateDir?: string): { n
   const n = resolveName(name ?? DEFAULT_PROFILE, readProfiles(stateDir));
   const p = getProfile(n, stateDir);
   return p ? { name: n, profile: p, missing: null } : { name: DEFAULT_PROFILE, profile: getProfile(DEFAULT_PROFILE)!, missing: name ?? DEFAULT_PROFILE };
+}
+
+// 하위 세션(팀원)의 프로필 (ticket profile-child-default, 사용자 2026-12-12) — 프로필마다 child 에 둔다. 리더가 쓰는 프로필의 정책이 그 리더가 띄우는 하위 세션의 프로필을 정한다.
+// 없으면 리더의 프로필을 물려받는다(모델·effort·권한 모드처럼). 기본 제공 default·bare 는 정책이 없다 — 바꾸려면 복제해서 고친다.
+// mode 는 화면의 드롭다운 하나: leader(기본) | profile(모두 한 프로필) | rules(조건별 규칙). 모드를 바꿔도 다른 모드의 값은 남긴다 — 정책을 잠깐 끄고 돌아와도 그대로.
+// 조건별 규칙은 방화벽처럼 위에서부터 보아 처음 맞는 규칙의 프로필, 맞는 것이 없으면 fallback. 조건 없는 규칙은 무엇에나 맞는다(시험용으로 맨 위에 둔다), off 인 규칙은 건너뛴다.
+// 프로필 이름이 없는 자리(profile·규칙의 profile·fallback)는 리더를 따른다. team new --profile·에이전트 정의의 profile 은 이 정책보다 앞선다(core spawnChild)
+export type ChildRelation = 'subagent' | 'teammate' | 'detached';
+export const CHILD_RELATIONS: readonly ChildRelation[] = ['subagent', 'teammate', 'detached'];
+/** model 은 하위 세션이 실제로 쓸 모델 이름에 이 글이 들어 있으면(대소문자 무시) 맞는다 — 'haiku' 가 별칭과 전체 id 에 다 맞게 */
+export type ChildRule = { relation?: ChildRelation; vendor?: Vendor; model?: string; profile?: string; off?: boolean };
+export type ChildPolicy = { mode: 'leader' | 'profile' | 'rules'; profile?: string; rules?: ChildRule[]; fallback?: string };
+/** 하위 세션 하나 — 관계는 화면의 배지와 같은 규칙: link 가 없으면 detached, 입력 제어가 있으면 subagent, 아니면 teammate. model 은 벤더 기본이면 없다 */
+export type ChildSpec = { relation: ChildRelation; vendor: Vendor; model?: string };
+const VENDORS: readonly Vendor[] = ['claude', 'codex', 'antigravity'];
+
+/** 사용자 프로필 name 의 하위 세션 정책을 통째로 바꾼다 — 꼴이 틀리거나 없는 프로필 이름이면 던진다(아무것도 바꾸지 않는다). leader 모드에 남길 값이 없으면 항목을 지운다 */
+export async function setChildPolicy(name: string, v: unknown, stateDir?: string): Promise<{ name: string; profile: Profile }> {
+  editable(name);
+  const ap = agentPaths(stateDir);
+  return locked(ap, () => {
+    const c = readConfig(ap) as Config;
+    const cur = c.profiles?.[name] as Profile | undefined;
+    if (!cur) throw new Error(`no profile ${name} (slcode profile add ${name})`);
+    const policy = childPolicyOf(v, (n) => !!BUILTIN_PROFILES[n] || !!c.profiles?.[n]);
+    const { child: _old, ...rest } = cur;
+    const p: Profile = policy.mode === 'leader' && !policy.profile && !policy.rules?.length && !policy.fallback ? rest : { ...rest, child: policy };
+    c.profiles = { ...c.profiles, [name]: p };
+    writeConfig(ap, c);
+    return { name, profile: p };
+  });
+}
+function childPolicyOf(v: unknown, exists: (name: string) => boolean): ChildPolicy {
+  const o = (x: unknown, what: string): Record<string, unknown> => { if (!x || typeof x !== 'object' || Array.isArray(x)) throw new Error(`${what} must be an object`); return x as Record<string, unknown>; };
+  const name = (x: unknown, what: string): string | undefined => {
+    if (x === undefined || x === null || x === '') return undefined;
+    if (typeof x !== 'string' || !exists(x)) throw new Error(`${what}: no profile ${String(x)} (slcode profile list)`);
+    return x;
+  };
+  const p = o(v, 'child');
+  if (p.mode !== 'leader' && p.mode !== 'profile' && p.mode !== 'rules') throw new Error('child.mode must be leader|profile|rules');
+  if (p.rules !== undefined && !Array.isArray(p.rules)) throw new Error('child.rules must be an array');
+  const rules = ((p.rules ?? []) as unknown[]).map((x, i): ChildRule => {
+    const at = `rule ${i + 1}`;
+    // 빈 값('')·null 은 정하지 않은 것 — 화면이 고르기를 비우면 ''
+    const r = Object.fromEntries(Object.entries(o(x, at)).filter(([, v]) => v !== '' && v !== null));
+    if (r.relation !== undefined && !CHILD_RELATIONS.includes(r.relation as ChildRelation)) throw new Error(`${at}: relation must be ${CHILD_RELATIONS.join('|')}`);
+    if (r.vendor !== undefined && !VENDORS.includes(r.vendor as Vendor)) throw new Error(`${at}: vendor must be ${VENDORS.join('|')}`);
+    if (r.model !== undefined && (typeof r.model !== 'string' || !r.model.trim())) throw new Error(`${at}: model must be a non-empty string`);
+    if (r.off !== undefined && typeof r.off !== 'boolean') throw new Error(`${at}: off must be true|false`);
+    const profile = name(r.profile, at);
+    return { ...(r.relation ? { relation: r.relation as ChildRelation } : {}), ...(r.vendor ? { vendor: r.vendor as Vendor } : {}), ...(r.model ? { model: (r.model as string).trim() } : {}),
+      ...(profile ? { profile } : {}), ...(r.off ? { off: true } : {}) };
+  });
+  const profile = name(p.profile, 'child.profile'), fallback = name(p.fallback, 'child.fallback');
+  return { mode: p.mode, ...(profile ? { profile } : {}), ...(rules.length ? { rules } : {}), ...(fallback ? { fallback } : {}) };
+}
+/** 리더 프로필의 정책이 고른 프로필 이름 — 정책이 없거나 이름이 없는 자리에 닿으면 리더의 것 */
+export function childProfile(policy: ChildPolicy | undefined, leader: string, child: ChildSpec): string {
+  if (!policy) return leader;
+  if (policy.mode === 'profile') return policy.profile ?? leader;
+  if (policy.mode !== 'rules') return leader;
+  const model = child.model?.toLowerCase();
+  const hit = policy.rules?.find((r) => !r.off && (!r.relation || r.relation === child.relation) && (!r.vendor || r.vendor === child.vendor)
+    && (!r.model || (!!model && model.includes(r.model.toLowerCase()))));
+  return (hit ? hit.profile : policy.fallback) ?? leader;
 }
 
 
@@ -153,6 +220,12 @@ export async function renameProfile(from: string, to: string, stateDir?: string)
     c.profiles = { ...others, [to]: p };
     const renames = Object.fromEntries(Object.entries(c.profileRenames ?? {}).filter(([old]) => old !== to).map(([old, cur]) => [old, cur === from ? to : cur]));
     c.profileRenames = { ...renames, [from]: to };
+    // 프로필들의 하위 세션 정책도 새 이름으로 — 화면의 고르기가 지금 이름을 보이게
+    const re = (n?: string) => (n === from ? to : n);
+    for (const q of Object.values(c.profiles) as Profile[]) {
+      const ch = q.child;
+      if (ch) q.child = JSON.parse(JSON.stringify({ ...ch, profile: re(ch.profile), fallback: re(ch.fallback), rules: ch.rules?.map((r) => ({ ...r, profile: re(r.profile) })) }));
+    }
     writeConfig(ap, c);
     return { from, to };
   });
@@ -253,7 +326,8 @@ export function profileSummary(p: Profile): string {
   const offNames = [...new Set(Object.entries(p.units ?? {}).filter(([k, v]) => !LOAD_KEYS.has(k) && !v && isUnitKey(k)).map(([k]) => unitLabel(k)))];
   const offLine = offNames.length ? `끈 항목 ${offNames.slice(0, 3).join(', ')}${offNames.length > 3 ? ` 외 ${offNames.length - 3}` : ''}` : null;
   const files = c.contextFiles ? `지침 파일 ${CONTEXT_LABELS[c.contextFiles]}` : null;
-  return [which, claude.length ? `Claude ${claude.join(' · ')}` : 'Claude 설정 끔', files, c.builtinSkills ? null : '내장 skill 숨김', offLine, p.prompt ? `system prompt ${p.prompt}` : null].filter(Boolean).join(' · ');
+  const ch = p.child, child = ch?.mode === 'profile' ? `하위 세션 ${ch.profile ?? '리더 프로필'}` : ch?.mode === 'rules' ? '하위 세션 조건별 규칙' : null; // ticket profile-child-default
+  return [which, claude.length ? `Claude ${claude.join(' · ')}` : 'Claude 설정 끔', files, c.builtinSkills ? null : '내장 skill 숨김', offLine, p.prompt ? `system prompt ${p.prompt}` : null, child].filter(Boolean).join(' · ');
 }
 // 요약 줄의 끈 항목 이름 (ticket profile-start-friction, 사용자 2026-12-06) — 개수만으로는 무엇을 껐는지 몰라 창을 열어야 했다. 도구는 도구 이름, slcode 절은 하나로 묶는다
 const UNIT_LABELS: Record<string, string> = {

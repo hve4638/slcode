@@ -108,7 +108,7 @@ const HELP = `usage: slcode [옵션] | slcode <동사> ...   (<s>·<to> 는 세�
 * ask <to> <text> [--timeout S]  묻고 답장을 기다린다
 * reply <id> <text>              받은 메시지에 답장
 팀원 (세션 안의 에이전트가 친다 — 사람이 새 세션을 열 때는 new)
-* team new [--cwd <folder> | --worktree [name]] [--subagent|-s | --teammate|-t | --detached|-d] [--wait] [--agent A] [--flow F [--var <이름>=<값>]...] [-n name] [-m model] [-e effort] [--mode M] [-o '<JSON>'] [-- <지시>]
+* team new [--cwd <folder> | --worktree [name]] [--subagent|-s | --teammate|-t | --detached|-d] [--wait] [--agent A] [--flow F [--var <이름>=<값>]...] [-n name] [-m model] [-e effort] [--mode M] [--profile P] [-o '<JSON>'] [-- <지시>]
                                  이 세션(리더)이 팀원 세션을 띄우고 id 를 출력한다. 작업 폴더는 --cwd, 생략하면 지금 폴더. 지시는 -- 뒤나 stdin(heredoc).
                                  --worktree: 지금 폴더가 속한 git checkout 의 HEAD 에서 새 브랜치 <name>(feat/x 도 된다)을 만들어 <repo>.worktrees/<name 의 / 를 -> 에서 띄운다.
                                  name 을 빼면 -n 이름에서 짓는다. 가른 브랜치는 git config branch.<name>.slcodeparent 에 적는다.
@@ -120,6 +120,7 @@ const HELP = `usage: slcode [옵션] | slcode <동사> ...   (<s>·<to> 는 세�
                                  notifyEnd: 리더가 닫지 않았는데 팀원이 끝나면 리더에게 kind=closed 메시지 (--subagent 기본 켜짐).
                                  cleanWithLeader: 리더가 닫힐 때 worktree 를 잃을 작업이 없으면 지운다 (endWithLeader 가 있어야, --subagent 기본 켜짐).
                                  -m 은 모델 이름 또는 anthropic:<모델>·openai:<모델>. 주지 않은 모델·effort·권한 모드는 리더를 따른다.
+                                 --profile 을 주지 않으면 리더 프로필의 '하위 세션' 정책을 따른다 (기본은 리더 프로필).
                                  --agent 는 .slcode/agents/<A>.md(리더 폴더에서 위로)·<상태 폴더>/agents/<A>.md 의 에이전트 정의 — 본문은 팀원의 지시문, frontmatter 의 model·effort·mode·relation·profile·flow 는 주지 않은 옵션의 기본값.
                                  --flow: 팀원이 뜨자마자 그 flow 를 시작한다(이름은 팀원 폴더에서 flow enter 처럼 찾고, 정의의 flow: 경로는 정의 파일 폴더 기준).
                                  첫 메시지는 <slcode-flow-enter:<flow>> 로 감싼 첫 노드 안내와 지시. 시작하지 못하면 팀원을 띄우지 않고 종료 코드 2. --wait 와는 쓰지 않는다.

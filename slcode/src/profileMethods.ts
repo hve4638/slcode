@@ -2,10 +2,10 @@
 // superlite 카드는 `slcode start-call`. plugins.*·prompt.* 와 같은 길이다. 화면은 web/profiles.js. 고치는 요청은 CLI `slcode profile` 과 같은 함수를 부른다.
 import { listPlugins } from 'slcode-plugin/agentPlugins';
 import { BUILTIN_DIR } from './client.js';
-import { addProfile, listProfiles, profileSummary, removeProfile, renameProfile, setProfile } from './profiles.js';
+import { addProfile, listProfiles, profileSummary, removeProfile, renameProfile, setChildPolicy, setProfile } from './profiles.js';
 import { CoreError, ERR } from './protocol.js';
 
-export const PROFILE_METHODS = ['profile.list', 'profile.add', 'profile.set', 'profile.remove', 'profile.rename', 'profile.catalog'] as const;
+export const PROFILE_METHODS = ['profile.list', 'profile.add', 'profile.set', 'profile.remove', 'profile.rename', 'profile.catalog', 'profile.setChild'] as const;
 export type ProfileMethod = (typeof PROFILE_METHODS)[number];
 
 const bad = (m: string) => new CoreError(ERR.badRequest, m);
@@ -36,6 +36,7 @@ export async function profileMethod(dir: string, method: ProfileMethod, params: 
       }
       case 'profile.remove': return await removeProfile(str(p.name, 'name'), dir);
       case 'profile.rename': return await renameProfile(str(p.from, 'from'), str(p.to, 'to'), dir);
+      case 'profile.setChild': return await setChildPolicy(str(p.name, 'name'), p.child, dir); // 프로필의 하위 세션 정책 (ticket profile-child-default)
     }
   } catch (e) { throw e instanceof CoreError ? e : bad((e as Error).message); }
 }

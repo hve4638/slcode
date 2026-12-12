@@ -35,7 +35,7 @@ import { InspectStore, maybeSweep } from './inspectDb.js';
 import { Activity } from './activity.js';
 import { enabledClaudePlugins, MARKETPLACE } from 'slcode-plugin/agentExport';
 import { pluginOverlaps } from './pluginOverlap.js';
-import { claudeLoad, DEFAULT_PROFILE, getProfile, listProfiles, loadSpec, profileSummary, sessionProfile, type Profile, type Units } from './profiles.js';
+import { childProfile, claudeLoad, DEFAULT_PROFILE, getProfile, listProfiles, loadSpec, profileSummary, sessionProfile, type Profile, type Units } from './profiles.js';
 import { promptOption } from './promptCapture.js';
 import { dropSections, effect, isUnitKey, join, pieces, slcodeSection, unitDef, unitOptions, UNITS, type UnitDef, type UnitValue } from './units.js';
 import { gitStatusText, pinBasis, pinnedBlocks, readPinned, writePinned } from './pinnedPrompt.js';
@@ -1181,9 +1181,14 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     // custom 세션의 팀원은 벤더를 주지 않으면 리더의 프로바이더도 따른다 (ticket slcode-custom-provider)
     const vendor = p.vendor ?? logFile.meta.vendor;
     const same = vendor === logFile.meta.vendor;
+    const model = p.model ?? (same ? session.model ?? undefined : undefined);
+    // 프로필 (ticket profile-child-default, 사용자 2026-12-12) — 준 것(team new --profile·에이전트 정의)이 먼저, 아니면 리더 프로필의 하위 세션 정책(없으면 리더의 프로필). 지운 프로필은 default
+    const relation = !options.link ? 'detached' : options.inputControl ? 'subagent' : 'teammate';
+    const lead = sessionProfile(logFile.meta.profile, P.dir);
+    const profile = p.profile ?? sessionProfile(childProfile(lead.profile.child, lead.name, { relation, vendor, ...(model ? { model } : {}) }), P.dir).name;
     return children.spawn({
-      cwd: p.cwd, vendor, ...(p.vendor === undefined && logFile.meta.provider ? { provider: logFile.meta.provider } : {}), title: p.title, model: p.model ?? (same ? session.model ?? undefined : undefined), effort: p.effort ?? (same ? session.effort ?? undefined : undefined),
-      permissionMode: p.mode ?? logFile.meta.permissionMode ?? undefined, profile: p.profile, env: p.env, params: p.params, prompt: p.prompt, raw: opts.raw, team: options, ...(p.agent ? { agent: p.agent } : {}), ...(p.worktree ? { worktree: p.worktree } : {}), ...(p.flowNode ? { flowNode: p.flowNode } : {}), ...(p.flow ? { flow: p.flow } : {}), ...(flowVars ? { flowVars } : {}),
+      cwd: p.cwd, vendor, ...(p.vendor === undefined && logFile.meta.provider ? { provider: logFile.meta.provider } : {}), title: p.title, model, effort: p.effort ?? (same ? session.effort ?? undefined : undefined),
+      permissionMode: p.mode ?? logFile.meta.permissionMode ?? undefined, profile, env: p.env, params: p.params, prompt: p.prompt, raw: opts.raw, team: options, ...(p.agent ? { agent: p.agent } : {}), ...(p.worktree ? { worktree: p.worktree } : {}), ...(p.flowNode ? { flowNode: p.flowNode } : {}), ...(p.flow ? { flow: p.flow } : {}), ...(flowVars ? { flowVars } : {}),
       ...(logFile.meta.inspect ? { inspect: true } : {}),
     });
   }

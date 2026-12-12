@@ -71,18 +71,12 @@ export function previewDialog(h, rpc, get, { inline = false } = {}) {
   const unsetBtn = (sv, k) => (sv.prof && !sv.ro && k in (sv.prof.profile.units ?? {}) ? h('button', { class: 'pback', title: '정한 값 지우기 (기본값 따름)', 'aria-label': '정한 값 지우기', onclick: (e) => { e.stopPropagation(); unitDraft.set(k, null); commit(); } }, glyph('undo')) : null);
   /** 프로필 모드면 바꾼 것을 바로 저장한다 */
   const commit = () => { const g = viewOf(get()); if (g.profile) void save(g, true); else paint(); };
-  /** 프로필 모드의 일반 탭 — 이 프로필이 정한 값과, 프로필 창이 주는 조각(프롬프트 고르기). 이름 바꾸기·복제·지우기는 프로필 창 머리줄의 메뉴에 */
+  /** 프로필 모드의 일반 탭 — 요약과 프로필 창이 주는 조각(프롬프트 고르기·하위 세션). 이름 바꾸기·복제·지우기는 프로필 창 머리줄의 메뉴에.
+   *  '기본값과 다르게 정한 항목' 목록은 뺐다 (사용자 2026-12-12 — 프로필 단위 diff 는 따로) */
   function profSheet(g) {
-    // 모르는 키(없앤 claude.skillDesc: 등)는 config.json 에 남아도 보이지 않는다 — 지우지 않고 무시 (사용자 2026-12-10)
-    const sv = g.session(), r = sv.prof, pu = Object.fromEntries(Object.entries(r.profile.units ?? {}).filter(([k]) => !k.includes(':') || kindOf(k) in DYN));
-    const where = (k) => (k.startsWith('slcode.') || k.startsWith('claude.sys:') ? 'prompt' : k.startsWith('claude.skill:') ? 'skill' : /^claude\.(tool|agent):/.test(k) ? 'tool' : 'adv');
-    const label = { prompt: '프롬프트', skill: '스킬', tool: '도구', adv: '고급 설정' };
-    const plugs = sv.plugins.filter((p) => p.own != null);
+    const r = g.session().prof;
     return [kv([['요약', r.summary], ['적용', '바꾸면 바로 저장되고, 이 프로필로 여는 새 세션부터 적용됩니다']]),
-      g.parts.general?.(),
-      h('div', { class: 'uown' }, h('h3', {}, `기본값과 다르게 정한 항목 ${Object.keys(pu).length + plugs.length}`),
-        ...plugs.map((p) => h('button', { class: 'uexc', onclick: () => { tab = 'plug'; sel.set('plug', `g${p.name}`); paint(); } }, h('span', {}, p.name), h('span', { class: 'dim' }, `플러그인 · ${p.own ? '켬' : '끔'}`), glyph('next'))),
-        ...Object.keys(pu).map((k) => h('button', { class: 'uexc', onclick: () => { const t = where(k); if (t === 'adv') goUnit(k); else { tab = t; paint(); } } }, h('span', {}, unitOf(k)?.[1] ?? k), h('span', { class: 'dim' }, `${label[where(k)]} · ${pu[k] ? '켬' : '끔'}`), glyph('next'))))];
+      g.parts.general?.()];
   }
   // 지시문·AGENTS.md 탭은 줄을 차례로 쌓는다 — 목록의 줄을 누르면 그 자리로 스크롤하고(다른 묶음의 줄이면 그 묶음의 글로 바꾼다), 스크롤하면 지금 보는 줄을 목록에 표시한다 (사용자 2026-11-27)
   let jump = null, lock = null, shownTab = null; // jump: 다음 paint 뒤에 갈 줄, lock: 눌러서 가는 동안 스크롤이 표시를 바꾸지 않게

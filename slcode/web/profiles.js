@@ -4,6 +4,8 @@
 // 이 파일은 프로필에만 있는 것을 세션 구성 창에 조각(parts)으로 건넨다: 일반 탭의 프롬프트 고르기, 플러그인 탭의 part·옵션. 이름 바꾸기·복제·지우기는 머리줄의 ⋮ 메뉴에 둔다(사용자 2026-12-09).
 // 세션 구성 창은 .prpanel 밖(.acf)에 둔다 — 두 화면이 같은 class 이름(.tabs·.sw·.grp 등)을 따로 꾸민다.
 // 요청은 call(method, params) — 웹은 시작 화면 서버의 api/, superlite 카드는 카드가 `slcode start-call` 로 중계한다.
+// 일반 탭의 '하위 세션' (ticket profile-child-default, 사용자 2026-12-12) — 이 프로필로 뜬 세션이 서브에이전트·팀원을 띄울 때의 프로필 정책. 드롭다운 하나(리더 프로필·프로필 지정·조건별 규칙)로 고르고,
+// 조건별 규칙은 방화벽처럼 위에서부터 처음 맞는 규칙. 맨 아래 '그 밖의 하위 세션' 이 fallback. 바꾸면 바로 저장한다(profile.setChild — 정책 통째로)
 
 const el = (tag, attrs = {}, ...kids) => {
   const n = document.createElement(tag);
@@ -17,7 +19,7 @@ const el = (tag, attrs = {}, ...kids) => {
 };
 // 버튼 아이콘 — settings.js 의 glyph 와 같은 것(Lucide, ISC, 고지는 app.js 의 ICONS 위). 시작 화면 모듈은 따로 실려 거기서 가져오지 못한다.
 // 글자(+ ‹ ›)는 글꼴마다 앉는 높이가 달라 Windows 에서 한글과 어긋났다 (ticket slcode-glyph-icons-to-svg, 사용자 2026-11-26)
-const GLYPHS = { plus: '<path d="M5 12h14"/><path d="M12 5v14"/>', next: '<path d="m9 18 6-6-6-6"/>', back: '<path d="m15 18-6-6 6-6"/>',
+const GLYPHS = { plus: '<path d="M5 12h14"/><path d="M12 5v14"/>', up: '<path d="m18 15-6-6-6 6"/>', down: '<path d="m6 9 6 6 6-6"/>', next: '<path d="m9 18 6-6-6-6"/>', back: '<path d="m15 18-6-6 6-6"/>',
   max: '<path d="M15 3h6v6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/><path d="M9 21H3v-6"/>', min: '<path d="m14 10 7-7"/><path d="M20 10h-6V4"/><path d="m3 21 7-7"/><path d="M4 14h6v6"/>',
   more: '<circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/>',
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>', undo: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>', check: '<path d="M20 6 9 17l-5-5"/>', x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>' };
@@ -33,7 +35,8 @@ export function profilesPanel(call, { openPrompt, previewDialog, h } = {}) {
   // 대화상자는 panel 에 두고 그리기는 body 만 바꾼다 — 저장이 끝나 다시 그려도 열린 창이 닫히지 않는다
   const panel = el('div', { class: 'prpanel' }), head = el('div', { class: 'phd' }), host = el('div', { class: 'acf pvhost' });
   const dlgs = el('div', { class: 'prpanel' }); // 이름 바꾸기·지우기 창 — .prpanel dialog 꼴
-  const right = el('div', { class: 'pright' }, el('div', { class: 'prpanel' }, head), host);
+  const rulesHost = el('div', { class: 'prpanel' }); // 조건별 규칙 편집 화면 — 열려 있으면 세션 구성 창 대신
+  const right = el('div', { class: 'pright' }, el('div', { class: 'prpanel' }, head), host, rulesHost);
   const root = el('div', { class: 'prpage' }, panel, right, dlgs);
   // 전체 보기 (사용자 2026-12-09) — 오른쪽 칸(머리줄 + 세션 구성 창)이 창 전체를 덮는다. 머리줄을 함께 올려 프로필 이름과 돌아오는 단추가 보이게 한다. Esc 로도 돌아온다
   let full = false;
@@ -57,10 +60,10 @@ export function profilesPanel(call, { openPrompt, previewDialog, h } = {}) {
   }
   // 열린 대화상자·메뉴가 있으면 Esc 는 그것만 닫는다
   // 문서에 단다 — 단추를 누르면 다시 그려져 초점이 body 로 가므로 root 에 달면 Esc 가 닿지 않는다. 창을 닫은 뒤(root 가 빠지면) 스스로 뗀다
-  const onKey = (e) => { if (!root.isConnected) { document.removeEventListener('keydown', onKey); return; } if (full && e.key === 'Escape' && !document.querySelector('dialog[open], :popover-open')) setFull(false); };
+  const onKey = (e) => { if (!root.isConnected) { document.removeEventListener('keydown', onKey); return; } if (e.key !== 'Escape' || document.querySelector('dialog[open], :popover-open')) return; if (S.rules) openRules(false); else if (full) setFull(false); };
   document.addEventListener('keydown', onKey);
   const status = el('span', { class: 'pstat' });
-  const S = { rows: null, plugins: [], prompts: [], sel: null, error: null, saved: false, busy: false };
+  const S = { rows: null, plugins: [], prompts: [], sel: null, rules: false, error: null, saved: false, busy: false };
   let savedTimer;
   // 도구·스킬 목록 (profile.catalog) — 캐시를 먼저, 그 뒤 다시 받은 것(프롬프트 글도 이때만 온다). 프로필과 상관없이 하나 — 빈 폴더에서 받아 프로젝트 것은 없다
   const C = { cat: null, first: null, fresh: null };
@@ -123,7 +126,8 @@ export function profilesPanel(call, { openPrompt, previewDialog, h } = {}) {
           ctl: [el('select', { class: 'val', 'aria-label': '쓸 프롬프트', disabled: r.builtin, onchange: (e) => void (e.target.value ? set(r, `system-prompt=${e.target.value}`) : unset(r, 'system-prompt')) },
             el('option', { value: '', selected: !cur }, '벤더 기본'),
             S.prompts.map((x) => el('option', { value: x.name, selected: x.name === cur }, x.name))),
-          el('button', { class: 'btn', onclick: () => openPrompt?.(chosen?.name ?? null) }, '편집')] })));
+          el('button', { class: 'btn', onclick: () => openPrompt?.(chosen?.name ?? null) }, '편집')] })),
+      childPart(r));
   }
   /** 플러그인 탭 — 고른 에이전트 플러그인의 part·옵션 (켜고 끄기는 세션 구성 창의 줄 끝 스위치) */
   const plugPart = (r, name) => { const x = S.plugins.find((y) => y.name === name); return x ? el('div', { class: 'prpanel prpart' }, pluginDetail(r, x)) : null; };
@@ -185,6 +189,58 @@ export function profilesPanel(call, { openPrompt, previewDialog, h } = {}) {
       err, el('div', { class: 'acts' }, cancel(), el('button', { class: 'btn danger', onclick: () => void submit(err, 'profile.remove', { name: r.name }, () => { S.sel = null; }) }, '지우기')));
   }
 
+  // ---------- 하위 세션 ----------
+  const MODES = [['leader', '리더 프로필 (기본값)'], ['profile', '프로필 지정'], ['rules', '조건별 규칙']];
+  const RELS = [['', '모든 관계'], ['subagent', '서브에이전트'], ['teammate', '팀원'], ['detached', '독립 세션']];
+  const VENDORS = [['', '모든 벤더'], ['claude', 'Claude'], ['codex', 'Codex'], ['antigravity', 'Antigravity']];
+  let lock = false; // 기본 제공 프로필이면 고르기를 잠근다 (childPart 가 그리는 동안)
+  const pick = (opts, cur, onchange, label, cls = 'val') => el('select', { class: cls, 'aria-label': label, disabled: S.busy || lock, onchange: (e) => onchange(e.target.value) },
+    opts.map(([v, t]) => el('option', { value: v, selected: v === (cur ?? '') }, t)));
+  /** 프로필 고르기 — 비운 값은 리더 프로필. 지운 프로필 이름이 남아 있으면 그 이름을 보이고 default 로 뜬다고 적는다 */
+  const profPick = (cur, onchange, label, cls) => pick([['', '리더 프로필'], ...S.rows.map((x) => [x.name, x.name]),
+    ...(cur && !S.rows.some((x) => x.name === cur) ? [[cur, `${cur} (없음 · default 로 뜸)`]] : [])], cur, onchange, label, cls);
+  /** 그 프로필의 정책과 통째로 저장하는 put */
+  const policyOf = (r) => { const c = r.profile.child ?? { mode: 'leader' }; return { c, rules: c.rules ?? [], put: (patch) => void change('profile.setChild', { name: r.name, child: { ...c, ...patch } }) }; };
+  /** 일반 탭의 '하위 세션' — 모드 고르기와 프로필 지정. 조건별 규칙은 한 줄 요약과 '편집' 으로 따로 연다 (사용자 2026-12-12) */
+  function childPart(r) {
+    lock = r.builtin;
+    const { c, rules, put } = policyOf(r), on = rules.filter((x) => !x.off).length;
+    return el('div', { class: 'cpane' },
+      el('section', {}, el('h3', {}, '하위 세션'),
+        row({ label: '프로필 정책', desc: '이 프로필로 뜬 세션이 하위 세션(서브에이전트·팀원·독립 세션)을 띄울 때 적용됩니다. team new --profile 이나 에이전트 정의의 profile 이 우선합니다.',
+          ctl: pick(MODES, c.mode, (v) => put({ mode: v }), '프로필 정책') }),
+        c.mode === 'profile' ? row({ label: '프로필', desc: '모든 하위 세션이 이 프로필로 뜹니다.', ctl: profPick(c.profile, (v) => put({ profile: v }), '프로필') }) : null,
+        c.mode === 'rules' ? row({ label: '규칙', desc: `규칙 ${rules.length}개${on < rules.length ? ` (켜진 것 ${on}개)` : ''} · 그 밖의 하위 세션 → ${c.fallback ?? '리더 프로필'}`,
+          ctl: el('button', { class: 'btn', onclick: () => openRules(true) }, '편집') }) : null));
+  }
+  /** 조건별 규칙 편집 화면 — 프로필 창 오른쪽을 차지한다. 머리줄의 ‹ 나 Esc 로 일반 탭에 돌아간다 */
+  function rulesPane(r) {
+    lock = r.builtin;
+    const { c, rules, put } = policyOf(r);
+    const putRule = (i, patch) => put({ rules: rules.map((x, j) => { if (j !== i) return x; const n = { ...x, ...patch }; for (const k of Object.keys(n)) if (n[k] === '' || n[k] === false) delete n[k]; return n; }) });
+    const move = (i, d) => { const rs = [...rules]; [rs[i], rs[i + d]] = [rs[i + d], rs[i]]; put({ rules: rs }); };
+    const ib = (name, title, onclick, disabled) => el('button', { class: 'ico', title, 'aria-label': title, disabled: disabled || S.busy || lock, onclick }, glyph(name));
+    const ruleRow = (x, i) => el('div', { class: `crule${x.off ? ' off' : ''}` },
+      el('button', { class: `sw${x.off ? '' : ' on'}`, role: 'switch', 'aria-checked': String(!x.off), title: x.off ? '꺼짐 · 건너뜀' : '켜짐', 'aria-label': `규칙 ${i + 1} 켜기`, disabled: S.busy || lock, onclick: () => putRule(i, { off: !x.off }) }),
+      pick(RELS, x.relation, (v) => putRule(i, { relation: v }), `규칙 ${i + 1} 관계`, 'val'),
+      pick(VENDORS, x.vendor, (v) => putRule(i, { vendor: v }), `규칙 ${i + 1} 벤더`, 'val'),
+      el('input', { class: 'val', value: x.model ?? '', placeholder: '모든 모델', title: '모델 이름에 입력한 문자열이 포함되면 맞습니다 (대소문자 무시, 예: haiku)', 'aria-label': `규칙 ${i + 1} 모델`, disabled: S.busy || lock,
+        onchange: (e) => putRule(i, { model: e.target.value.trim() }) }),
+      el('span', { class: 'to' }, '→'),
+      profPick(x.profile, (v) => putRule(i, { profile: v }), `규칙 ${i + 1} 프로필`, 'val'),
+      el('span', { class: 'cacts' }, ib('up', '위로', () => move(i, -1), i === 0), ib('down', '아래로', () => move(i, 1), i === rules.length - 1),
+        ib('x', '규칙 지우기', () => put({ rules: rules.filter((_, j) => j !== i) }))));
+    return el('div', { class: 'cpane crpane' },
+      el('div', { class: 'cnote' }, '위에서부터 처음 맞는 규칙을 적용하며, 끈 규칙은 건너뜁니다. 모델은 하위 세션의 실제 모델 이름에 입력한 문자열이 포함되면 맞습니다.'),
+      el('div', { class: 'crules' },
+        el('div', { class: 'crule chd' }, el('span'), el('span', {}, '관계'), el('span', {}, '벤더'), el('span', {}, '모델'), el('span'), el('span', {}, '프로필'), el('span')),
+        rules.map(ruleRow),
+        el('div', { class: 'crule fb' }, el('span', { class: 'fbl' }, '그 밖의 하위 세션'), el('span', { class: 'to' }, '→'),
+          profPick(c.fallback, (v) => put({ fallback: v }), '그 밖의 하위 세션 프로필', 'val'), el('span', { class: 'cacts' }))),
+      el('button', { class: 'add', disabled: S.busy || lock, onclick: () => put({ rules: [...rules, {}] }) }, glyph('plus'), '규칙 추가'));
+  }
+  function openRules(on) { S.rules = on; if (on) { full = false; right.classList.remove('full'); } draw(); }
+
   // ---------- 그리기 ----------
   // 세션 구성 창(app.js)의 복사 단추와 같은 꼴 — 아이콘 단추라야 원문 상자 오른쪽 위에 앉는다(글자 단추는 상자 아래로 떨어졌다, 사용자 2026-12-10)
   const copyBtn = (text) => el('button', { class: 'ico', title: '복사', 'aria-label': '복사', onclick: async (e) => {
@@ -207,9 +263,18 @@ export function profilesPanel(call, { openPrompt, previewDialog, h } = {}) {
     if (!S.rows) { panel.replaceChildren(el('div', { class: 'none' }, S.error ? '' : '읽는 중…')); return; }
     const r = cur();
     panel.replaceChildren(el('div', { class: 'plist' },
-      S.rows.map((p) => el('button', { class: 'pitem', 'aria-current': String(p === r), onclick: () => { S.sel = p.name; S.error = null; draw(); } },
+      S.rows.map((p) => el('button', { class: 'pitem', 'aria-current': String(p === r), onclick: () => { S.sel = p.name; S.rules = false; S.error = null; draw(); } },
         el('span', { class: 'nm' }, p.name), p.builtin ? el('span', { class: 'kind' }, '기본 제공') : null)),
       el('button', { class: 'add', onclick: () => newDialog(r.name) }, glyph('plus'), '새 프로필')));
+    // 조건별 규칙 편집 화면 — 정책이 조건별 규칙이 아니게 되면(다른 곳에서 바꿈) 닫는다. .acf.pvhost 의 display 가 hidden 을 덮어 style 로 가린다
+    if (S.rules && r.profile.child?.mode !== 'rules') S.rules = false;
+    host.style.display = S.rules ? 'none' : ''; rulesHost.replaceChildren();
+    if (S.rules) {
+      head.replaceChildren(el('button', { class: 'ico back', title: '일반 탭으로 (Esc)', 'aria-label': '일반 탭으로', onclick: () => openRules(false) }, glyph('back')),
+        el('h2', { title: r.name }, r.name), el('span', { class: 'dim' }, '하위 세션 · 조건별 규칙'));
+      rulesHost.replaceChildren(rulesPane(r));
+      return;
+    }
     // 전체 보기에서는 시작 화면 머리줄의 ‹ 가 가려진다 — 이름 왼쪽의 ‹ 로 전체 보기를 끝내고 프로필 목록으로 (사용자 2026-12-10)
     head.replaceChildren(...[...(full ? [el('button', { class: 'ico back', title: '프로필 목록 (Esc)', 'aria-label': '프로필 목록으로', onclick: () => setFull(false) }, glyph('back'))] : []), el('h2', { title: r.name }, r.name),
       ...(r.builtin ? [el('span', { class: 'lock' }, '기본 제공')] : []), el('span', { class: 'grow' }),
@@ -218,5 +283,5 @@ export function profilesPanel(call, { openPrompt, previewDialog, h } = {}) {
   }
   draw();
   view.open('session');
-  return { el: root, status, load, /** system prompt 편집 창에서 돌아올 때 — 그 프로필의 일반 탭으로 */ show: (name) => { if (name) S.sel = name; view.open('session'); return load(); } };
+  return { el: root, status, load, /** system prompt 편집 창에서 돌아올 때 — 그 프로필의 일반 탭으로 */ show: (name) => { if (name) S.sel = name; S.rules = false; view.open('session'); return load(); } };
 }

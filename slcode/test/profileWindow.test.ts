@@ -151,9 +151,25 @@ test('웹 시작 화면의 프로필 창: 세션 구성 창과 같은 탭(첫 �
     const tabs = `[...document.querySelectorAll('.pvd .tabs button')].map((x) => x.firstChild.textContent)`;
     assert.deepEqual(await b.ev(tabs), ['일반', '프롬프트', '도구', '스킬', '플러그인', '고급 설정'], 'AGENTS.md 탭은 없다(실릴 파일은 폴더마다 다르다)');
     assert.equal(await b.ev(`document.querySelector('.prpage .phd h2').textContent`), 'w', '사용자 프로필을 먼저 고른다');
-    // 일반 탭 — 기본값과 다르게 정한 항목(default 를 복제했다)과 프롬프트·관리
-    assert.match(await b.ev(`document.querySelector('.pvd .uown h3').textContent`), /^기본값과 다르게 정한 항목 \d+$/);
-    assert.equal(await b.ev(`[...document.querySelectorAll('.pvd .prpart h3')].map((x) => x.textContent).join(',')`), 'system prompt');
+    // 일반 탭 — 요약과 프롬프트·하위 세션. 기본값과 다르게 정한 항목 목록은 없다 (사용자 2026-12-12)
+    assert.equal(await b.ev(`!!document.querySelector('.pvd .uown')`), false);
+    assert.equal(await b.ev(`[...document.querySelectorAll('.pvd .prpart h3')].map((x) => x.textContent).join(',')`), 'system prompt,하위 세션');
+    // 하위 세션 (ticket profile-child-default) — 드롭다운으로 조건별 규칙을 고르면 규칙 칸이 열리고, 규칙을 더하면 바로 저장한다
+    const childSel = `document.querySelector('.pvd .cpane select[aria-label="프로필 정책"]')`;
+    assert.equal(await b.ev(`${childSel}.value`), 'leader');
+    await b.ev(`(() => { const s = ${childSel}; s.value = 'rules'; s.dispatchEvent(new Event('change')); })()`);
+    // 조건별 규칙은 일반 탭에 요약과 '편집' 만 — 누르면 프로필 창 오른쪽이 규칙 편집 화면이 되고, Esc 로 돌아온다 (사용자 2026-12-12)
+    const editBtn = `[...document.querySelectorAll('.pvd .cpane button.btn')].find((x) => x.textContent === '편집')`;
+    await b.until(`${editBtn} && !document.querySelector('.pvd .cpane .crule')`, '조건별 규칙 요약');
+    await b.ev(`${editBtn}.click()`);
+    await b.until(`document.querySelector('.crpane .crule.fb') && !document.querySelector('.crpane .add').disabled`, '규칙 편집 화면');
+    assert.equal(await b.ev(`document.querySelector('.prpage .phd .dim').textContent`), '하위 세션 · 조건별 규칙');
+    await b.ev(`document.querySelector('.crpane .add').click()`);
+    await b.until(`document.querySelectorAll('.crpane .crule:not(.chd):not(.fb)').length === 1`, '규칙 추가');
+    assert.deepEqual(config(dir).profiles.w.child, { mode: 'rules', rules: [{}] });
+    await b.ev(`document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+    await b.until(`!document.querySelector('.crpane') && ${editBtn}`, '일반 탭으로');
+    await b.until(`document.querySelector('.pvsave').textContent === ''`, '저장 알림이 사라짐');
     // 관리 메뉴 — 머리줄 ⋮ 에 이름 바꾸기·복제·지우기, 고르면 그 창이 열린다
     await b.ev(`document.querySelector('.prpage .phd button.more').click()`);
     assert.deepEqual(await b.ev(`[...document.querySelectorAll('.prmenu button')].map((x) => x.textContent)`), ['이름 바꾸기', '복제', '지우기']);

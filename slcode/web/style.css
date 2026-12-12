@@ -1710,6 +1710,25 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .prpanel .pd .row:first-child { padding-top: 4px; }
 .prpanel .pd h4 { margin: 16px 0 0; font-size: 12px; font-weight: 600; color: var(--acf-muted); }
 .prpanel .pd .row.sub { padding: 6px 0; min-height: 40px; }
+/* 하위 세션의 프로필 (ticket profile-child-default) — 프로필 편집 창 일반 탭의 정책과 조건별 규칙 편집 화면. 규칙 한 줄은 켬·관계·벤더·모델 → 프로필·순서 단추, 맨 아래 '그 밖의 하위 세션' 은 조건 칸을 하나로 */
+.prpanel .cpane .row select.val { width: 200px; }
+.prpanel .cnote { font-size: 12px; line-height: 18px; color: var(--acf-muted); margin-bottom: 8px; }
+.prpanel .crules { display: flex; flex-direction: column; gap: 6px; }
+.prpanel .crule { display: grid; grid-template-columns: 32px repeat(3, minmax(0, 1fr)) 12px minmax(0, 1.2fr) 84px; align-items: center; gap: 6px; max-width: 760px; }
+.prpanel .crule .val { width: 100%; }
+.prpanel .crule.off > :not(.sw):not(.cacts) { opacity: .45; }
+.prpanel .crule.fb { padding-top: 6px; border-top: 1px solid var(--acf-line); }
+.prpanel .crpane { max-width: 760px; padding-top: 12px; } /* 조건별 규칙 편집 화면 */
+.prpanel .crule.chd { font-size: 11px; color: var(--acf-muted); padding-left: 2px; }
+.prpanel .crule.fb .fbl { grid-column: 1 / 5; font-size: 13px; color: var(--acf-muted); padding-left: 4px; }
+.prpanel .crule .to { color: var(--acf-muted); text-align: center; }
+.prpanel .crule .cacts { display: flex; gap: 2px; }
+.prpanel .crule button.ico { width: 26px; height: 26px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--acf-muted); display: inline-flex; align-items: center; justify-content: center; }
+.prpanel .crule button.ico:hover:not(:disabled) { background: var(--acf-soft); color: var(--acf-fg); }
+.prpanel .crule button.ico:disabled { opacity: .3; cursor: default; }
+.prpanel .crule button.ico svg.gi { width: 15px; height: 15px; }
+.prpanel .cpane .add { display: flex; align-items: center; gap: 6px; }
+.prpanel .cpane .add svg.gi { width: 14px; height: 14px; }
 /* 대화상자 */
 .prpanel dialog, .spanel dialog { width: min(400px, calc(100vw - 32px)); padding: 16px 18px; border: 1px solid var(--acf-line); border-radius: 8px; background: var(--acf-bg); color: var(--acf-fg); font: 14px/20px var(--acf-sans); }
 .prpanel dialog::backdrop, .spanel dialog::backdrop { background: rgba(0,0,0,.4); }
