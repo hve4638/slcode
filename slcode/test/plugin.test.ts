@@ -665,7 +665,7 @@ test('main closeTeammate: 부모가 있는 살아 있는 세션만 close --force
   assert.ok(!calls.some((c) => c.includes('cards.open {"id":"w9"')), '창이 먼저 연 팀원은 또 열지 않는다');
   assert.ok(calls.includes('call w$3 slcode/cards.open {"id":"w8","tmux":"$3","parent":"lead"}'));
 });
-test('renderer: 카드 없는 살아 있는 팀원은 리더 카드 아래에 조용히 연다 — 갓 뜬 팀원·flow 팀원 노드·카드가 있는 팀원·리더 카드가 없는 팀원은 두고, 사용자가 제거한 카드의 팀원은 닫는다', async () => {
+test('renderer: 카드 없는 살아 있는 팀원은 갓 떴어도 리더 카드 아래에 조용히 연다 — flow 팀원 노드·카드가 있는 팀원·리더 카드가 없는 팀원은 두고, 사용자가 제거한 카드의 팀원은 닫는다', async () => {
   const opens: any[][] = [], hostCalls: unknown[][] = [];
   const store: Record<string, any> = { owners: { lead: 'kLead' }, cards: { has: 'card-has' } };
   let onMsg: (m: any, from: any) => void = () => {}, onRemoved: (ev: any) => void = () => {};
@@ -692,15 +692,17 @@ test('renderer: 카드 없는 살아 있는 팀원은 리더 카드 아래에 �
   onMsg({ type: 'tab', key: 'kLead' }, { tabId: 'tLead' });
   onMsg({ type: 'count' }, { tabId: 'tLead' });
   await tick();
-  assert.deepEqual(opens.map((o) => [o[1].id, o[2].opener, o[2].child]), [['lost', 'tLead', true]]);
+  // 갓 뜬 팀원도 기다리지 않는다 — team new 와는 main 의 adopt 표가 하나를 고른다 (ticket teammate-card-adopt-trigger)
+  assert.deepEqual(opens.map((o) => [o[1].id, o[2].opener, o[2].child]), [['lost', 'tLead', true], ['young', 'tLead', true]]);
   assert.ok(hostCalls.some((c) => c[0] === 'want' && c[1] === 'lost'));
   // 카드 화면이 세션 id 를 알리면 기록한다 — 그 뒤로는 다시 열지 않는다
   onMsg({ type: 'known', id: 'lost', key: 'kLost', owner: 'card-lost' }, { tabId: 'tLost' });
+  onMsg({ type: 'known', id: 'young', key: 'kYoung', owner: 'card-young' }, { tabId: 'tYoung' });
   await tick();
   assert.equal(store.cards.lost, 'card-lost'); assert.equal(store.owners.lost, 'kLost');
   onMsg({ type: 'count' }, { tabId: 'tLead' });
   await tick();
-  assert.equal(opens.length, 1);
+  assert.equal(opens.length, 2);
   // 사용자가 카드를 제거 — 그 세션을 닫으라고 main 에, 기록은 지운다. 교체(replaced)로 사라진 카드는 닫지 않는다
   onRemoved({ kind: 'card.removed', card: 'card-lost', pluginId: 'slcode', reason: 'close' });
   onRemoved({ kind: 'card.removed', card: 'card-has', pluginId: 'slcode', reason: 'replaced' });
@@ -727,6 +729,22 @@ test('renderer: 구독한 뒤 떠 있는 카드에 hello 를 보낸다 — 그 �
   onMsg({ type: 'tab', key: 'kLead' }, { tabId: 'tLead' }); // 카드의 답
   await cards.open({ id: 'mate', parent: 'lead' });
   assert.deepEqual(opens.map((o) => [o[1].id, o[2].opener, o[2].child]), [['mate', 'tLead', true]]);
+});
+// ---- 팀원이 생긴 순간 (ticket teammate-card-adopt-trigger) — 리더 core 의 session.children 에 처음 보는 팀원이 있으면 renderer 에 count 를 부탁해 adopt 가 돈다.
+// 팀원의 상태·승인만 바뀐 방송, 다른 세션의 방송에는 부탁하지 않는다
+test('카드: session.children 에 처음 보는 팀원이 오면 renderer 에 count 를 부탁한다', async () => {
+  const card = await mountCard({ key: 'kLead', id: 's1' });
+  const counts = () => card.posts.filter((m) => m.type === 'count').length;
+  const kid = (id: string, state = 'idle') => ({ id, title: null, state, pending: [] });
+  const before = counts();
+  card.msg({ event: 'session.children', params: { id: 's1', children: [kid('w1')] } });
+  assert.equal(counts(), before + 1, '새 팀원');
+  card.msg({ event: 'session.children', params: { id: 's1', children: [kid('w1', 'running')] } });
+  card.msg({ event: 'session.children', params: { id: 'other', children: [kid('w9')] } });
+  assert.equal(counts(), before + 1, '상태만 바뀐 방송·다른 세션의 방송');
+  card.msg({ event: 'session.children', params: { id: 's1', children: [kid('w1'), kid('w2')] } });
+  assert.equal(counts(), before + 2, '또 새 팀원');
+  await card.restore();
 });
 test('카드: 구독한 뒤 tab 을 알리고, renderer 의 hello 에 tab 으로 다시 답한다', async () => {
   const card = await mountCard({ key: 'kLead', id: 's1' });

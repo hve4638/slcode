@@ -132,6 +132,7 @@ export function mount(el, ctx) {
     title: null, state: null, dot: null, icon: null, conn: null, unsub: null, attached: false, hello: false, lost: false, closing: false,
     web: null, url: null, frame: null, shown: null, port: null, fwd: new Map(), portSeq: 0,
     nextId: 1, pending: new Map(), starting: null, note: null, error: null,
+    kids: new Set(), // session.children 에서 본 팀원 id
     fatal: null, early: 0, // 이 시도에서 slcode 가 낸 {fatal}, 살아 있는 것을 보지 못한 채 연달아 끝난 횟수
   };
   const flat = { on: false }; // 이 문서에 화면을 그렸다 (enterFlat)
@@ -180,6 +181,9 @@ export function mount(el, ctx) {
   }
   function onEvent(event, p) {
     if (event === 'session.changed') { c.state = p.state; c.title = p.title; applyTitle(); applyIcon(p); dot(); return; }
+    // 이 세션에 팀원이 생겼다 — renderer 의 adopt 가 카드 없는 팀원을 이 카드 아래에 열게 다시 센다. team new 가 카드를 열지 못해도(SUPERLITE_SOCK 이 낡은 리더)
+    // 곧바로 열린다. 팀원의 상태·승인이 바뀔 때도 오므로 처음 보는 팀원이 있을 때만 (ticket teammate-card-adopt-trigger)
+    if (event === 'session.children') { if (p.id === c.id && p.children.some((k) => !c.kids.has(k.id))) { for (const k of p.children) c.kids.add(k.id); countLive(); } return; }
     if (event === 'session.closed') {
       c.state = 'exited'; dot(); countLive();
       // 일부러 끝났다(ENDED — land 한 팀원의 slcode close, 리더가 닫은 팀원, 답하고 닫힌 서브에이전트) — "연결 끊김" 으로 남기지 않고 닫기 요청([D], 사용자가 확인한다).

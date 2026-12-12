@@ -84,13 +84,13 @@ export function activate(api) {
   }, { scope: 'own' });
 
   // ---- 사이드바: 세션 목록 (slcode list — 살아 있는 세션만, 사용자 2026-10-04). 목록은 여기서 세어 배지와 사이드바 화면에 같이 준다
-  // 활성화·카드 기동/종료·카드 제거 때, 그리고 사이드바가 보이는 동안 몇 초마다(화면의 refresh) 다시 센다 (ticket slcode-sidebar-orca)
+  // 활성화·카드 기동/종료·카드 제거 때, 리더 카드에 팀원이 생겼을 때, 그리고 사이드바가 보이는 동안 몇 초마다(화면의 refresh) 다시 센다 (ticket slcode-sidebar-orca)
   // 아이콘은 codicon agent — hubot 은 GitHub 마스코트라 바꿨다 (ticket slcode-agent-icon, 사용자 2026-11-27)
   api.sidebar.register(SIDEBAR, { icon: 'agent', title: 'slcode', view: SIDEBAR });
   async function count() {
     try {
       const [{ rows: all, now }, at] = await Promise.all([host('sidebar'), placement()]);
-      void adopt(all, now).catch(() => {});
+      void adopt(all).catch(() => {});
       const rows = at ? all.filter((r) => at.has(r.id)).map((r) => ({ ...r, at: at.get(r.id) })) : all;
       void api.sidebar.setBadge(SIDEBAR, rows.length || null);
       void api.views.post({ type: 'rows', rows, now });
@@ -98,15 +98,13 @@ export function activate(api) {
   }
   /** 카드 없는 팀원에게 카드를 (ticket slcode-flow-superlite-robustness, 사용자 2026-12-01) — 창이 없거나 연결이 끊긴 동안 뜬 팀원은 team new 가 카드를 열지 못했고
    *  (superlite slcode.resume 이 닿지 않는다) 그 뒤로도 카드가 없었다. 리더 카드가 이 창에 떠 있는데 카드 기록(storage 'cards')이 없는 살아 있는 팀원을 리더 카드
-   *  아래에 조용히 연다. 갓 뜬 팀원은 team new 가 여는 중이라 ADOPT_AFTER 뒤에 다시 세고, flow 의 팀원 노드(flowNode)는 본디 카드가 없다.
-   *  두 창이 같은 팀원을 함께 열지 않게 main 이 하나를 고른다 */
-  const ADOPT_AFTER = 10e3;
-  let recount = null;
-  async function adopt(rows, now) {
+   *  아래에 조용히 연다. flow 의 팀원 노드(flowNode)는 본디 카드가 없다. 두 창, 그리고 창과 team new(slcode.resume --parent)가 같은 팀원을 함께 열지 않게
+   *  main 이 먼저 물은 쪽 하나를 고른다. 그래서 갓 뜬 팀원도 기다리지 않는다 — 리더 카드가 팀원이 생긴 순간 count 를 부탁한다(views/session.js). 예전에는
+   *  10초 기다려 team new 에 먼저 열 차례를 주었는데, SUPERLITE_SOCK 이 낡은 리더에서는 그만큼 늦게 열렸다 (ticket teammate-card-adopt-trigger, 사용자 2026-12-12) */
+  async function adopt(rows) {
     const cards = (await api.storage.get('cards')) ?? {};
     for (const r of rows) {
       if (r.parent?.kind !== 'child' || r.flowNode || cards[r.id] || mounted.has(r.id) || !tabs.has(await keyOf(r.parent.id))) continue;
-      if (now - r.createdAt < ADOPT_AFTER) { recount ??= setTimeout(() => { recount = null; void count(); }, ADOPT_AFTER); continue; }
       if (await host('adopt', r.id)) await open({ id: r.id, parent: r.parent.id });
     }
   }
