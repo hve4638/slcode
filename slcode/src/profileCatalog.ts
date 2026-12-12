@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Options, SDKSystemMessage } from '@anthropic-ai/claude-agent-sdk';
-import { stripEnv } from './core.js';
+import { stripEnv } from './childEnv.js';
 import { listEntry, listKey, readList, writeList, type ListEntry } from './listCache.js';
 import { labelSystem, listHooks, listStyles, type LoadSources } from './preview.js';
 import { familyPrompt, SLCODE_PROMPT } from './prompt.js';

@@ -198,6 +198,38 @@ test('codex: slcode 고정 지시는 thread/start·thread/fork 의 developerInst
     [['thread/start', 'prompt'], ['thread/resume', null], ['thread/fork', 'prompt']]);
 });
 
+test('codex: 추가 지침 파일은 새 thread 를 연 직후 user 역할 메시지로(thread/inject_items) — AGENTS.md 와 겹치는 것은 빼고, resume 에는 rollout 에 같은 글이 없을 때만 (ticket custom-context-files)', async () => {
+  process.env.SLCODE_GRACE_SECS = '1';
+  process.env.SLCODE_CODEX_BIN = `${process.execPath} ${FAKE}`;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'slcode-codex-'));
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'slcode-work-'));
+  fs.writeFileSync(path.join(work, 'RULES.md'), 'EXTRA-RULE');
+  fs.writeFileSync(path.join(work, 'AGENTS.md'), 'agents');
+  const calls = path.join(dir, 'calls.jsonl'), home = path.join(dir, 'codex-home'), rollout = path.join(home, 'sessions/2026/12/13/rollout-x-thr-1.jsonl');
+  process.env.FAKE_CODEX_CALLS = calls;
+  const savedHome = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = home;
+  try {
+    const launch = async (id: string, n: number) => { const h = await serveSession({ dir, cwd: work, vendor: 'codex', web: false, resume: id }); try { await untilReady(dir, h.session.id, n); } finally { await h.close('test'); } };
+    EventLog.create(corePaths(dir).sessionsDir, { id: 'ffff0003', vendor: 'codex', cwd: work, title: null, vendorSessionId: null, createdAt: 1, permissionMode: null, raw: false, units: { 'slcode.extraContextFiles': 'RULES.md\nAGENTS.md' } } as any).close();
+    await launch('ffff0003', 1);
+    EventLog.open(corePaths(dir).sessionsDir, 'ffff0003')!.updateMeta({ vendorSessionId: 'thr-1' });
+    await launch('ffff0003', 2); // rollout 을 찾지 못하면 넣지 않는다
+    fs.mkdirSync(path.dirname(rollout), { recursive: true });
+    fs.writeFileSync(rollout, '{"type":"session_meta"}\n');
+    await launch('ffff0003', 3); // 같은 글이 없다(파일을 고쳤다) — 넣는다
+    const first = JSON.parse(fs.readFileSync(calls, 'utf8').trim().split('\n')[1]).items[0].content[0].text;
+    fs.appendFileSync(rollout, JSON.stringify({ type: 'response_item', payload: { content: [{ text: first }] } }) + '\n');
+    await launch('ffff0003', 4); // 같은 글이 있다 — 넣지 않는다
+  } finally { delete process.env.FAKE_CODEX_CALLS; if (savedHome === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = savedHome; }
+  const got = fs.readFileSync(calls, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(got.map((c) => c.method), ['thread/start', 'thread/inject_items', 'thread/resume', 'thread/resume', 'thread/inject_items', 'thread/resume']);
+  const item = got[1].items[0];
+  assert.equal(item.role, 'user');
+  assert.match(item.content[0].text, /Contents of .*RULES\.md \(additional instructions the user chose to load\):\n\nEXTRA-RULE/);
+  assert.doesNotMatch(item.content[0].text, /AGENTS\.md/, 'Codex 가 스스로 읽는 AGENTS.md 는 중복');
+});
+
 test('codex: 에이전트 플러그인 — thread 전에 skills/extraRoots/set, 지시문은 developerInstructions 의 SLCODE_PROMPT 뒤, MCP 는 -c 인자, bin 은 PATH 앞, env 는 프로세스에. 다시 싣기는 skill 만 (ticket slcode-agent-plugin-codex)', async () => {
   process.env.SLCODE_GRACE_SECS = '1';
   process.env.SLCODE_CODEX_BIN = `${process.execPath} ${FAKE}`;

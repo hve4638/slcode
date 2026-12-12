@@ -1,4 +1,4 @@
-import { stripEnv } from './core'
+import { stripEnv } from './childEnv'
 import { labelSystem, listHooks, listStyles, originOf, LoadSources } from './preview'
 import { familyPrompt, SLCODE_PROMPT } from './prompt'
 import { captureSystem } from './promptCapture'

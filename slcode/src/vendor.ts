@@ -36,7 +36,9 @@ function findClaude(id: string): VendorSession | null {
   return null;
 }
 
-function findCodex(id: string): VendorSession | null {
+/** Codex rollout 파일 경로 — home 은 CODEX_HOME. 없으면 null */
+export function codexRollout(id: string, home = codexHome()): string | null {
+  if (!/^[A-Za-z0-9-]+$/.test(id)) return null;
   const walk = (dir: string): string | null => {
     let ents: fs.Dirent[] = [];
     try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return null; }
@@ -47,7 +49,10 @@ function findCodex(id: string): VendorSession | null {
     }
     return null;
   };
-  const file = walk(path.join(codexHome(), 'sessions'));
+  return walk(path.join(home, 'sessions'));
+}
+function findCodex(id: string): VendorSession | null {
+  const file = codexRollout(id);
   if (!file) return null;
   try {
     const o = JSON.parse(headLines(file, 1 << 16)[0]);

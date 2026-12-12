@@ -1,0 +1,6 @@
+role: 벤더 자식 env 정리 — core 에서 옮겼다 (ticket profile-editor-anywhere 후속). serve 가 읽는 모듈(promptMethods·profileCatalog)이 core 를 import 하면 core 가 import 시점에 process.env 를 잡아(SDK_ENV) 그 뒤에 HOME 을 격리한 시험이 실제 HOME 의 설정을 읽었다. 이 모듈은 아무것도 import 하지 않는다 — serve 는 core 를 정적으로 import 하지 않는다
+
+export val STRIP_ENV
+export fn stripEnv(env, rules) -> Env {
+  role: 벤더 자식(claude·codex)에 넘길 env — 이 프로세스를 띄운 Claude 세션의 표식(CLAUDECODE·CLAUDE_CODE_SESSION_ID 등)은 빼고 사용자 설정(CLAUDE_CONFIG_DIR 등)은 남긴다 (ticket slcode-claude-config-dir-and-new-test, 사용자 2026-10-15). 규칙은 STRIP_ENV — gitignore 꼴 패턴 목록: 줄마다 변수 이름 패턴(`*` 는 아무 글자), `!` 로 시작하면 빼지 않는다, 위에서부터 보고 마지막으로 맞은 줄이 정한다. 어느 변수가 표식인지는 규칙이 없고 Claude Code 버전마다 바뀔 수 있어 코드가 아닌 이 목록을 고친다
+}

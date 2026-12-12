@@ -54,7 +54,7 @@ export function previewDialog(h, rpc, get, { inline = false } = {}) {
   // ---- 프로필 모드 — get() 이 profile 을 주면 세션처럼 보이게 바꾼다. 줄과 스위치는 세션 때와 같고, 값은 프로필이 정한 것(없으면 기본값), 바꾸면 바로 저장한다(save — 세션처럼 모았다가 저장하지 않는다. config.json 만 고쳐 빠르고 다시 띄울 것이 없다)
   // 정하지 않은 항목의 값 — 할 일 도구는 Claude Code 기본이 꺼짐(units.ts enable), 자동 메모리는 세션이 늘 끈다(session.ts CLAUDE_CODE_DISABLE_AUTO_MEMORY)
   // 값을 고르는 항목(claude.contextFiles)은 정하지 않으면 null — Claude Code 에 맡긴다 (ticket profile-default-trim)
-  const defOf = (k) => (k in CHOICES ? null : k !== 'claude.todo' && k !== 'claude.memory');
+  const defOf = (k) => (k in CHOICES || TEXTS.has(k) ? null : k !== 'claude.todo' && k !== 'claude.memory');
   function profView(g) {
     const r = g.profile, pu = r.profile.units ?? {}, c = g.catalog?.ready ? g.catalog : null;
     const keys = [...PROMPT_UNITS, ...UNITS.flatMap(([, , items]) => items)].map(([k]) => k);
@@ -374,7 +374,7 @@ export function previewDialog(h, rpc, get, { inline = false } = {}) {
     // Claude 설정 읽기 — 출처를 끄면 그 CLAUDE.md 도 빠지므로(profiles.ts claudeLoad) CLAUDE.md 줄은 출처 줄의 하위. AGENTS.md 탭에서 옮겼다 (사용자 2026-12-10: 프로필 창에는 AGENTS.md 탭이 없다, 두 창 모두 고급 설정에)
     // 사용자 CLAUDE.md 는 사용자 설정을 꺼도 쓰인다 — 그때는 slcode 가 싣는다. 프로젝트 CLAUDE.md 스위치는 지침 파일 삽입의 '사용 안함' 으로 옮겼다 (ticket profile-default-trim, 사용자 2026-12-12)
     ['src', 'Claude 설정 읽기', [['claude.user', '사용자 설정', 'settingSources: ["user"]'], ['claude.userMd', '사용자 CLAUDE.md', '설정을 읽으면 claudeMdExcludes, 읽지 않으면 slcode 가 싣기'],
-      ['claude.project', '프로젝트 설정', 'settingSources: ["project", "local"]'], ['claude.contextFiles', '지침 파일 삽입', 'slcode 가 CLAUDE.md·AGENTS.md 를 읽어 system prompt 끝에']]],
+      ['claude.project', '프로젝트 설정', 'settingSources: ["project", "local"]'], ['claude.contextFiles', '지침 파일 삽입', 'slcode 가 CLAUDE.md·AGENTS.md 를 읽어 첫 유저 프롬프트의 맥락으로']]],
     ['ctx', '컨텍스트', [['claude.memory', '자동 메모리', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY=1'], ['claude.git', 'git 안내', 'CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1'], ['claude.attribution', '커밋 표기 안내', 'attribution: false', 'claude.git']]],
     ['tools', '도구·실행', [['claude.agent', '하위 에이전트', 'disallowedTools: ["Agent"]'], ['claude.builtinAgents', '내장 Explore·Plan 에이전트', 'CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS=1', 'claude.agent'],
       ['claude.web', '웹', 'disallowedTools: ["WebFetch", "WebSearch"]'], ['claude.background', '백그라운드 실행', 'CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1'], ['claude.workflow', '워크플로 도구', 'CLAUDE_CODE_DISABLE_WORKFLOWS=1'],
@@ -389,7 +389,11 @@ export function previewDialog(h, rpc, get, { inline = false } = {}) {
     ['skills', '내장 스킬', [['claude.builtinSkills', '내장 스킬 전체', 'skills: [허용 목록]'], ['claude.apiSkill', 'Claude API 스킬', 'CLAUDE_CODE_DISABLE_CLAUDE_API_SKILL=1', 'claude.builtinSkills'],
       ['claude.ccSkill', 'Claude Code 스킬', 'CLAUDE_CODE_DISABLE_CLAUDE_CODE_SKILL=1', 'claude.builtinSkills'], ['claude.policySkills', '정책 스킬', 'CLAUDE_CODE_DISABLE_POLICY_SKILLS=1', 'claude.builtinSkills']]],
     // slcode 도구 (ticket slcode-profile-builtin-revamp, 사용자 2026-12-04) — 끄면 MCP 서버 slcode 를 싣지 않는다. 하네스와 상관없어 첫 쪽에 둔다. 프롬프트 고정(slcode.pin)은 프로필 전용이라 여기 없다
-    ['slcode', 'slcode', [['slcode.tools', 'slcode 도구', 'mcpServers: { slcode } 빼기']]]];
+    ['slcode', 'slcode', [['slcode.tools', 'slcode 도구', 'mcpServers: { slcode } 빼기']]],
+    // 추가 지침 파일 (ticket custom-context-files, 사용자 2026-12-12 "고급설정에 Claude 와 별도 옵션으로. 벤더 무관") — 첫 쪽. 줄 끝은 스위치 대신 적은 줄 수
+    ['files', '지침 파일', [['slcode.extraContextFiles', '추가 지침 파일', '첫 유저 프롬프트의 맥락에 (Claude·Codex)']]]];
+  // 글 항목 — 스위치 대신 오른쪽 칸의 여러 줄 글 (units.ts text)
+  const TEXTS = new Set(['slcode.extraContextFiles']);
   // 고급 설정의 쪽 (사용자 2026-12-12) — 한 하네스 전용 무리는 그 이름 줄 하나로 묶고, 누르면 그 쪽으로 넘어간다. 다른 하네스·설정이 늘면 줄이 는다. 어느 쪽에도 없는 무리는 첫 쪽에 그대로
   const PAGES = { claude: ['Claude', ['src', 'ctx', 'tools', 'talk', 'skills']] };
   const pageOfGroup = (id) => Object.keys(PAGES).find((p) => PAGES[p][1].includes(id)) ?? null;
@@ -439,17 +443,21 @@ export function previewDialog(h, rpc, get, { inline = false } = {}) {
   /** 스위치를 누른 항목을 고른다 — 목록 탭이면 그 줄(rowK), 고급 설정 탭이면 오른쪽 칸의 항목 */
   const pickUnit = (k, rowK) => { if (rowK) { sel.set(tab, rowK); jump = rowK; } else if (tab === 'adv') unitSel = k; paint(); };
   /** 지금 값 — 저장만 해 둔 값(적용 대기)이 있으면 그것. 줄 하나가 항목인 것(키에 ':')은 core 가 적힌 것만 주므로 없으면 켜짐. */
-  const unitNow = (sv, k) => (k in CHOICES ? (k in (sv.unitsSaved ?? {}) ? sv.unitsSaved[k] : sv.units?.[k]) : sv.unitsSaved?.[k] ?? sv.units?.[k] ?? (k.includes(':') ? true : undefined));
+  const unitNow = (sv, k) => (k in CHOICES || TEXTS.has(k) ? (k in (sv.unitsSaved ?? {}) ? sv.unitsSaved[k] : sv.units?.[k]) : sv.unitsSaved?.[k] ?? sv.units?.[k] ?? (k.includes(':') ? true : undefined));
   /** 스위치 값 — 저장 전 값이 있으면 그것 */
   const unitOn = (sv, k) => (unitDraft.has(k) ? unitDraft.get(k) ?? defOf(k) : unitNow(sv, k));
   /** 꺼진 줄로 보이는가 — 값을 고르는 항목은 '사용 안함' */
-  const offOf = (sv, k) => { const v = unitOn(sv, k); return v === false || v === 'off'; };
+  const offOf = (sv, k) => { const v = unitOn(sv, k); return TEXTS.has(k) ? !lineCount(v) : v === false || v === 'off'; };
+  /** 글 항목의 줄 수 — 빈 줄·# 줄은 세지 않는다 (contextFiles.extraFiles 와 같은 규칙) */
+  const lineCount = (v) => (typeof v === 'string' ? v.split(/\r?\n/).filter((l) => l.trim() && !l.trim().startsWith('#')).length : 0);
   const unitOf = (k) => (k?.includes(':') ? [k, ...(DYN[kindOf(k)]?.(k.slice(k.indexOf(':') + 1)) ?? [])] : [...PROMPT_UNITS, ...UNITS.flatMap(([, , items]) => items)].find(([x]) => x === k));
   /** 상위 항목이 꺼져 쓰이지 않는 줄 */
   const locked = (sv, k) => { const up = unitOf(k)?.[3]; return !!up && unitOn(sv, up) === false; };
   /** 켜고 끄는 스위치 — 왼쪽 줄 끝과 오른쪽 칸 머리에 같은 것. 지금 값(sv.units)을 받기 전·저장 중·상위가 꺼졌을 때는 잠근다 */
   const unitSw = (sv, k, nm, rowK) => {
     const now = unitNow(sv, k);
+    // 글 항목은 줄 끝에 적은 줄 수만 — 고치는 곳은 오른쪽 칸 (unitPane)
+    if (TEXTS.has(k)) { const c = lineCount(unitOn(sv, k)); return h('span', { class: 'ucount' }, c ? `${c}개` : '없음'); }
     if (k in CHOICES) {
       // 값이 없으면 'Claude Code 기본' 이 보이고 고를 수는 없다 — 값을 지우는 것은 되돌리기 단추(프로필)
       const v = unitOn(sv, k);
@@ -530,7 +538,9 @@ export function previewDialog(h, rpc, get, { inline = false } = {}) {
   function unitPane(g, which = unitSel, { title, brief, top } = {}) {
     const u = which && unitOf(which);
     if (!u) return [h('div', { class: 'uidle' }, h('b', {}, '항목을 골라 보세요'), h('p', { class: 'note' }, '왼쪽에서 항목 이름을 누르면, 켰을 때와 껐을 때 모델이 받는 글을 비교할 수 있습니다.'))];
-    const sv = g.session(), [k, nm, note] = u, e = ensureEffect(k);
+    const sv = g.session(), [k, nm, note] = u;
+    if (TEXTS.has(k)) return textPane(g, sv, k, nm, note);
+    const e = ensureEffect(k);
     const [, upName] = unitOf(u[3]) ?? [];
     const head = h('div', { class: 'uhead' }, h('div', { class: 'ut2' }, title === '' ? null : unitName(k, title ?? nm, 'b'), note ? h('code', { class: 'ukey' }, note) : null,
       locked(sv, k) ? h('p', { class: 'note' }, `'${upName}' 항목이 꺼져 있어 지금은 쓰이지 않습니다.`) : null), top ? null : h('span', { class: 'uend' }, unsetBtn(sv, k), unitSw(sv, k, nm)));
@@ -554,6 +564,25 @@ export function previewDialog(h, rpc, get, { inline = false } = {}) {
         h('dt', {}, '프롬프트'), h('dd', {}, same ? '바뀌지 않음' : [add.length ? h('span', { class: 'cadd' }, `+${n(add)}자`) : null, del.length ? h('span', { class: 'cdel' }, `−${n(del)}자`) : null]),
         fx ? [h('dt', {}, '기능'), h('dd', { class: has ? 'fon' : 'foff' }, glyph(has ? 'check' : 'x'), h('span', {}, fx))] : null),
       ...(same || brief ? [] : diffView(g, e, next))];
+  }
+  const FILE_STATE = { loaded: ['check', '실림', 'fon'], duplicate: ['minus', '중복 (이미 실림)', 'fdup'], missing: ['x', '찾지 못함', 'foff'] };
+  /** 추가 지침 파일 칸 (ticket custom-context-files) — 여러 줄 글과, 세션이면 지금 값으로 줄마다 실렸는지. 글은 칸을 떠날 때 반영한다(입력마다 다시 그리면 커서를 잃는다) */
+  function textPane(g, sv, k, nm, note) {
+    const v = unitOn(sv, k) ?? '', e = g.profile || unitNow(sv, k) === undefined ? null : ensureEffect(k);
+    const head = h('div', { class: 'uhead' }, h('div', { class: 'ut2' }, unitName(k, nm, 'b'), note ? h('code', { class: 'ukey' }, note) : null), h('span', { class: 'uend' }, unsetBtn(sv, k)));
+    const ta = h('textarea', { class: 'uxta', rows: '6', spellcheck: 'false', 'aria-label': nm, placeholder: '~/.claude/CLAUDE.md\ndocs/RULES.md', disabled: sv.saving || sv.ro ? '' : null,
+      onchange: (ev) => { const t = ev.target.value, now = unitNow(sv, k) ?? null, next = t.trim() ? t : null; if (next === now) unitDraft.delete(k); else unitDraft.set(k, next); pickUnit(k); if (sv.prof) commit(); } });
+    ta.value = v;
+    const files = e?.files ?? [];
+    return [head,
+      h('p', { class: 'note' }, '한 줄에 경로 하나를 적습니다. ~ 는 홈 폴더, 상대 경로는 세션의 작업 폴더 기준입니다. 이미 실리는 파일과 겹치면 빼고, 나머지를 다른 지침 파일 뒤에 함께 싣습니다.'),
+      ta,
+      unitDraft.has(k) ? h('p', { class: 'note' }, sv.prof ? '' : '저장하면 다음 기동부터 바뀝니다. 아래는 지금 값의 결과입니다.') : null,
+      g.profile ? h('p', { class: 'note' }, '파일을 찾았는지는 이 프로필로 연 세션의 세션 구성 창에서 보입니다.')
+      : e?.loading ? h('div', { class: 'empty', role: 'status' }, '확인하는 중…')
+      : e?.error ? h('p', { class: 'note' }, e.error)
+      : files.length ? h('ul', { class: 'uxfiles' }, ...files.map((f) => { const [gl, label, cls] = FILE_STATE[f.state]; return h('li', { class: cls, title: f.path }, glyph(gl), h('code', {}, f.line), h('span', { class: 'dim' }, label)); })) : null];
+    // 더해지는 글(diffView)은 보이지 않는다 — 줄마다 결과만 (사용자 2026-12-12 "안 보고 싶어")
   }
   const toTab = (t, label) => h('button', { class: 'ghost lnk', onclick: () => { tab = t; paint(); } }, label);
 

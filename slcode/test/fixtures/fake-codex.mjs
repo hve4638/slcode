@@ -49,12 +49,13 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     return;
   }
   const reply = (result) => out({ jsonrpc: '2.0', id: m.id, result });
-  if (process.env.FAKE_CODEX_CALLS && m.method?.startsWith('thread/')) fs.appendFileSync(process.env.FAKE_CODEX_CALLS, JSON.stringify({ method: m.method, developerInstructions: m.params?.developerInstructions ?? null, ...(m.params?.lastTurnId ? { lastTurnId: m.params.lastTurnId } : {}) }) + '\n');
+  if (process.env.FAKE_CODEX_CALLS && m.method?.startsWith('thread/')) fs.appendFileSync(process.env.FAKE_CODEX_CALLS, JSON.stringify({ method: m.method, developerInstructions: m.params?.developerInstructions ?? null, ...(m.params?.items ? { items: m.params.items } : {}), ...(m.params?.lastTurnId ? { lastTurnId: m.params.lastTurnId } : {}) }) + '\n');
   if (process.env.FAKE_CODEX_CALLS && m.method === 'skills/extraRoots/set') fs.appendFileSync(process.env.FAKE_CODEX_CALLS, JSON.stringify({ method: m.method, extraRoots: m.params.extraRoots }) + '\n');
   switch (m.method) {
     case 'initialize': return reply({ userAgent: 'fake/0.0.1 (test)', codexHome: '/tmp', platformFamily: 'unix', platformOs: 'linux' });
     case 'initialized': return;
     case 'skills/extraRoots/set': return reply({});
+    case 'thread/inject_items': return reply({});
     case 'config/read': return reply({ config: {}, origins: {}, layers: [...(argBase ? [{ name: { type: 'sessionFlags' }, config: { openai_base_url: argBase } }] : []), { name: { type: 'user', file: '/tmp/config.toml' }, config: process.env.FAKE_CODEX_USER_BASE ? { openai_base_url: process.env.FAKE_CODEX_USER_BASE } : {} }] });
     case 'thread/resume': if (process.env.FAKE_CODEX_LOST) return out({ jsonrpc: '2.0', id: m.id, error: { code: -32600, message: `no rollout found for thread id ${m.params.threadId}` } }); // fallthrough
     case 'thread/start': return reply({ thread: { id: m.method === 'thread/resume' ? m.params.threadId : thread.id, turns: [] }, model: m.params.model ?? 'fake-model', modelProvider: 'fake', cwd: m.params.cwd, approvalPolicy: m.params.approvalPolicy, sandbox: {}, reasoningEffort: 'medium' });

@@ -151,6 +151,8 @@ export type HistorySummary = { turns: number; usage: Usage; costUsd: number | nu
 export type PreviewBlock = { source: 'vendor' | 'prompt' | 'slcode' | 'team' | 'plugin'; text: string | null; name?: string; version?: number };
 /** 프롬프트 칸 항목이 넣는 글 한 조각 (session.unitEffect) — where 는 들어가는 곳: 'system'(system prompt), 'tool:<이름>'(도구 설명), 'context'(첫 사용자 메시지에 붙은 글) */
 export type UnitPiece = { where: string; text: string };
+/** 추가 지침 파일 한 줄의 결과 — loaded 실림, duplicate 이미 실리거나 하네스가 스스로 읽는 파일, missing 찾지 못함 (contextFiles.extraFiles) */
+export type ExtraFile = { line: string; path: string; state: 'loaded' | 'duplicate' | 'missing' };
 /** 훅 한 줄 (session.sources) — source 는 실린 곳(설정 파일 user·project·local, Claude Code 플러그인, slcode 에이전트 플러그인), name 은 플러그인 이름. what 은 명령·프롬프트·URL, 에이전트 플러그인 js 훅은 'js' */
 export type PreviewHook = { event: string; matcher: string | null; what: string; source: 'user' | 'project' | 'local' | 'plugin' | 'agent'; name: string | null };
 /** 기능이 실린 곳 (세션 구성 창) — builtin: Claude Code 안, user·project·local: 그 설정 범위, managed: 관리 정책, plugin: Claude Code 플러그인, agent: slcode 에이전트 플러그인,
@@ -384,7 +386,8 @@ export type Methods = {
    *  saved 는 지금 meta·프로필로 다시 띄우면 달라질 값(저장만 해 둔 것 — 적용 대기), own 은 이 세션만 바꾼 것(meta.units) */
   'session.units': { params: { id: string }; result: { units: Record<string, boolean | string | null>; saved: Record<string, boolean | string | null>; own: Record<string, boolean | string> } };
   /** 프롬프트 칸 항목 하나의 영향 (ticket slcode-session-config-session-tab 2차) — on: 켜졌을 때만, off: 꺼졌을 때만 들어가는 글, now: 지금 켜져 있는가 */
-  'session.unitEffect': { params: { id: string; unit: string }; result: { now: boolean | string | null; on: UnitPiece[]; off: UnitPiece[] } };
+  'session.unitEffect': { params: { id: string; unit: string }; result: { now: boolean | string | null; on: UnitPiece[]; off: UnitPiece[];
+    /** 추가 지침 파일의 줄마다 결과 (slcode.extraContextFiles, ticket custom-context-files) */ files?: ExtraFile[] } };
   /** 첫 턴 전의 도구·스킬·서브에이전트·플러그인·MCP 서버 이름 (목록 캐시 listCache, 사용자 2026-12-10) — session.ready 가 오기 전 세션 구성 창이 채운다.
    *  이 세션의 옵션에서 만든 키로 받아 둔 것, 없으면 Claude Code 를 가짜 API 에 한 번 돌려 받는다(요금 없음). 바깥 MCP 서버의 도구는 없다. Claude 세션만 — 그 밖은 null */
   'session.catalog': { params: { id: string }; result: { ready: { tools: string[]; skills: string[]; agents: string[]; plugins: { name: string; path: string }[] }; mcp: { name: string; status: string }[] } | null };

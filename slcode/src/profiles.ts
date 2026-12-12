@@ -14,13 +14,15 @@ import { parseAssignment } from 'slcode-plugin/agentFormat';
 import { agentPaths, builtinPlugins, locked, pluginManifest, readConfig, writeConfig, type AgentConfig, type PluginLayer } from 'slcode-plugin/agentPlugins';
 import { BUILTIN_DIR } from './client.js';
 import { deletePrompt, latestVersion, movePrompt, promptNames } from './promptLibrary.js';
-import { instructionFiles, instructionText } from './contextFiles.js';
+import { extraFiles, instructionBody, instructionFiles, type ExtraLoad } from './contextFiles.js';
 import { isUnitKey, unitValue, type ContextFiles, type UnitValue } from './units.js';
 import type { Vendor } from './protocol.js';
 
 /** Claude 가 읽을 것 — 끄면 그 출처의 CLAUDE.md·skill·플러그인·MCP·훅·권한이 함께 빠진다 (SDK settingSources). userMd 는 사용자 CLAUDE.md —
  *  사용자 설정을 읽으면 그것만 따로 끄고, 읽지 않으면 slcode 가 싣는다. contextFiles 는 프로젝트 지침 파일을 slcode 가 실을 규칙(contextFiles.ts), null 은 Claude Code 에 맡긴다 */
-export type ClaudeLoadSpec = { user: boolean; project: boolean; userMd: boolean; builtinSkills: boolean; contextFiles: ContextFiles | null };
+export type ClaudeLoadSpec = { user: boolean; project: boolean; userMd: boolean; builtinSkills: boolean; contextFiles: ContextFiles | null;
+  /** 추가 지침 파일(slcode.extraContextFiles, contextFiles.extraFiles) — 적은 것이 있을 때만 */
+  extraFiles?: string };
 /** 세션 구성 항목의 켜고 끔 (units.ts, ticket slcode-session-config-session-tab 2차) — 키는 하네스 이름으로 시작한다: claude.* 는 Claude Code 세션에만, slcode.* 는 모든 하네스에.
  *  없는 키는 켜짐(벤더 기본). 프로필과 세션 meta 가 같은 키를 쓰고 세션이 프로필을 덮는다 (사용자 2026-12-02) */
 export type Units = Record<string, UnitValue>;
@@ -57,8 +59,8 @@ export function loadSpec(u: Units = {}): ClaudeLoadSpec {
   const on = (k: string) => (typeof u[k] === 'boolean' ? u[k] as boolean : true);
   let contextFiles: ContextFiles | null = null;
   try { if (u['claude.contextFiles'] !== undefined) contextFiles = unitValue('claude.contextFiles', u['claude.contextFiles']) as ContextFiles; } catch { /* 모르는 값은 없는 것처럼 */ }
-  const user = on('claude.user');
-  return { user, project: on('claude.project'), userMd: typeof u['claude.userMd'] === 'boolean' ? u['claude.userMd'] as boolean : user, builtinSkills: on('claude.builtinSkills'), contextFiles };
+  const user = on('claude.user'), extra = u['slcode.extraContextFiles'];
+  return { user, project: on('claude.project'), userMd: typeof u['claude.userMd'] === 'boolean' ? u['claude.userMd'] as boolean : user, builtinSkills: on('claude.builtinSkills'), contextFiles, ...(typeof extra === 'string' && extra.trim() ? { extraFiles: extra } : {}) };
 }
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 /** profile set 의 항목 키 — <키>=on|off(값을 고르는 항목은 그 값). 마디는 kebab 으로도 받는다(claude.user-md = claude.userMd) */
@@ -323,7 +325,7 @@ export function profileSummary(p: Profile): string {
   const c = loadSpec(p.units);
   const src = (k: string, set: boolean, md: boolean) => (set ? (md ? k : `${k} (CLAUDE.md 끔)`) : null);
   const claude = [src('사용자 설정', c.user, c.userMd), src('프로젝트 설정', c.project, true)].filter(Boolean);
-  const offNames = [...new Set(Object.entries(p.units ?? {}).filter(([k, v]) => !LOAD_KEYS.has(k) && !v && isUnitKey(k)).map(([k]) => unitLabel(k)))];
+  const offNames = [...new Set(Object.entries(p.units ?? {}).filter(([k, v]) => !LOAD_KEYS.has(k) && v === false && isUnitKey(k)).map(([k]) => unitLabel(k)))];
   const offLine = offNames.length ? `끈 항목 ${offNames.slice(0, 3).join(', ')}${offNames.length > 3 ? ` 외 ${offNames.length - 3}` : ''}` : null;
   const files = c.contextFiles ? `지침 파일 ${CONTEXT_LABELS[c.contextFiles]}` : null;
   const ch = p.child, child = ch?.mode === 'profile' ? `하위 세션 ${ch.profile ?? '리더 프로필'}` : ch?.mode === 'rules' ? '하위 세션 조건별 규칙' : null; // ticket profile-child-default
@@ -349,8 +351,10 @@ export function listProfiles(stateDir?: string): ProfileRow[] {
 
 /** Claude SDK 에 넘길 로드 설정 — settingSources·claudeMdExcludes(플래그 settings)·skills 허용 목록(null 이면 거르지 않는다)·벤더 env */
 export type ClaudeLoad = { settingSources: ('user' | 'project' | 'local')[]; claudeMdExcludes: string[]; skills: string[] | null; env: Record<string, string>; pluginsOff: string[];
-  /** slcode 가 실을 지침 파일의 글(contextFiles.instructionText) — 세션이 system prompt append 끝에 붙인다. 없으면 빈 글 */
-  instructions: string };
+  /** slcode 가 실을 지침 파일의 글(contextFiles.instructionText) — 세션이 세션 폴더의 CLAUDE.md 로 써 Claude Code 가 직접 읽게 한다(contextFiles.instructionDir). 없으면 빈 글 */
+  instructions: string;
+  /** 추가 지침 파일 — instructions 에 이미 든 것. 세션 구성 창이 줄마다 결과를 보인다 */
+  extra: ExtraLoad };
 
 const subdirs = (d: string) => { try { return fs.readdirSync(d, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name); } catch { return []; } };
 
@@ -381,6 +385,10 @@ export function claudeLoad(c: ClaudeLoadSpec, cwd: string, env: NodeJS.ProcessEn
     ...(c.project ? subdirs(path.join(cwd, '.claude/skills')) : []),
   ];
   // 사용자 지침은 사용자 설정을 읽지 않을 때만 slcode 가 싣는다 — 읽으면 Claude Code 가 읽는다
-  const instructions = instructionText(instructionFiles(c.contextFiles, cwd, config, !c.user && c.userMd));
-  return { settingSources, claudeMdExcludes, skills, env: c.user ? {} : { ENABLE_CLAUDEAI_MCP_SERVERS: 'false' }, pluginsOff, instructions };
+  const files = instructionFiles(c.contextFiles, cwd, config, !c.user && c.userMd);
+  // 추가 지침 파일은 그 뒤에 — slcode 가 실은 것과 Claude Code 가 스스로 읽는 것(사용자 설정의 CLAUDE.md, slcode 가 맡지 않은 프로젝트 지침 파일)은 뺀다 (ticket custom-context-files)
+  const ccReads = [...(c.user && c.userMd ? [path.join(config, 'CLAUDE.md')] : []), ...(c.project && !c.contextFiles ? instructionFiles('both', cwd, config, false).map((f) => f.path) : [])];
+  const extra = extraFiles(c.extraFiles ?? '', cwd, env.HOME || os.homedir(), [...files.map((f) => f.path), ...ccReads]);
+  const instructions = instructionBody([...files, ...extra.files]);
+  return { settingSources, claudeMdExcludes, skills, env: c.user ? {} : { ENABLE_CLAUDEAI_MCP_SERVERS: 'false' }, pluginsOff, instructions, extra };
 }

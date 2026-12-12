@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { instructionFiles, instructionText } from '../src/contextFiles.ts';
+import { codexReads, extraFiles, instructionBody, instructionDir, instructionFiles, instructionText } from '../src/contextFiles.ts';
 import { claudeLoad } from '../src/profiles.ts';
 
 const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'slcode-ctx-')));
@@ -64,4 +64,33 @@ test('claudeLoad: 사용자 설정을 끄고 사용자 CLAUDE.md 를 켜면 slco
   assert.ok(t.includes('me') && t.includes('proj'), t);
   assert.ok(!claudeLoad({ ...base, user: true }, cwd, env, []).instructions.includes('global instructions'));
   assert.ok(!claudeLoad({ ...base, userMd: false }, cwd, env, []).instructions.includes('global instructions'));
+});
+
+test('instructionDir: 세션 폴더의 context/CLAUDE.md 에 쓰고 그 폴더를 — 같은 글이면 다시 쓰지 않고, 빈 글이면 지운다 (ticket instructions-as-reminder)', () => {
+  const root = tmp(), file = path.join(root, 'context/CLAUDE.md');
+  assert.equal(instructionDir(root, 'A'), path.join(root, 'context'));
+  assert.equal(fs.readFileSync(file, 'utf8'), 'A');
+  fs.utimesSync(file, 1, 1);
+  instructionDir(root, 'A');
+  assert.equal(fs.statSync(file).mtimeMs, 1000, '같은 글은 다시 쓰지 않는다');
+  assert.equal(instructionDir(root, ''), null);
+  assert.equal(fs.existsSync(file), false);
+  assert.equal(instructionBody([{ path: '/r/CLAUDE.md', text: 'a', kind: 'project' }]), 'Contents of /r/CLAUDE.md (project instructions, checked into the codebase):\n\na');
+});
+
+test('추가 지침 파일: 상대 경로는 작업 폴더 기준, 이미 실린 파일·목록 안 중복은 빼고, 없는 파일은 찾지 못함 — 실린 것은 다른 지침 파일 뒤에 (ticket custom-context-files)', () => {
+  const root = tmp();
+  write(root, { 'home/.claude/CLAUDE.md': 'me', 'home/repo/CLAUDE.md': 'proj', 'home/repo/docs/RULES.md': 'rules @more.md', 'home/repo/docs/more.md': 'more', 'home/shared/AGENTS.md': 'shared' });
+  const cwd = path.join(root, 'home/repo');
+  const r = extraFiles('docs/RULES.md\n\n# 주석\n../shared/AGENTS.md\nCLAUDE.md\nnope.md\n./docs/RULES.md\n', cwd, path.join(root, 'home'), [path.join(cwd, 'CLAUDE.md')]);
+  assert.deepEqual(r.report.map((x) => [x.line, x.state]), [['docs/RULES.md', 'loaded'], ['../shared/AGENTS.md', 'loaded'], ['CLAUDE.md', 'duplicate'], ['nope.md', 'missing'], ['./docs/RULES.md', 'duplicate']]);
+  assert.deepEqual(r.files.map((f) => [path.relative(root, f.path), f.kind]), [['home/repo/docs/RULES.md', 'extra'], ['home/repo/docs/more.md', 'extra'], ['home/shared/AGENTS.md', 'extra']], 'import 도 따른다');
+  assert.match(r.text, /Contents of .*RULES\.md \(additional instructions the user chose to load\)/);
+  // claudeLoad — 사용자 설정을 읽고 사용자 CLAUDE.md 를 켜면 Claude Code 가 읽으므로 중복, 다른 지침 파일 뒤에 붙는다
+  const env = { HOME: path.join(root, 'home') };
+  const l = claudeLoad({ user: true, project: false, userMd: true, builtinSkills: true, contextFiles: 'claude-first', extraFiles: '~/.claude/CLAUDE.md\ndocs/RULES.md' }, cwd, env, []);
+  assert.deepEqual(l.extra.report.map((x) => x.state), ['duplicate', 'loaded']);
+  assert.ok(l.instructions.indexOf('proj') < l.instructions.indexOf('rules @more.md') && !l.instructions.includes('\n\nme'), l.instructions);
+  // Codex 가 스스로 읽는 AGENTS.md
+  assert.ok(codexReads(cwd, path.join(root, 'home/.codex')).includes(path.join(cwd, 'AGENTS.md')));
 });

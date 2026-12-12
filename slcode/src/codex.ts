@@ -3,12 +3,16 @@
 // 알림을 protocol.ts 의 벤더 중립 이벤트로 정규화하고, 서버→클라이언트 요청(승인·질문)을 approval.requested 로 낸다.
 // 권한 모드는 Codex 의 approvalPolicy·sandboxPolicy 로 턴마다 넘긴다 (t3code 선례 안: on-request/workspace-write 가 기본).
 import { spawn, type ChildProcess } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import readline from 'node:readline';
 import { randomUUID } from 'node:crypto';
 import type { ApprovalDecision, ApprovalRequest, Attachment, CoreEvent, Limits, LimitWindow, McpStatus, TaskEvent } from './protocol.js';
 import { AgentSession, effortMisfit, type ApproveOpts, type Command, type ContextUsage, type ModelsResult, type VendorSources } from './base.js';
 import type { EventLog } from './eventLog.js';
 import { SLCODE_PROMPT } from './prompt.js';
+import { codexRollout } from './vendor.js';
 
 export type CodexOptions = {
   log: EventLog;
@@ -25,6 +29,8 @@ export type CodexOptions = {
   skillRoots?: string[];
   /** 에이전트 플러그인의 지시문 — 새 thread 의 developerInstructions 에서 SLCODE_PROMPT 뒤에 */
   instructions?: string;
+  /** 추가 지침 파일의 글 (contextFiles.extraFiles, ticket custom-context-files) — 새 thread 의 첫 턴 전에 user 역할 메시지로 넣는다(thread/inject_items) */
+  context?: string;
   /** 팀 지시 (prompt.familyPrompt, ticket slcode-team-agent) — SLCODE_PROMPT 바로 뒤에 */
   family?: string;
   /** slcode 고정 지시 — 세션 구성에서 끈 절을 뺀 것 (ticket slcode-session-config-session-tab 2차). 없으면 SLCODE_PROMPT 그대로 */
@@ -258,6 +264,13 @@ export class CodexSession extends AgentSession {
       if (!r && this.log.meta.forkFrom) r = await this.request('thread/fork', { threadId: this.log.meta.forkFrom, ...base, developerInstructions, excludeTurns: true, ...(this.log.meta.forkAt ? { lastTurnId: this.log.meta.forkAt } : {}) });
       const fresh = !r;
       r ??= await this.request('thread/start', { ...base, developerInstructions });
+      // 추가 지침 파일 — developer 역할(developerInstructions)이 아니라 Codex 가 AGENTS.md 를 싣는 것과 같은 user 역할 메시지로. 대화 기록(rollout)에 남아 resume 에도 있고,
+      // 압축 뒤에도 user 메시지로 남는다(codex-cli 0.172 실측 2026-12-12). 화면 알림은 오지 않는다. 새 thread 면 넣고, resume·fork 면 rollout 에 같은 글이 없을 때만
+      // (글이 바뀌었다 — 일반 Claude Code 의 CLAUDE.md 와 같은 규칙, 사용자 2026-12-13). rollout 을 찾지 못하면 넣지 않는다. 못 넣어도 세션은 뜬다
+      if (this.opts.context?.trim() && (fresh || this.rolloutLacks(r.thread.id, this.opts.context.trim()))) {
+        try { await this.request('thread/inject_items', { threadId: r.thread.id, items: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: this.opts.context.trim() }] }] }); }
+        catch (e) { this.notice(`추가 지침 파일을 싣지 못했습니다: ${(e as Error).message}`); }
+      }
       this.threadId = r.thread.id;
       // thread/start 의 thread 는 첫 turn/start 전까지 rollout 이 없어 다시 띄우면 thread/resume 이 not found 다 — 첫 턴을 보낸 뒤에 남긴다.
       // thread/fork 는 rollout 을 바로 쓴다 (codex-cli 0.165 실측 2026-11-08, ticket slcode-resume-empty-claude)
@@ -433,6 +446,13 @@ export class CodexSession extends AgentSession {
     this.turnStart(key, text, origin, attachments); // 턴 중이면 큐에서 꺼낼 때
     if (this.state === 'idle') { this.emit({ kind: 'session.state', state: 'running' }); void this.startTurn(text, attachments); }
     else this.queue.push({ key, text, attachments }); // 진행 중이면 turn/completed 뒤에
+  }
+
+  /** rollout 에 이 글이 없는가 — 찾지 못하면 false (넣지 않는다) */
+  private rolloutLacks(threadId: string, text: string): boolean {
+    const env = this.opts.env ?? process.env, file = codexRollout(threadId, env.CODEX_HOME || path.join(env.HOME || os.homedir(), '.codex'));
+    if (!file) return false;
+    try { return !fs.readFileSync(file, 'utf8').includes(JSON.stringify(text).slice(1, -1)); } catch { return false; }
   }
 
   private async startTurn(text: string, attachments: Attachment[]) {

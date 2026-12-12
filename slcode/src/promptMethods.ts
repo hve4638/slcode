@@ -2,7 +2,7 @@
 // 에이전트 플러그인 관리(serve.pluginMethod)와 같은 길이다. 화면은 web/profiles.js(목록·고르기)와 web/prompt.js(편집 창).
 // 가져오기(prompt.fetch)만 Claude Code 를 돌린다(약 1초, 요금 없음) — 받은 원본은 새 판에 저장되어 편집 창·세션이 다시 받지 않는다.
 import os from 'node:os';
-import { stripEnv } from './core.js';
+import { stripEnv } from './childEnv.js';
 import { claudeLoad, DEFAULT_PROFILE, loadSpec, getProfile, listProfiles, removePrompt, renamePrompt } from './profiles.js';
 import { SLCODE_PROMPT } from './prompt.js';
 import { capturePrompt } from './promptCapture.js';

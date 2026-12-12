@@ -38,6 +38,7 @@ type Usage
 type HistorySummary
 type PreviewBlock
 type UnitPiece
+type ExtraFile
 type PreviewHook
 type Origin
 type PreviewSkill

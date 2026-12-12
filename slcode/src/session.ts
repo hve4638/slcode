@@ -12,6 +12,7 @@ import { AgentSession, CLAUDE_EFFORTS, effortMisfit, type ApproveOpts, type Comm
 import { listKey, type ListNames } from './listCache.js';
 import { originOf } from './preview.js';
 import { SLCODE_PROMPT } from './prompt.js';
+import { instructionDir } from './contextFiles.js';
 import type { UnitOptions } from './units.js';
 import type { ClaudeLoad } from './profiles.js';
 import { withoutConnection } from './provider.js';
@@ -402,8 +403,11 @@ export class ClaudeSession extends AgentSession {
     // 프로필이 끄는 Claude 플러그인(에이전트 플러그인의 export 사본 — profiles.claudeLoad pluginsOff)
     const off = opts.load?.pluginsOff.length ? { enabledPlugins: { ...(opts.agent?.settings?.enabledPlugins as object | undefined), ...Object.fromEntries(opts.load.pluginsOff.map((id) => [id, false])) } } : {};
     const settings = { ...opts.agent?.settings, ...(excludes.length ? { claudeMdExcludes: excludes } : {}), ...off, remoteControlAtStartup: false, ...unitSettings, ...permissions, ...(conn ? { env: { ...(opts.agent?.settings?.env as object | undefined), ...conn } } : {}) };
-    // slcode 고정 지시, 그 뒤에 팀 지시와 에이전트 플러그인의 지시문 (ticket slcode-append-system-prompt·slcode-agent-plugin), 끝에 slcode 가 읽은 지침 파일 (ticket profile-default-trim)
-    const append = [opts.slcode ?? SLCODE_PROMPT, opts.family, opts.agent?.append, opts.load?.instructions].filter(Boolean).join('\n\n');
+    // slcode 고정 지시, 그 뒤에 팀 지시와 에이전트 플러그인의 지시문 (ticket slcode-append-system-prompt·slcode-agent-plugin).
+    // slcode 가 읽은 지침 파일은 system prompt 가 아니라 대화 맥락으로 — 세션 폴더의 CLAUDE.md 를 Claude Code 가 추가 폴더의 지침 파일로 읽는다 (ticket instructions-as-reminder)
+    const append = [opts.slcode ?? SLCODE_PROMPT, opts.family, opts.agent?.append].filter(Boolean).join('\n\n');
+    const ctxDir = instructionDir(this.log.dir, opts.load?.instructions ?? '');
+    const ctxEnv = ctxDir ? { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: '1' } : {};
     const disallowedTools = [...(opts.noAsk ? ['AskUserQuestion'] : []), ...(opts.units?.disallow ?? [])];
     return {
       cwd: this.cwd,
@@ -419,6 +423,7 @@ export class ClaudeSession extends AgentSession {
       // custom provider 면 파일로 — SDK 는 객체를 --settings <JSON> 명령줄 인자로 넘겨 키가 ps 에 보인다 (2026-11-25 실측). 세션 폴더에 0600 으로, 띄울 때마다 새로 쓴다
       settings: conn ? connectionSettings(this.log.dir, settings) : settings as any,
       ...(opts.mcpServers ? { mcpServers: opts.mcpServers() } : {}),
+      ...(ctxDir ? { additionalDirectories: [ctxDir] } : {}),
       ...(disallowedTools.length ? { disallowedTools } : {}),
       ...(opts.allowedTools?.length ? { allowedTools: opts.allowedTools } : {}),
       // 기본은 CLI 와 같은 로드 — user/project/local (스파이크 (a) 실측: 플러그인·스킬·훅·MCP 가 CLI 와 같다). 프로필이 줄이고 skill 을 거른다 (ticket slcode-session-profile)
@@ -431,8 +436,8 @@ export class ClaudeSession extends AgentSession {
       // custom provider 면 어디서 온 연결 값이든 지우고 프로바이더 값을 맨 위에 (provider.ts, ticket slcode-custom-provider)
       // 세션 구성 항목의 env 는 맨 위에 — 늘 끄는 auto memory 도 항목(claude.memory)을 켜면 풀린다 (사용자 2026-11-25 "고급 옵션에서만 켬")
       env: withUnitEnv(conn
-        ? { ...withoutConnection({ ...(opts.env ?? process.env), ...opts.agent?.env, ...opts.load?.env }), ...conn, IS_SANDBOX: '1', CLAUDE_CODE_DISABLE_ARTIFACT: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }
-        : { ...(opts.env ?? process.env), ...opts.agent?.env, ...opts.load?.env, IS_SANDBOX: '1', CLAUDE_CODE_DISABLE_ARTIFACT: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }, opts.units?.env),
+        ? { ...withoutConnection({ ...(opts.env ?? process.env), ...opts.agent?.env, ...opts.load?.env }), ...conn, IS_SANDBOX: '1', CLAUDE_CODE_DISABLE_ARTIFACT: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', ...ctxEnv }
+        : { ...(opts.env ?? process.env), ...opts.agent?.env, ...opts.load?.env, IS_SANDBOX: '1', CLAUDE_CODE_DISABLE_ARTIFACT: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', ...ctxEnv }, opts.units?.env),
       ...(this.log.meta.model ? { model: this.log.meta.model } : {}),
     };
   }

@@ -2,3 +2,5 @@
 /bin/
 /.fetch/
 /.agent-memory/
+# 프로세스 core dump (헤드리스 브라우저 등) — 7aae4b5 가 slcode/core.<pid> 네 개(약 1.3GB)를 커밋했다. 모든 폴더에서
+core.[0-9]*

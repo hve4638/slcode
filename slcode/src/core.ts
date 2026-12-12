@@ -37,6 +37,7 @@ import { enabledClaudePlugins, MARKETPLACE } from 'slcode-plugin/agentExport';
 import { pluginOverlaps } from './pluginOverlap.js';
 import { childProfile, claudeLoad, DEFAULT_PROFILE, getProfile, listProfiles, loadSpec, profileSummary, sessionProfile, type Profile, type Units } from './profiles.js';
 import { promptOption } from './promptCapture.js';
+import { stripEnv } from './childEnv.js';
 import { dropSections, effect, isUnitKey, join, pieces, slcodeSection, unitDef, unitOptions, UNITS, type UnitDef, type UnitValue } from './units.js';
 import { gitStatusText, pinBasis, pinnedBlocks, readPinned, writePinned } from './pinnedPrompt.js';
 import { normalizer } from './systemPrompt.js';
@@ -47,6 +48,7 @@ import { readScripts } from 'slcode-plugin/agentHooks';
 import { BUILD_FILES } from 'slcode-plugin/agentBuild';
 import { latestVersion, promptNames, sessionPrompt, type PromptRef } from './promptLibrary.js';
 import { claudeSessionExists } from './vendor.js';
+import { codexReads, extraFiles, type ExtraLoad } from './contextFiles.js';
 import { claudeConnection, claudeThinking, codexProviderArgs, codexProviderEnv, getProvider, modelLimits, providerOpenError, readProviders, type Provider } from './provider.js';
 import { cachedModels, prefetchModels, saveModels } from './modelCache.js';
 import { agentPaths, currentBuilds, loadSessionPlugins, reloadSessionPlugins, sessionCandidates, sessionLoads, SESSION_LINKS, unlinkSessionPlugins, type Loaded, type SessionPlugins } from 'slcode-plugin/agentPlugins';
@@ -55,20 +57,6 @@ import { commandTable, completeInput, fullName, resolveCommand } from './pluginC
 import { CoreError, ERR, FILES, PERMISSION_MODES, PROTOCOL_VERSION, TEAM_PRESETS, type AgentCommandEvent, type AgentHookEvent, type ApprovalRequest, type Attachment, type LoggedEvent, type Mail, type QueueItem, type MethodName, type TeamOptions, type TeamAgent, type Methods, type RequestFrame, type SessionInfo, type CoreEventBody, type PreviewBlock, type PluginOverlap, type Vendor } from './protocol.js';
 import { parentBranch, type Worktree } from './worktree.js';
 
-/** 벤더 자식(claude CLI·codex)에 넘기지 않을 env — 워커 Claude 세션 안에서 띄우면 그 세션의 표식(CLAUDECODE·CLAUDE_CODE_SESSION_ID·
- *  CLAUDE_CODE_CHILD_SESSION·CLAUDE_CODE_ENTRYPOINT·CLAUDE_CODE_MESSAGING_* 등, claude 2.1.282·2.1.300 실측)이 딸려 가 자식이 남의 세션 안이라 여긴다.
- *  사용자 설정은 남긴다 — CLAUDE_CONFIG_DIR 을 지우면 자식이 ~/.claude 를 봐 import·resume 이 "No conversation found" 로 끝났다.
- *  gitignore 꼴: `*` 는 아무 글자, `!` 는 빼지 않는다, 마지막으로 맞은 줄이 정한다. 표식엔 규칙이 없고 버전마다 바뀌어 이 목록만 고친다 (사용자 2026-10-15) */
-export const STRIP_ENV = ['CLAUDECODE', 'CLAUDE_*', '!CLAUDE_CONFIG_DIR'];
-
-export function stripEnv(env: NodeJS.ProcessEnv, rules: string[] = STRIP_ENV): NodeJS.ProcessEnv {
-  const pats = rules.map((r) => ({ keep: r.startsWith('!'), re: new RegExp(`^${r.replace(/^!/, '').replaceAll('*', '.*')}$`) }));
-  return Object.fromEntries(Object.entries(env).filter(([k]) => {
-    let strip = false;
-    for (const p of pats) if (p.re.test(k)) strip = !p.keep;
-    return !strip;
-  }));
-}
 const SDK_ENV = stripEnv(process.env);
 /** 세션 안의 `slcode` 가 이 core 를 띄운 판이 되게 — 벤더 env 의 PATH 맨 앞에 설치 폴더의 bin/ (ticket slcode-session-bin-path, 사용자 2026-10-24).
  *  플러그인은 ~/.local/bin 같은 일반 PATH 위치에 런처를 두지 않는다. 런처(bin/slcode, Windows 는 bin/slcode.cmd)가 없으면(소스 체크아웃의 dist) 그대로.
@@ -351,6 +339,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
    *  l 은 ClaudeSession.loaded — bare(항목을 얹기 전) 값을 주면 항목의 기본 */
   const unitNow = (k: string, u: UnitDef, l: ReturnType<ClaudeSession['loaded']> | null, bare = false): boolean | string | null => {
     if ('choice' in u) return bare ? null : spec.contextFiles; // 값을 고르는 항목 — 없으면 null(Claude Code 에 맡긴다)
+    if ('text' in u) return bare ? null : typeof units[k] === 'string' ? units[k] : null; // 글 항목 — 없으면 null
     if ('section' in u) return bare || !uo.sections.includes(u.section);
     if ('spec' in u) return bare ? true : spec[u.spec];
     if ('slcode' in u) return bare || uo[u.slcode === 'mcp' ? 'tools' : 'pin'];
@@ -368,6 +357,8 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   // 같은 이름의 다른 Claude 플러그인과 섞이지 않는다. bare 는 일반 claude 와 같게 사본도 싣는다(사용자 2026-12-09)
   const copiesOff = prof.name === 'bare' ? [] : sessionCandidates(P.dir, BUILTIN_DIR).map((c) => `${c.name}@${MARKETPLACE}`);
   const load = !claude ? undefined : claudeLoad(spec, cwd, env, (agent?.loaded ?? []).map((l, i) => ({ name: l.name, path: agent!.plugins[i].path })), copiesOff);
+  // 추가 지침 파일 (ticket custom-context-files) — Claude 는 load 에 든다. Codex 는 스스로 읽는 AGENTS.md 와 겹치는 것을 빼고 새 thread 에 넣는다(CodexSession context)
+  const extra: ExtraLoad | null = load ? load.extra : codex ? extraFiles(spec.extraFiles ?? '', cwd, env.HOME || os.homedir(), codexReads(cwd, env.CODEX_HOME || path.join(env.HOME || os.homedir(), '.codex'))) : null;
   let agentLoaded: Loaded[] = agent?.loaded ?? [];
   // flow 를 싣는 플러그인 (ticket slcode-flow-plugin) — 지금 실린 플러그인의 세션 링크. 다시 싣기 뒤에는 새 목록. flow 엔진과 세션 지시의 flow 목록이 같이 본다
   function flowPlugins(): FlowPlugin[] { return agentLoaded.map((l) => ({ name: l.name, dir: path.join(linksDir, SESSION_LINKS, l.name) })); }
@@ -460,7 +451,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       mcpServers: !uo.tools ? [] : [{ name: 'slcode', command: process.execPath, args: [path.join(PKG, 'dist', 'mcpMain.js'), JSON.stringify({ cli: path.join(PKG, 'dist', 'cli.js'), cwd, team: canTeam })],
         env: Object.entries(env).filter((e): e is [string, string] => typeof e[1] === 'string').map(([name, value]) => ({ name, value })) }] })
     : codex
-    ? new CodexSession({ log: logFile, env: codexEnv(), permissionMode: opts.permissionMode ?? logFile.meta.permissionMode, raw: opts.raw, args: firstArgs, onConfig: (base) => gotBase(base), skillRoots: agent?.codex.roots ?? [], instructions: agent?.append ?? '', family, slcode: slcodeText })
+    ? new CodexSession({ log: logFile, env: codexEnv(), permissionMode: opts.permissionMode ?? logFile.meta.permissionMode, raw: opts.raw, args: firstArgs, onConfig: (base) => gotBase(base), skillRoots: agent?.codex.roots ?? [], instructions: agent?.append ?? '', context: extra?.text ?? '', family, slcode: slcodeText })
     : new ClaudeSession({
       log: logFile, env: firstEnv, resume: logFile.meta.vendorSessionId, permissionMode: opts.permissionMode ?? logFile.meta.permissionMode, raw: opts.raw, ...(agent ? { agent } : {}),
       ...(firstConn && provider ? { connection: firstConn, thinking: claudeThinking(provider) } : {}), ...(load ? { load } : {}), ...(prompt ? { prompt } : {}), ...(hooks ? { hooks: hooks.sdkHooks() } : {}),
@@ -865,7 +856,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       for (const [k, on] of Object.entries(unitSet)) {
         if (!isUnitKey(k)) throw new CoreError(ERR.badRequest, `unknown item: ${k}`);
         const u = unitDef(k)!;
-        if (on !== null && ('choice' in u ? !u.choice.includes(on as string) : typeof on !== 'boolean')) throw new CoreError(ERR.badRequest, `${k}: must be ${'choice' in u ? u.choice.join(', ') : 'true, false'} or null`);
+        if (on !== null && ('choice' in u ? !u.choice.includes(on as string) : 'text' in u ? typeof on !== 'string' : typeof on !== 'boolean')) throw new CoreError(ERR.badRequest, `${k}: must be ${'choice' in u ? u.choice.join(', ') : 'text' in u ? 'text' : 'true, false'} or null`);
       }
       const plugs = { ...logFile.meta.agentPlugins };
       for (const [name, on] of Object.entries(plugSet) as [string, boolean | null][]) {
@@ -911,7 +902,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
         try { const { system, context } = await s.systemPreview(); return { blocks: labelSystem(system, ours).map(tag), context }; }
         catch (e) { throw new CoreError(ERR.badRequest, (e as Error).message); }
       }
-      if (s instanceof CodexSession) return { blocks: [{ source: 'vendor', text: null }, ...ours.filter((o) => o.source !== 'prompt' && o.text.trim()).map((o) => ({ source: o.source, text: o.text.trim() }))], context: [] };
+      if (s instanceof CodexSession) return { blocks: [{ source: 'vendor', text: null }, ...ours.filter((o) => o.source !== 'prompt' && o.text.trim()).map((o) => ({ source: o.source, text: o.text.trim() }))], context: extra?.text ? [extra.text] : [] };
       try { const { system, context } = await (s as ClaudeSession).systemPreview(); return { blocks: labelSystem(system, ours).map(tag), context }; }
       catch (e) { throw new CoreError(ERR.badRequest, (e as Error).message); }
     },
@@ -923,14 +914,14 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       const s = mine(p?.id);
       const c = s instanceof ClaudeSession && load ? s : null, l = c?.loaded() ?? null;
       // slcode 실행 요소는 쓰는 하네스만 — MCP 서버는 Claude·ACP, 프롬프트 고정은 Claude
-      const ours = (k: string) => { const u = unitDef(k); return !!u && ('slcode' in u ? (u.slcode === 'mcp' ? !codex : claude) : k.startsWith('slcode.') || !!c); };
+      const ours = (k: string) => { const u = unitDef(k); return !!u && ('slcode' in u ? (u.slcode === 'mcp' ? !codex : claude) : 'text' in u ? !!extra : k.startsWith('slcode.') || !!c); }; // 추가 지침 파일은 Claude·Codex
       const keys = [...Object.keys(UNITS), ...Object.keys(units)].filter((k, i, a) => ours(k) && a.indexOf(k) === i);
       const now: Record<string, UnitValue | null> = Object.fromEntries(keys.map((k) => [k, unitNow(k, unitDef(k)!, l)]));
       const next = unitsOf(profileNow()), bare = c?.loaded(true) ?? null, saved: Record<string, UnitValue | null> = {};
       for (const k of new Set([...Object.keys(units), ...Object.keys(next)])) {
         if (units[k] === next[k] || !ours(k)) continue;
         const u = unitDef(k)!, v = next[k] ?? unitNow(k, u, bare, true);
-        if (v !== (now[k] ?? ('choice' in u ? null : true))) saved[k] = v;
+        if (v !== (now[k] ?? ('choice' in u || 'text' in u ? null : true))) saved[k] = v;
       }
       return { units: now, saved, own: logFile.meta.units ?? {} };
     },
@@ -948,9 +939,14 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
         const pre = acp ? 'mcp_slcode_' : 'mcp__slcode__';
         return { now: uo.tools, on: slcodeToolDocs({ cli: path.join(PKG, 'dist', 'cli.js'), env, cwd }, canTeam).map((t) => ({ where: `tool:${pre}${t.name}`, text: t.description })), off: [] };
       }
+      // 추가 지침 파일 — 지금 값으로 싣는 글과 줄마다 결과 (ticket custom-context-files). Claude·Codex
+      if ('text' in u) {
+        if (!extra) throw new CoreError(ERR.badRequest, 'this item is for Claude and Codex sessions');
+        return { now: unitNow(p.unit, u, null), on: extra.text ? [{ where: 'context', text: extra.text }] : [], off: [], files: extra.report };
+      }
       if (!(s instanceof ClaudeSession) || !load) throw new CoreError(ERR.badRequest, 'this item is for Claude sessions');
       // 지침 파일 삽입 — 지금 값으로 slcode 가 싣는 글 그대로 (Claude Code 를 다시 돌리지 않는다)
-      if ('choice' in u) return { now: spec.contextFiles, on: load.instructions ? [{ where: 'system', text: load.instructions }] : [], off: [] };
+      if ('choice' in u) return { now: spec.contextFiles, on: load.instructions ? [{ where: 'context', text: load.instructions }] : [], off: [] };
       if (!('env' in u || 'tools' in u || 'setting' in u || 'spec' in u)) throw new CoreError(ERR.badRequest, `no preview for ${p.unit}`);
       const now = unitNow(p.unit, u, s.loaded());
       const change = 'env' in u ? { env: { [u.env]: now === !u.enable ? '1' : null } }

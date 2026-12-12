@@ -439,7 +439,7 @@ test('웹: 사이드바는 고정 글 줄·활동 기록·"세션 구성" 한 �
     // 고급 설정 탭 — 왼쪽은 접힌 무리, 오른쪽은 고른 항목의 영향
     await b.ev(`[...document.querySelectorAll('.pvd .tabs button')][6].click()`);
     // 첫 쪽은 하네스 줄(Claude ›)과 어느 하네스에도 속하지 않는 무리 — Claude 줄을 누르면 그 쪽으로 넘어간다 (사용자 2026-12-12)
-    assert.equal(await b.ev(`[...document.querySelectorAll('.pvb .sxl .usect')].map((x) => x.textContent).join('|')`), '하네스|slcode');
+    assert.equal(await b.ev(`[...document.querySelectorAll('.pvb .sxl .usect')].map((x) => x.textContent).join('|')`), '하네스|slcode|지침 파일'); // 지침 파일 무리 — 추가 지침 파일 (ticket custom-context-files)
     assert.deepEqual(await b.ev(`[...document.querySelectorAll('.pvb .sxl .uplist')].map((x) => x.textContent)`), ['Claude5개 무리'], '하네스 줄 — 오른쪽에 무리 수');
     assert.ok(await b.ev(`!!document.querySelector('.pvb .sxl [data-u="slcode.tools"] input.sw')`), 'slcode 도구는 첫 쪽에 바로');
     await b.ev(`document.querySelector('.pvb .sxl .uplist').click()`);
