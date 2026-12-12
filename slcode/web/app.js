@@ -236,6 +236,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   // core 를 그 프로필로 다시 띄운다. 첫 메시지 뒤엔 가운데 고르기를 감추고 사이드바의 프로필 줄(ticket chat-profile-switch)이나 세션 구성 창의 세션 탭에서 고른다 — 턴이 끝난 뒤 같은 대화로 다시 뜬다
   // (ticket slcode-profile-builtin-revamp, 사용자 결정 2026-12-04). 옛 core(session.profiles 없음)면 보이지 않는다
   let profilesNow = null, profWant = null, profSending = false, backing = false; // profWant: 누른 뒤 아직 core 가 받지 않은 프로필
+  // 고르기를 열 때마다 다시 읽는다 (ticket profile-menu-stale) — superlite 는 프로필을 세션과 무관한 Settings 카드에서 고쳐 이 카드가 바뀐 것을 모른다. 열린 메뉴·창은 renderSide 가 다시 그린다
   async function loadProfiles() {
     if (!current) { paintHero(); return; }
     try { profilesNow = await rpc('session.profiles', { id: current }); } catch { profilesNow = null; }
@@ -2431,7 +2432,7 @@ export function mountAgentFront(root, transport, opts = {}) {
       `실린 플러그인: ${(plugs?.plugins ?? []).filter((p) => p.current != null).map((p) => `${p.name} ${p.version}`).join(', ') || '없음'}`, profilesNow && !info?.locked ? '누르면 프로필 바꾸기' : '누르면 세션 구성'].filter(Boolean).join('\n');
     // 바꿀 수 있으면(입력 제어 중인 팀원이 아니고 session.profiles 를 받았으면) 고르기 메뉴, 아니면 전처럼 세션 구성 창의 세션 탭
     const canSwitch = !!profilesNow && !info?.locked;
-    profRow = profile ? h('button', { class: 'row go', title: profTip, onclick: () => { if (canSwitch) { paintProfMenu(); profMenu.togglePopover(); } else pv.open('session'); } }, icon('layers'), h('span', { class: 'v' }, `프로필 ${profile}`)) : null;
+    profRow = profile ? h('button', { class: 'row go', title: profTip, onclick: () => { if (canSwitch) { paintProfMenu(); profMenu.togglePopover(); if (profMenu.matches(':popover-open')) void loadProfiles(); } else pv.open('session'); } }, icon('layers'), h('span', { class: 'v' }, `프로필 ${profile}`)) : null;
     if (profMenu.matches(':popover-open')) { if (profRow && canSwitch) paintProfMenu(); else profMenu.hidePopover(); }
     const failed = mcpList().filter((m) => m.status === 'failed');
     const pend = [...cards.entries()].filter(([, c]) => !c.classList.contains('resolved'));

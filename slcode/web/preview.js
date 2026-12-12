@@ -61,14 +61,21 @@ export function previewDialog(h, rpc, get, { inline = false } = {}) {
     const units = Object.fromEntries([...keys, ...Object.keys(pu)].map((k) => [k, pu[k] ?? (k.includes(':') ? true : defOf(k))]));
     units['claude.userMd'] = pu['claude.userMd'] ?? units['claude.user']; // 정하지 않으면 사용자 설정을 따른다 (profiles.loadSpec)
     const plugins = (g.plugins ?? []).map((p) => { const own = r.profile.plugins?.[p.name]?.on; return { name: p.name, version: p.version, builtin: p.builtin, on: own ?? r.profile.rest, own, profileOn: r.profile.rest }; });
-    const sv = { vendor: 'claude', units, plugins, ro: r.builtin, prof: r, prompt: r.profile.prompt ? { name: r.profile.prompt } : null, saving: !!g.busy };
+    const sv = { vendor: 'claude', units, plugins, prof: r, prompt: r.profile.prompt ? { name: r.profile.prompt } : null, saving: !!g.busy };
     return { ...g, vendor: 'claude', ready: c?.ready ?? null, mcp: c?.mcp ?? [], agentPlugins: sv.plugins.map((p) => p.name), translator: null, session: () => sv,
       act: { saveConfig: (x) => g.save(x) }, parts: { prompt: () => null, plugins: () => null, mcp: () => null, ...g.parts } };
   }
   // 세션은 session.ready 가 오기 전이면 목록 캐시로 채운다 — 첫 턴이 오면 그 목록(app.js 가 pv.reset)
   const viewOf = (g) => (g.profile ? profView(g) : g.ready || !cat ? g : { ...g, catalog: cat, ...(cat.ready ? { ready: cat.ready, mcp: g.mcp?.length ? g.mcp : cat.mcp } : {}) });
   /** 프로필이 정한 값을 지우는 단추 — 기본값을 따른다 */
-  const unsetBtn = (sv, k) => (sv.prof && !sv.ro && k in (sv.prof.profile.units ?? {}) ? h('button', { class: 'pback', title: '정한 값 지우기 (기본값 따름)', 'aria-label': '정한 값 지우기', onclick: (e) => { e.stopPropagation(); unitDraft.set(k, null); commit(); } }, glyph('undo')) : null);
+  // 기본 제공 프로필은 고친 값(행의 edited)만 되돌린다 — 되돌리면 기본 제공 값 (ticket builtin-profile-edit)
+  const unsetBtn = (sv, k) => {
+    const r = sv.prof;
+    if (!r || !(r.builtin ? r.edited?.includes(k) : k in (r.profile.units ?? {}))) return null;
+    const title = r.builtin ? `기본 제공 값(${baseText(k, r.base?.units?.[k])})으로 되돌리기` : '정한 값 지우기 (기본값 따름)';
+    return h('button', { class: 'pback', title, 'aria-label': title, onclick: (e) => { e.stopPropagation(); unitDraft.set(k, null); commit(); } }, glyph('undo'));
+  };
+  const baseText = (k, v) => { v ??= k.includes(':') ? true : defOf(k); return v === true ? '켬' : v === false ? '끔' : v == null ? 'Claude Code 기본' : TEXTS.has(k) ? '없음' : CHOICES[k]?.find(([x]) => x === v)?.[1] ?? v; };
   /** 프로필 모드면 바꾼 것을 바로 저장한다 */
   const commit = () => { const g = viewOf(get()); if (g.profile) void save(g, true); else paint(); };
   /** 프로필 모드의 일반 탭 — 요약과 프로필 창이 주는 조각(프롬프트 고르기·하위 세션). 이름 바꾸기·복제·지우기는 프로필 창 머리줄의 메뉴에.
@@ -213,7 +220,7 @@ export function previewDialog(h, rpc, get, { inline = false } = {}) {
     if (!mine.length && !rest.length) return [empty(g.ready || sv.prof ? '플러그인이 없습니다' : 'Claude Code 플러그인은 첫 턴 뒤에 보입니다')];
     // 프로필은 '나머지 플러그인'(따로 정하지 않은 것·나중에 설치하는 것)을 싣는지도 정한다 — 줄마다 되돌리기는 이 값으로
     const restRow = sv.prof ? it('grest', '나머지 플러그인', null, () => [h('p', { class: 'note' }, '아래에서 따로 정하지 않은 플러그인과 나중에 설치하는 플러그인을 싣는지 정합니다.')],
-      { end: h('input', { type: 'checkbox', role: 'switch', class: 'sw', 'aria-label': '나머지 플러그인 켜기', checked: sv.prof.profile.rest ? '' : null, disabled: sv.saving || sv.ro ? '' : null, onchange: (e) => void g.act.saveConfig({ plugins: {}, units: {}, rest: e.target.checked }) }) }) : null;
+      { end: h('input', { type: 'checkbox', role: 'switch', class: 'sw', 'aria-label': '나머지 플러그인 켜기', checked: sv.prof.profile.rest ? '' : null, disabled: sv.saving ? '' : null, onchange: (e) => void g.act.saveConfig({ plugins: {}, units: {}, rest: e.target.checked }) }) }) : null;
     return [
       ...(mine.length ? [{ sec: `플러그인 ${mine.length}` }, restRow, ...mine.map(([raw, p]) => {
         const at = loaded.find((x) => x.name === raw.name);
@@ -328,9 +335,9 @@ export function previewDialog(h, rpc, get, { inline = false } = {}) {
   /** 지금 저장된 것과 같아지면 draft 에서 뺀다 — 프로필을 따르던 줄을 프로필과 같은 값으로 되돌린 것도 같다 */
   const choose = (p, d) => { if (d === null ? p.own == null : p.own === d || (p.own == null && d === p.profileOn)) draft.delete(p.name); else draft.set(p.name, d); commit(); };
   // 프로필과 다르게 고른 줄은 딱지 없이, 스위치 바로 옆에 되돌리기 아이콘만 (사용자 2026-12-01)
-  const backBtn = (sv, raw, p) => (p.own != null && !sv.ro ? h('button', { class: 'pback', disabled: sv.saving ? '' : null, title: sv.prof ? '나머지 플러그인 따르기' : '프로필 기본값으로 되돌리기', 'aria-label': sv.prof ? '나머지 플러그인 따르기' : '프로필 기본값으로 되돌리기', onclick: () => choose(raw, null) }, glyph('undo')) : null);
+  const backBtn = (sv, raw, p) => (p.own != null ? h('button', { class: 'pback', disabled: sv.saving ? '' : null, title: sv.prof ? '나머지 플러그인 따르기' : '프로필 기본값으로 되돌리기', 'aria-label': sv.prof ? '나머지 플러그인 따르기' : '프로필 기본값으로 되돌리기', onclick: () => choose(raw, null) }, glyph('undo')) : null);
   /** 켜고 끄는 스위치 — 저장 중이면 모두 잠근다. raw 는 저장된 줄 */
-  const sw = (sv, raw, p) => h('input', { type: 'checkbox', role: 'switch', class: 'sw', 'aria-label': `${p.name} 켜기`, checked: p.on ? '' : null, disabled: sv.saving || sv.ro ? '' : null, onchange: (e) => choose(raw, e.target.checked) });
+  const sw = (sv, raw, p) => h('input', { type: 'checkbox', role: 'switch', class: 'sw', 'aria-label': `${p.name} 켜기`, checked: p.on ? '' : null, disabled: sv.saving ? '' : null, onchange: (e) => choose(raw, e.target.checked) });
   const busyNote = (sv) => (sv.saving ? empty(sv.running ? '저장했습니다. 턴이 끝나면 다시 띄워 적용합니다' : '저장했습니다. 다시 띄우는 중…') : null);
   /** 되돌리기·저장 — 바꾼 것이 있을 때만 창 머리줄의 닫기 단추 옆에 (사용자 2026-11-30). 저장하면 어떻게 되는지도 이때만 그 앞에 (12-01) */
   /** '저장' 해 두고 아직 실리지 않은 것 — 다시 띄우면 빠지거나 실린다 */
@@ -339,8 +346,7 @@ export function previewDialog(h, rpc, get, { inline = false } = {}) {
   const saveActs = (g, sv) => {
     const n = draft.size + unitDraft.size, w = [...waiting(sv).map((p) => p.name), ...Object.keys(sv.unitsSaved ?? {}).map((k) => unitOf(k)?.[1] ?? k)];
     // 프로필 창은 저장 알림 뒤에 프로필 창이 주는 단추(전체 보기·⋮ 메뉴)를 탭 줄 끝에 둔다 (사용자 2026-12-10·12-12).
-    // 기본 제공 프로필이면 알림을 두지 않는다 — 탭 줄이 좁고, 스위치가 잠겨 있고 ⋮ 메뉴에 복제만 있다
-    if (sv.prof) return [h('span', { class: 'pvhint' }, sv.ro ? '' : sv.saving ? '저장하는 중…' : g.saved ? '저장했습니다' : ''), ...[g.parts.head?.()].flat()];
+    if (sv.prof) return [h('span', { class: 'pvhint' }, sv.saving ? '저장하는 중…' : g.saved ? '저장했습니다' : ''), ...[g.parts.head?.()].flat()];
     if (sv.saving || (!n && !w.length)) return [];
     // 저장은 두 칸 (사용자 2026-12-02) — '저장' 은 값만 남겨 지금 대화의 프롬프트 캐시를 깨지 않고, '!' 는 다시 띄워 다음 턴부터 바로.
     // 저장만 해 둔 것은 바꾼 것이 없어도 '!' 로 바로 적용할 수 있게 남긴다 — 이때 '저장' 칸은 이미 저장됐으므로 잠근다.
@@ -361,7 +367,9 @@ export function previewDialog(h, rpc, get, { inline = false } = {}) {
     if (sv.prof) {
       const rest = sv.prof.profile.rest;
       for (const [k, v] of Object.entries(plugins)) if (v === rest) plugins[k] = null;
-      units = Object.fromEntries(Object.entries(units).map(([k, v]) => [k, v === (k.includes(':') ? true : defOf(k)) ? null : v]));
+      // 기본 제공 프로필의 기본값은 기본 제공 값 — 그와 같으면 고친 값을 지운다 (ticket builtin-profile-edit)
+      const base = (k) => (sv.prof.builtin && sv.prof.base?.units && k in sv.prof.base.units ? sv.prof.base.units[k] : k.includes(':') ? true : defOf(k));
+      units = Object.fromEntries(Object.entries(units).map(([k, v]) => [k, v === base(k) ? null : v]));
     }
     // 프로필은 저장하지 못해도 바꾼 것을 버린다 — 스위치가 저장된 값으로 돌아가고 사유는 프로필 창이 보인다
     if ((!Object.keys(plugins).length && !Object.keys(units).length) || await g.act.saveConfig({ plugins, units }, later) || g.profile) { draft.clear(); unitDraft.clear(); }
@@ -461,7 +469,7 @@ export function previewDialog(h, rpc, get, { inline = false } = {}) {
     if (k in CHOICES) {
       // 값이 없으면 'Claude Code 기본' 이 보이고 고를 수는 없다 — 값을 지우는 것은 되돌리기 단추(프로필)
       const v = unitOn(sv, k);
-      return h('select', { class: 'usel', 'aria-label': nm, disabled: sv.saving || sv.ro || now === undefined || locked(sv, k) ? '' : null,
+      return h('select', { class: 'usel', 'aria-label': nm, disabled: sv.saving || now === undefined || locked(sv, k) ? '' : null,
         onclick: (e) => e.stopPropagation(),
         onchange: (e) => {
           if (e.target.value === now) unitDraft.delete(k); else unitDraft.set(k, e.target.value);
@@ -471,7 +479,7 @@ export function previewDialog(h, rpc, get, { inline = false } = {}) {
         v == null ? h('option', { value: '', disabled: '', selected: '' }, 'Claude Code 기본') : null,
         ...CHOICES[k].map(([val, label]) => h('option', { value: val, selected: v === val ? '' : null }, label)));
     }
-    return h('input', { type: 'checkbox', role: 'switch', class: 'sw', 'aria-label': `${nm} 켜기`, checked: (unitDraft.has(k) ? unitDraft.get(k) ?? defOf(k) : now) ? '' : null, disabled: sv.saving || sv.ro || now == null || locked(sv, k) ? '' : null,
+    return h('input', { type: 'checkbox', role: 'switch', class: 'sw', 'aria-label': `${nm} 켜기`, checked: (unitDraft.has(k) ? unitDraft.get(k) ?? defOf(k) : now) ? '' : null, disabled: sv.saving || now == null || locked(sv, k) ? '' : null,
       onchange: (e) => {
         if (e.target.checked === now) unitDraft.delete(k); else unitDraft.set(k, e.target.checked);
         pickUnit(k, rowK);
@@ -570,7 +578,7 @@ export function previewDialog(h, rpc, get, { inline = false } = {}) {
   function textPane(g, sv, k, nm, note) {
     const v = unitOn(sv, k) ?? '', e = g.profile || unitNow(sv, k) === undefined ? null : ensureEffect(k);
     const head = h('div', { class: 'uhead' }, h('div', { class: 'ut2' }, unitName(k, nm, 'b'), note ? h('code', { class: 'ukey' }, note) : null), h('span', { class: 'uend' }, unsetBtn(sv, k)));
-    const ta = h('textarea', { class: 'uxta', rows: '6', spellcheck: 'false', 'aria-label': nm, placeholder: '~/.claude/CLAUDE.md\ndocs/RULES.md', disabled: sv.saving || sv.ro ? '' : null,
+    const ta = h('textarea', { class: 'uxta', rows: '6', spellcheck: 'false', 'aria-label': nm, placeholder: '~/.claude/CLAUDE.md\ndocs/RULES.md', disabled: sv.saving ? '' : null,
       onchange: (ev) => { const t = ev.target.value, now = unitNow(sv, k) ?? null, next = t.trim() ? t : null; if (next === now) unitDraft.delete(k); else unitDraft.set(k, next); pickUnit(k); if (sv.prof) commit(); } });
     ta.value = v;
     const files = e?.files ?? [];
@@ -633,9 +641,9 @@ export function previewDialog(h, rpc, get, { inline = false } = {}) {
   }
   /** 세션 탭의 '프로필에 저장' 줄 */
   const profSave = (g, sv, n) => {
-    const ps = g.profiles, cur = ps.profiles.find((p) => p.name === ps.current), ro = !!cur?.builtin;
+    const ps = g.profiles;
     return h('div', { class: 'pvprof' },
-      h('button', { class: 'ghost', disabled: !n || ro || sv.saving ? '' : null, title: ro ? `${ps.current} 은 기본 제공 프로필이라 고칠 수 없습니다 — 새 프로필로 저장하세요` : n ? `이 세션만 바꾼 ${n}개를 프로필 ${ps.current} 에 씁니다` : '이 세션만 바꾼 것이 없습니다',
+      h('button', { class: 'ghost', disabled: !n || sv.saving ? '' : null, title: n ? `이 세션만 바꾼 ${n}개를 프로필 ${ps.current} 에 씁니다` : '이 세션만 바꾼 것이 없습니다',
         onclick: () => void toProfile() }, `현재 프로필(${ps.current})에 덮어쓰기`),
       h('button', { class: 'ghost', disabled: sv.saving ? '' : null, title: '지금 프로필에 이 세션만 바꾼 것을 얹어 새 프로필을 만듭니다', onclick: () => { nameIn.value = ''; nameErr.textContent = ''; askName.showModal(); nameIn.focus(); } }, '새 프로필로 저장'),
       profNote ? h('span', { class: 'dim' }, profNote) : null);
@@ -763,7 +771,8 @@ export function previewDialog(h, rpc, get, { inline = false } = {}) {
   }
 
   /** which 를 주면 그 탭으로, k 를 주면 목록에서 그 줄을 고른다 */
-  const open = (which, k) => { tab = which ?? 'session'; if (k) { sel.set(tab, k); jump = k; } filter = null; if (!inline && !dialog.open) dialog.showModal(); paint(); };
+  // 창을 열 때 프로필 목록을 다시 읽는다 — 세션 탭의 프로필 줄이 다른 곳(superlite Settings 카드)에서 고친 것을 모른다 (ticket profile-menu-stale)
+  const open = (which, k) => { tab = which ?? 'session'; if (k) { sel.set(tab, k); jump = k; } filter = null; if (!inline && !dialog.open) { dialog.showModal(); void get().act?.reloadProfiles?.(); } paint(); };
   /** 새 벤더 프로세스·다시 싣기 — 받은 것을 버리고 보이면 다시 받는다 */
   const reset = () => { prompt = null; src = null; cat = null; files.clear(); dirs.clear(); effects.clear(); paint(); };
   return { dialog, open, paint, reset };

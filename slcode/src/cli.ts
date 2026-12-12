@@ -193,7 +193,8 @@ flow 절차 (세션 안의 에이전트가 친다 — Claude·Antigravity 세션
   hook <claude|codex> <plugin folder> <event>
                                  export 한 플러그인의 js/ts 훅을 한 번 돌린다 (훅 입력 JSON 은 stdin, 출력은 하네스 훅 JSON) — hooks.json 이 부르는 것
 세션 시작 프로필 (new --profile 로 고른다. 바꾼 프로필은 그 프로필로 띄우는 다음 기동부터. Codex 세션은 따르지 않는다. 결과는 글로, --json 이면 JSON)
-  기본 제공: default (slcode 추천 — 전부 싣고 slcode 와 겹치는 Claude 도구 Agent·Workflow·ListAgents·SendMessage·EnterWorktree·ExitWorktree 를 뺀다), bare (slcode 요소 없음 — 플러그인·slcode 지시문·도구·프롬프트 고정을 빼고 Claude 는 설정 그대로). 고칠 수 없다
+  기본 제공: default (slcode 추천 — 전부 싣고 slcode 와 겹치는 Claude 도구 Agent·Workflow·ListAgents·SendMessage·EnterWorktree·ExitWorktree 를 뺀다), bare (slcode 요소 없음 — 플러그인·slcode 지시문·도구·프롬프트 고정을 빼고 Claude 는 설정 그대로).
+                                 기본 제공도 profile set 으로 고친다 — 고친 값만 남고 --unset·profile reset 으로 기본 제공 값에 돌아간다. 이름 바꾸기·지우기는 못 한다
   profile add <name> [--from P] [<key>=<value> ...]
                                  새 프로필 — P(생략 시 default)의 값으로 시작하고 profile set 과 같은 값을 얹는다
   profile remove <name>          지운다 (그 프로필의 세션은 다음 기동부터 default)
@@ -203,7 +204,8 @@ flow 절차 (세션 안의 에이전트가 친다 — Claude·Antigravity 세션
                                  claude.user-md=on|off (~/.claude/CLAUDE.md — 사용자 설정을 끄면 slcode 가 싣는다) · claude.builtin-skills=on|off
                                  claude.context-files=claude-first|agents-first|both|off (프로젝트 CLAUDE.md·AGENTS.md 를 slcode 가 싣는 규칙, --unset 이면 Claude Code 에 맡긴다)
                                  (off 면 Claude 내장 skill 을 숨긴다 — ~/.claude 에 설치한 Claude 플러그인의 skill 도 함께 숨겨진다)
-                                 --unset <plugin> · <plugin>.<part|option>: 정한 값을 지워 other-plugins·플러그인 설정을 따르게 한다 (여러 번)
+                                 --unset <plugin> · <plugin>.<part|option>: 정한 값을 지워 other-plugins·플러그인 설정을 따르게 한다 (여러 번). 기본 제공 프로필은 그 키를 기본 제공 값으로
+  profile reset <name>           기본 제공 프로필에서 고친 값을 모두 지워 기본 제공 값으로 되돌린다
   profile rename <old> <new>     이름을 바꾼다 — 옛 이름(그 이름의 세션·--profile)은 새 이름으로 이어진다
   profile list [--json]
   start-page [folder] [--json]   superlite 카드의 시작 화면 html, --json 이면 그 목록 (플러그인이 쓴다)
@@ -1242,15 +1244,16 @@ try {
     // ---- 세션 시작 프로필 (ticket slcode-session-profile)
     case 'profile': {
       const [sub, ...args] = rest;
-      const { addProfile, listProfiles, removeProfile, renameProfile, setProfile } = await import('./profiles.js');
+      const { addProfile, listProfiles, removeProfile, renameProfile, resetProfile, setProfile } = await import('./profiles.js');
       if (sub === 'add') { if (args.length < 1) usage('profile add <name> [--from <profile>] [<key>=<value> ...]'); const r = await addProfile(args[0], flags.from, P.dir, args.slice(1)); if (flags.json) print(r); else console.log(`${r.name} 프로필을 만들었습니다 (${r.from} 에서 시작)\n${describeProfile(r.name, listProfiles(P.dir).find((x) => x.name === r.name)!.profile)}`); break; }
       if (sub === 'remove') { if (args.length !== 1) usage('profile remove <name>'); const r = await removeProfile(args[0], P.dir); if (flags.json) print(r); else console.log(r.removed ? `${r.name} 프로필을 지웠습니다` : `${r.name} 프로필은 없습니다`); break; }
       if (sub === 'set') { const unset = flags.unset ?? []; if (args.length < 1 || (args.length < 2 && !unset.length)) usage('profile set <name> [--unset <key> ...] <key>=<value> ...'); const r = await setProfile(args[0], args.slice(1), P.dir, unset); if (flags.json) print(r); else console.log(describeProfile(r.name, r.profile)); break; }
       if (sub === 'rename') { if (args.length !== 2) usage('profile rename <old> <new>'); const r = await renameProfile(args[0], args[1], P.dir); if (flags.json) print(r); else console.log(`${r.from} 프로필의 이름을 ${r.to} 로 바꿨습니다`); break; }
-      if (sub !== 'list') usage('profile add|remove|set|rename|list');
+      if (sub === 'reset') { if (args.length !== 1) usage('profile reset <name>'); const r = await resetProfile(args[0], P.dir); if (flags.json) print(r); else console.log(r.cleared.length ? `${r.name} 프로필을 기본 제공 값으로 되돌렸습니다 (고친 값 ${r.cleared.length}개 지움: ${r.cleared.join(', ')})` : `${r.name} 프로필은 고친 값이 없습니다`); break; }
+      if (sub !== 'list') usage('profile add|remove|set|reset|rename|list');
       const rows = listProfiles(P.dir);
       if (flags.json) { print(rows); break; }
-      console.log(rows.map((r) => describeProfile(r.name + (r.builtin ? ' (built-in)' : ''), r.profile)).join('\n'));
+      console.log(rows.map((r) => describeProfile(r.name + (r.builtin ? (r.edited?.length ? ` (built-in, ${r.edited.length} edited: ${r.edited.join(' ')})` : ' (built-in)') : ''), r.profile)).join('\n'));
       break;
     }
     case 'start-page': { // superlite 카드의 시작 화면 (views/session.js) — css·모듈을 넣은 html 한 장. --json 이면 화면의 list(프로필·플러그인·그 폴더의 꺼진 세션)

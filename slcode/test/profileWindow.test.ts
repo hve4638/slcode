@@ -132,7 +132,7 @@ test('profile.catalog: 로그인 없이 빈 폴더에서 claude 를 한 번 돌�
   } finally { restore(); }
 });
 
-test('웹 시작 화면의 프로필 창: 세션 구성 창과 같은 탭(첫 탭은 일반)·같은 줄로 프로필을 고치고 바로 저장한다. 기본 제공 프로필은 잠긴다', { skip: !chrome && 'chrome 없음', timeout: 180000 }, async (t) => {
+test('웹 시작 화면의 프로필 창: 세션 구성 창과 같은 탭(첫 탭은 일반)·같은 줄로 프로필을 고치고 바로 저장한다. 기본 제공 프로필도 고치고 되돌린다', { skip: !chrome && 'chrome 없음', timeout: 180000 }, async (t) => {
   const b = await openChrome(chrome!).catch((e: Error) => e);
   if (b instanceof Error) { t.skip(b.message); return; }
   const restore = isolate();
@@ -221,16 +221,33 @@ test('웹 시작 화면의 프로필 창: 세션 구성 창과 같은 탭(첫 �
     // 스킬 탭 — 출처와 함께
     await b.ev(`[...document.querySelectorAll('.pvd .tabs button')].find((x) => x.textContent.startsWith('스킬')).click()`);
     await b.until(`document.querySelector('.pvl .it[data-k="smy-skill"] .tag')?.textContent === '사용자'`, '스킬 출처');
-    // 기본 제공 프로필은 스위치가 잠긴다
+    // 기본 제공 프로필도 고친다 — 고친 값만 profiles.default 에 남고, 줄의 되돌리기와 ⋮ 메뉴의 되돌리기로 기본 제공 값에 돌아간다 (ticket builtin-profile-edit)
     await b.ev(`[...document.querySelectorAll('.prpage .pitem')].find((x) => x.querySelector('.nm').textContent === 'default').click()`);
     await b.until(`document.querySelector('.prpage .pvd > header .pvlead h2').textContent === 'default'`, 'default');
     await b.ev(`[...document.querySelectorAll('.pvd .tabs button')].find((x) => x.textContent.startsWith('고급')).click()`);
     await b.ev(`document.querySelector('.uplist[data-page="claude"]')?.click()`); // 첫 쪽이면 Claude 쪽으로
     await b.ev(`(() => { const f = document.querySelector('.ufh'); if (f.getAttribute('aria-expanded') !== 'true') f.click(); })()`); // 펼친 무리는 프로필을 바꿔도 남는다
-    assert.equal(await b.ev(`(() => { const l = [...document.querySelectorAll('.pvd .urow input.sw')]; return l.length > 0 && l.every((x) => x.disabled); })()`), true);
-    assert.equal(await b.ev(`document.querySelector('.pvsave').textContent`), '', '기본 제공 프로필은 안내 글 없이 잠긴다');
+    const userSw = `document.querySelector('.pvd .urow input.sw[aria-label="사용자 설정 켜기"]')`;
+    assert.equal(await b.ev(`${userSw}.disabled || ${userSw}.checked`), false, '잠기지 않고, 기본 제공 값은 꺼짐');
     await b.ev(`document.querySelector('.prpage .pvd > header .pvsave button.more').click()`);
-    assert.deepEqual(await b.ev(`[...document.querySelectorAll('.prmenu button')].map((x) => x.textContent)`), ['복제'], '기본 제공 프로필의 관리 메뉴는 복제만 (사용자 2026-12-12)');
+    assert.deepEqual(await b.ev(`[...document.querySelectorAll('.prmenu button')].map((x) => [x.textContent, x.disabled])`), [['복제', false], ['기본 제공 값으로 되돌리기', true]], '고친 것이 없으면 되돌리기는 잠긴다');
+    await b.ev(`document.querySelector('.prmenu').hidePopover()`);
+    await b.ev(`${userSw}.click()`);
+    await b.until(`[...document.querySelectorAll('.pvd .urow .pback')].some((x) => x.title === '기본 제공 값(끔)으로 되돌리기')`, '고침');
+    await b.until(`[...document.querySelectorAll('.prpage .pitem')].some((x) => x.textContent.includes('기본 제공 · 1개 고침'))`, '목록의 고침 수');
+    assert.deepEqual(config(dir).profiles.default, { units: { 'claude.user': true } }, '고친 값만 남는다');
+    await b.ev(`[...document.querySelectorAll('.pvd .urow .pback')].find((x) => x.title.startsWith('기본 제공')).click()`);
+    await b.until(`!document.querySelector('.pvd .urow .pback') && !${userSw}.checked`, '줄 되돌리기');
+    assert.equal(config(dir).profiles.default, undefined, '다 되돌리면 항목째 지운다');
+    await b.until(`!${userSw}.disabled`, '스위치 풀림');
+    await b.ev(`${userSw}.click()`);
+    await b.until(`!!document.querySelector('.pvd .urow .pback')`, '다시 고침');
+    await b.ev(`document.querySelector('.prpage .pvd > header .pvsave button.more').click()`);
+    await b.ev(`[...document.querySelectorAll('.prmenu button')].find((x) => x.textContent === '기본 제공 값으로 되돌리기').click()`);
+    assert.equal(await b.ev(`document.querySelector('.prpage dialog[open] h4').textContent`), 'default 프로필을 기본 제공 값으로 되돌릴까요?');
+    await b.ev(`[...document.querySelectorAll('.prpage dialog[open] button')].find((x) => x.textContent === '되돌리기').click()`);
+    await b.until(`!document.querySelector('.pvd .urow .pback') && !${userSw}.checked`, '전체 되돌리기');
+    assert.equal(config(dir).profiles.default, undefined);
   } finally { pick.server.closeAllConnections(); pick.server.close(); await b.close(); restore(); }
 });
 

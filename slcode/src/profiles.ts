@@ -1,7 +1,7 @@
 // 세션 시작 프로필 (ticket slcode-session-profile, 사용자 결정 2026-10-28 — ws docs/ticket/slcode-session-profile/TICKET.md).
 // 새 세션을 띄울 때 고른다(`slcode new --profile <이름>`, 생략하면 default). 세션 meta 에는 이름만 남기고, 띄울 때마다(resume 포함) 그 프로필의 지금 값을 읽는다.
 // 프로필은 두 가지를 정한다: 실을 slcode 에이전트 플러그인과 그 설정 값(기본 설정 < 프로필 < 세션), Claude 가 사용자·프로젝트 설정을 읽을지.
-// 기본 제공 default·bare 는 config.json 에 없고 고칠 수 없다 (ticket slcode-profile-builtin-revamp, 사용자 2026-12-04). 2026-11-18 의 minimal 은 없앴다 — 그 이름의 세션은
+// 기본 제공 default·bare 의 값은 코드에 있다 (ticket slcode-profile-builtin-revamp, 사용자 2026-12-04) — 고친 값만 config.json 에 남긴다(아래 builtinEdits). 2026-11-18 의 minimal 은 없앴다 — 그 이름의 세션은
 // 없는 프로필처럼 default 로 뜨고 알린다(0.x 구판 호환 없음). 사용자 프로필은 config.json 의 profiles 에 둔다.
 // Codex 는 실을 플러그인과 그 값만 따르고 Claude 쪽 로드 설정(claude.*)에 해당하는 것은 없다 — 사용자 설정을 막을 옵션이 없고, pi 계열로 가기 전의
 // 중간 단계라 우회책을 두지 않는다 (사용자 2026-10-28).
@@ -73,7 +73,83 @@ const clone = (p: Profile): Profile => JSON.parse(JSON.stringify(p));
 type Config = AgentConfig & { profileRenames?: Record<string, string> };
 const stateOf = (ap: ReturnType<typeof agentPaths>) => path.dirname(ap.dir);
 const readProfiles = (stateDir?: string): Config => readConfig(agentPaths(stateDir)) as Config;
-const userProfiles = (stateDir?: string): Record<string, Profile> => (readProfiles(stateDir).profiles ?? {}) as Record<string, Profile>;
+
+// 기본 제공 프로필 고치기 (ticket builtin-profile-edit, 사용자 2026-12-13) — 사용자 프로필과 같은 자리 profiles.<이름> 에 기본 제공 값과 달라진 값만 같은 꼴로 남기고
+// 읽을 때 기본 제공 값 위에 얹는다. 고치지 않은 항목은 새 판의 기본 제공 값을 따라간다. 같은 자리라 프롬프트·애드온·이름 바꾸기가 프로필 값을 고치는 길이 그대로 닿는다.
+// 되돌리기(unset·resetProfile)는 그 값을 지운다 — 처음 상태는 늘 코드의 기본 제공 값이다
+const layerOf = (c: Config, name: string): Profile => clone((c.profiles?.[name] as Profile | undefined) ?? { plugins: {} } as Profile);
+/** 기본 제공 값 위에 고친 값을 — units·plugins 의 on·part·옵션은 키마다, rest·prompt·child 는 통째로 */
+function overlay(base: Profile, l: Partial<Profile>): Profile {
+  const p = clone(base);
+  for (const [n, v] of Object.entries(l.plugins ?? {})) {
+    const b = (p.plugins[n] ??= {});
+    if (v.on !== undefined) b.on = v.on;
+    if (v.parts) b.parts = { ...b.parts, ...v.parts };
+    if (v.options) b.options = { ...b.options, ...v.options };
+  }
+  if (l.rest !== undefined) p.rest = l.rest;
+  if (l.prompt !== undefined) p.prompt = l.prompt;
+  if (l.units) p.units = { ...p.units, ...l.units };
+  if (l.child) p.child = JSON.parse(JSON.stringify(l.child));
+  return p;
+}
+/** 고친 값 층에서 기본 제공 값과 같은 것을 걷는다 (l 을 바꾼다). 다 걷히면 null */
+function prune(l: Profile, base: Profile): Profile | null {
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  for (const [n, v] of Object.entries(l.plugins ?? {})) {
+    const b = base.plugins[n] ?? {};
+    if (v.on !== undefined && v.on === b.on) delete v.on;
+    for (const kind of ['parts', 'options'] as const) {
+      const vals = v[kind] as Record<string, unknown> | undefined;
+      if (!vals) continue;
+      for (const k of Object.keys(vals)) if (same(vals[k], (b[kind] as Record<string, unknown> | undefined)?.[k])) delete vals[k];
+      if (!Object.keys(vals).length) delete v[kind];
+    }
+    if (!Object.keys(v).length) delete l.plugins[n];
+  }
+  if (l.rest === base.rest) delete (l as Partial<Profile>).rest;
+  if (l.prompt === base.prompt) delete l.prompt;
+  if (l.units) { for (const k of Object.keys(l.units)) if (l.units[k] === base.units?.[k]) delete l.units[k]; if (!Object.keys(l.units).length) delete l.units; }
+  if (l.child && same(l.child, base.child)) delete l.child;
+  if (!Object.keys(l.plugins ?? {}).length) delete (l as Partial<Profile>).plugins;
+  return Object.keys(l).length ? l : null;
+}
+/** 고친 값 층을 쓴다 — 기본 제공 값과 같은 것은 걷고, 다 걷히면 항목째 지운다. 사용자 프로필은 그대로 */
+function putProfile(c: Config, name: string, p: Profile) {
+  const base = BUILTIN_PROFILES[name];
+  const kept = base ? prune(p, base) : p;
+  if (kept) c.profiles = { ...c.profiles, [name]: kept };
+  else if (c.profiles) delete c.profiles[name];
+}
+/** 고친 값의 키 — profile set 의 키 꼴 */
+function editKeys(l: Partial<Profile> | undefined): string[] {
+  if (!l) return [];
+  return [
+    ...(l.rest !== undefined ? ['other-plugins'] : []), ...(l.prompt !== undefined ? [PROMPT_KEY] : []),
+    ...Object.entries(l.plugins ?? {}).flatMap(([n, v]) => [...(v.on !== undefined ? [n] : []), ...Object.keys({ ...v.parts, ...v.options }).map((k) => `${n}.${k}`)]),
+    ...Object.keys(l.units ?? {}), ...(l.child ? ['child'] : []),
+  ];
+}
+/** 기본 제공 프로필에서 고친 값의 키 목록 — 사용자 프로필이면 빈 목록 */
+export function builtinEdits(name: string, stateDir?: string): string[] {
+  return BUILTIN_PROFILES[name] ? editKeys(readProfiles(stateDir).profiles?.[name] as Partial<Profile> | undefined) : [];
+}
+/** 기본 제공 프로필의 고친 값을 모두 지운다 — 지운 키를 돌려준다 */
+export async function resetProfile(name: string, stateDir?: string): Promise<{ name: string; cleared: string[] }> {
+  if (!BUILTIN_PROFILES[name]) throw new Error(`${name} is not a built-in profile (only ${Object.keys(BUILTIN_PROFILES).join(', ')} can be reset)`);
+  const ap = agentPaths(stateDir);
+  return locked(ap, () => {
+    const c = readConfig(ap) as Config;
+    const cleared = editKeys(c.profiles?.[name] as Partial<Profile> | undefined);
+    if (cleared.length || c.profiles?.[name]) { delete c.profiles![name]; writeConfig(ap, c); }
+    return { name, cleared };
+  });
+}
+/** 이름으로 지금 값 — 기본 제공이면 고친 값을 얹는다 */
+function profileIn(c: Config, name: string): Profile | null {
+  const own = c.profiles?.[name] as Profile | undefined, base = BUILTIN_PROFILES[name];
+  return base ? overlay(base, own ?? {}) : own ? clone(own) : null;
+}
 
 /** 옛 이름이면 이어 준 지금 이름, 아니면 그대로 */
 function resolveName(name: string, c: Config): string {
@@ -81,9 +157,8 @@ function resolveName(name: string, c: Config): string {
 }
 /** 이름으로 — 옛 이름이면 이어 준 프로필, 없으면 null */
 export function getProfile(name: string, stateDir?: string): Profile | null {
-  const c = readProfiles(stateDir), n = resolveName(name, c);
-  const p = BUILTIN_PROFILES[n] ?? (c.profiles?.[n] as Profile | undefined);
-  return p ? clone(p) : null;
+  const c = readProfiles(stateDir);
+  return profileIn(c, resolveName(name, c));
 }
 /** 세션을 띄울 때 — meta 의 이름(없으면 default)으로. 옛 이름이면 지금 이름, 지운 프로필이면 default 와 사유 */
 export function sessionProfile(name: string | undefined, stateDir?: string): { name: string; profile: Profile; missing: string | null } {
@@ -93,7 +168,7 @@ export function sessionProfile(name: string | undefined, stateDir?: string): { n
 }
 
 // 하위 세션(팀원)의 프로필 (ticket profile-child-default, 사용자 2026-12-12) — 프로필마다 child 에 둔다. 리더가 쓰는 프로필의 정책이 그 리더가 띄우는 하위 세션의 프로필을 정한다.
-// 없으면 리더의 프로필을 물려받는다(모델·effort·권한 모드처럼). 기본 제공 default·bare 는 정책이 없다 — 바꾸려면 복제해서 고친다.
+// 없으면 리더의 프로필을 물려받는다(모델·effort·권한 모드처럼). 기본 제공 default·bare 는 정책이 없고, 고치면 고친 값으로 남는다(builtinEdits).
 // mode 는 화면의 드롭다운 하나: leader(기본) | profile(모두 한 프로필) | rules(조건별 규칙). 모드를 바꿔도 다른 모드의 값은 남긴다 — 정책을 잠깐 끄고 돌아와도 그대로.
 // 조건별 규칙은 방화벽처럼 위에서부터 보아 처음 맞는 규칙의 프로필, 맞는 것이 없으면 fallback. 조건 없는 규칙은 무엇에나 맞는다(시험용으로 맨 위에 둔다), off 인 규칙은 건너뛴다.
 // 프로필 이름이 없는 자리(profile·규칙의 profile·fallback)는 리더를 따른다. team new --profile·에이전트 정의의 profile 은 이 정책보다 앞선다(core spawnChild)
@@ -106,20 +181,17 @@ export type ChildPolicy = { mode: 'leader' | 'profile' | 'rules'; profile?: stri
 export type ChildSpec = { relation: ChildRelation; vendor: Vendor; model?: string };
 const VENDORS: readonly Vendor[] = ['claude', 'codex', 'antigravity'];
 
-/** 사용자 프로필 name 의 하위 세션 정책을 통째로 바꾼다 — 꼴이 틀리거나 없는 프로필 이름이면 던진다(아무것도 바꾸지 않는다). leader 모드에 남길 값이 없으면 항목을 지운다 */
+/** 프로필 name 의 하위 세션 정책을 통째로 바꾼다 — 꼴이 틀리거나 없는 프로필 이름이면 던진다(아무것도 바꾸지 않는다). leader 모드에 남길 값이 없으면 항목을 지운다 */
 export async function setChildPolicy(name: string, v: unknown, stateDir?: string): Promise<{ name: string; profile: Profile }> {
-  editable(name);
   const ap = agentPaths(stateDir);
   return locked(ap, () => {
     const c = readConfig(ap) as Config;
-    const cur = c.profiles?.[name] as Profile | undefined;
-    if (!cur) throw new Error(`no profile ${name} (slcode profile add ${name})`);
+    if (!profileIn(c, name)) throw new Error(`no profile ${name} (slcode profile add ${name})`);
     const policy = childPolicyOf(v, (n) => !!BUILTIN_PROFILES[n] || !!c.profiles?.[n]);
-    const { child: _old, ...rest } = cur;
-    const p: Profile = policy.mode === 'leader' && !policy.profile && !policy.rules?.length && !policy.fallback ? rest : { ...rest, child: policy };
-    c.profiles = { ...c.profiles, [name]: p };
+    const { child: _old, ...rest } = layerOf(c, name);
+    putProfile(c, name, policy.mode === 'leader' && !policy.profile && !policy.rules?.length && !policy.fallback ? rest : { ...rest, child: policy });
     writeConfig(ap, c);
-    return { name, profile: p };
+    return { name, profile: profileIn(c, name)! };
   });
 }
 function childPolicyOf(v: unknown, exists: (name: string) => boolean): ChildPolicy {
@@ -171,9 +243,9 @@ export async function addProfile(name: string, from = DEFAULT_PROFILE, stateDir?
   return locked(ap, () => {
     const c = readConfig(ap) as Config;
     if (c.profiles?.[name]) throw new Error(`profile ${name} already exists`);
-    const base = BUILTIN_PROFILES[from] ?? (c.profiles?.[from] as Profile | undefined);
+    const base = profileIn(c, from);
     if (!base) throw new Error(`no profile ${from} (slcode profile list)`);
-    c.profiles = { ...c.profiles, [name]: assign(clone(base), assignments, c, ap) };
+    c.profiles = { ...c.profiles, [name]: assign(base, assignments, c, ap) };
     dropRenames(c, (old) => old === name); // 옛 이름으로 새 프로필을 만들면 그때부터 그 이름은 새 프로필이다
     writeConfig(ap, c);
     return { name, from };
@@ -195,18 +267,15 @@ export async function removeProfile(name: string, stateDir?: string): Promise<{ 
 }
 
 /** `<플러그인>=on|off`, `<플러그인>.<part>=on|off`, `<플러그인>.<옵션>=<값>`, `other-plugins=on|off`, `claude.<키>=on|off`. unset 은 그보다 먼저 `<플러그인>`·`<플러그인>.<part|옵션>` 의 값을
- *  지워 따름으로 되돌린다 (화면의 되돌리기, 사용자 2026-11-18). 하나라도 틀리면 아무것도 바꾸지 않는다 */
+ *  지워 따름으로 되돌린다 (화면의 되돌리기, 사용자 2026-11-18). 기본 제공 프로필은 고친 값 층에 얹고, unset 은 기본 제공 값으로 되돌린다. 하나라도 틀리면 아무것도 바꾸지 않는다 */
 export async function setProfile(name: string, assignments: string[], stateDir?: string, unset: string[] = []): Promise<{ name: string; profile: Profile }> {
-  editable(name);
   const ap = agentPaths(stateDir);
   return locked(ap, () => {
-    const c = readConfig(ap);
-    const cur = c.profiles?.[name] as Profile | undefined;
-    if (!cur) throw new Error(`no profile ${name} (slcode profile add ${name})`);
-    const p = assign(unassign(clone(cur), unset, c, ap), assignments, c, ap);
-    c.profiles = { ...c.profiles, [name]: p };
+    const c = readConfig(ap) as Config;
+    if (!profileIn(c, name)) throw new Error(`no profile ${name} (slcode profile add ${name})`);
+    putProfile(c, name, assign(unassign(layerOf(c, name), unset, c, ap), assignments, c, ap));
     writeConfig(ap, c);
-    return { name, profile: p };
+    return { name, profile: profileIn(c, name)! };
   });
 }
 /** 사용자 프로필의 이름을 바꾼다 — 옛 이름은 profileRenames 로 새 이름에 이어 준다. 옛 이름으로 이어 주던 기록도 새 이름으로 고친다 */
@@ -340,12 +409,14 @@ const UNIT_LABELS: Record<string, string> = {
 const CONTEXT_LABELS: Record<ContextFiles, string> = { 'claude-first': 'CLAUDE.md 우선', 'agents-first': 'AGENTS.md 우선', both: 'CLAUDE.md·AGENTS.md 둘 다', off: '끔' };
 const unitLabel = (k: string): string => UNIT_LABELS[k] ?? (k.startsWith('claude.tool:') ? k.slice(12) : k.replace(/^claude\./, ''));
 
-export type ProfileRow = { name: string; builtin: boolean; profile: Profile };
+/** 기본 제공 행의 edited 는 고친 값의 키(builtinEdits), base 는 기본 제공 값 — 화면의 줄마다 되돌리기와 'N개 고침' */
+export type ProfileRow = { name: string; builtin: boolean; profile: Profile; edited?: string[]; base?: Profile };
 /** 기본 제공 먼저, 그 뒤 만든 순서 */
 export function listProfiles(stateDir?: string): ProfileRow[] {
+  const c = readProfiles(stateDir);
   return [
-    ...Object.entries(BUILTIN_PROFILES).map(([name, profile]) => ({ name, builtin: true, profile: clone(profile) })),
-    ...Object.entries(userProfiles(stateDir)).map(([name, profile]) => ({ name, builtin: false, profile })),
+    ...Object.entries(BUILTIN_PROFILES).map(([name, base]) => ({ name, builtin: true, profile: profileIn(c, name)!, edited: editKeys(c.profiles?.[name] as Partial<Profile> | undefined), base: clone(base) })),
+    ...Object.entries((c.profiles ?? {}) as Record<string, Profile>).filter(([name]) => !BUILTIN_PROFILES[name]).map(([name, profile]) => ({ name, builtin: false, profile })),
   ];
 }
 

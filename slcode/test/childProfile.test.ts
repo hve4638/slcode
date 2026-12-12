@@ -17,6 +17,7 @@ const CLI = path.resolve(import.meta.dirname, '..', 'src', 'cli.ts');
 const TSX = import.meta.resolve('tsx');
 const FAKE = path.resolve(import.meta.dirname, 'fixtures', 'fake-codex.mjs');
 const tmp = (p: string) => fs.mkdtempSync(path.join(os.tmpdir(), p));
+const readJson = (dir: string) => JSON.parse(fs.readFileSync(path.join(dir, 'agent-plugins', 'config.json'), 'utf8'));
 const baseEnv = (dir: string, extra: Record<string, string | undefined> = {}) => ({ ...process.env, SLCODE_DIR: dir, SLCODE_OWNER_GRACE_SECS: '1', SLCODE_CODEX_BIN: `${process.execPath} ${FAKE}`, FAKE_CODEX_MAIL_DONE: '1', SLCODE_SESSION_ID: undefined, SLCODE_PARENT_ID: undefined, SUPERLITE_SOCK: undefined, ...extra });
 function cli(dir: string, me: string, args: string[]): Promise<{ code: number; out: string; err: string }> {
   return new Promise((resolve) => {
@@ -46,13 +47,17 @@ test('정책 고르기: 없으면 리더, 한 프로필로, 조건별 규칙은 
   assert.equal(childProfile({ mode: 'rules' }, 'L', sub), 'L');
 });
 
-test('정책 저장: 사용자 프로필마다 — 꼴·없는 프로필은 거절하고 바꾸지 않는다, 기본 제공은 고칠 수 없다, 리더 모드에 남길 것이 없으면 항목을 지운다, 이름 바꾸기는 정책도 고친다, 화면 요청(profile.setChild)', async () => {
+test('정책 저장: 프로필마다 — 꼴·없는 프로필은 거절하고 바꾸지 않는다, 기본 제공은 고친 값으로 남는다, 리더 모드에 남길 것이 없으면 항목을 지운다, 이름 바꾸기는 정책도 고친다, 화면 요청(profile.setChild)', async () => {
   const dir = tmp('slcode-cp-');
   await addProfile('p1', undefined, dir);
   await addProfile('w', undefined, dir);
   const child = () => getProfile('w', dir)!.child;
   assert.equal(child(), undefined);
-  await assert.rejects(setChildPolicy('default', { mode: 'profile', profile: 'bare' }, dir), /built-in/);
+  // 기본 제공도 고친다 — 고친 값만 남고, 기본 제공 값(정책 없음)으로 돌리면 항목째 지운다 (ticket builtin-profile-edit)
+  assert.deepEqual((await setChildPolicy('default', { mode: 'profile', profile: 'bare' }, dir)).profile.child, { mode: 'profile', profile: 'bare' });
+  assert.deepEqual(readJson(dir).profiles.default, { child: { mode: 'profile', profile: 'bare' } });
+  await setChildPolicy('default', { mode: 'leader' }, dir);
+  assert.equal(readJson(dir).profiles.default, undefined);
   await assert.rejects(setChildPolicy('nope', { mode: 'leader' }, dir), /no profile nope/);
   await assert.rejects(setChildPolicy('w', { mode: 'x' }, dir), /mode/);
   await assert.rejects(setChildPolicy('w', { mode: 'profile', profile: 'nope' }, dir), /no profile nope/);
