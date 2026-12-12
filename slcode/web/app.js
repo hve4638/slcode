@@ -271,7 +271,9 @@ export function mountAgentFront(root, transport, opts = {}) {
     profMenu.replaceChildren(
       ...profilesNow.profiles.map((p) => h('button', { class: 'item', 'aria-checked': String(p.name === cur), onclick: () => { profMenu.hidePopover(); switchProfile(p.name); } },
         h('span', { class: 'pn' }, h('span', {}, p.name), p.summary ? h('span', { class: 's' }, p.summary) : null))),
-      h('div', { class: 'note' }, turned ? '바꾸면 지금 턴이 끝난 뒤 같은 대화로 다시 뜹니다. 프롬프트 캐시는 버려집니다' : '첫 메시지를 보낼 때 고른 프로필로 띄웁니다'));
+      h('div', { class: 'note' }, turned ? '바꾸면 지금 턴이 끝난 뒤 같은 대화로 다시 뜹니다. 프롬프트 캐시는 버려집니다' : '첫 메시지를 보낼 때 고른 프로필로 띄웁니다'),
+      // 프로필 편집 (ticket profile-editor-anywhere) — 고른 프로필로 설정 화면을 연다(superlite 설정 카드, 웹 설정 창)
+      h('button', { class: 'item toggle', onclick: () => { profMenu.hidePopover(); void openProfileEditor(cur).catch((e) => push(h('div', { class: 'meta err' }, e.message))); } }, '프로필 편집…'));
   }
   // 시작 화면으로 — 이 빈 세션은 닫고 지운다. 카드는 플러그인이 같은 카드에 시작 화면을 다시 그리고, 웹은 진입 프로세스가 같은 주소에 시작 화면을 다시 연다
   async function backToStart() {
@@ -2836,6 +2838,24 @@ export function mountAgentFront(root, transport, opts = {}) {
     out.push(h('button', { class: 'item toggle', onclick: () => { modelMenu.hidePopover(); openProviders(); } }, '프로바이더 관리'));
     return out;
   }
+  // 프로필 편집 (ticket profile-editor-anywhere, 사용자 2026-12-12) — superlite 는 세션과 무관한 설정 카드(플러그인이 창마다 하나를 이 카드 옆에 열거나 그리로 간다),
+  // 웹은 이 화면 위의 설정 창. 둘 다 시작 화면과 같은 설정 화면(web/settingsPage.js — 프로필·플러그인·프로바이더 탭)이다. name 이면 프로필 탭에서 그 프로필을 고른다.
+  // 웹의 창은 .acf 밖(body)에 둔다 — 창 모듈은 시작 화면처럼 .acf 밖의 꼴로 그린다. 요청은 serve 가 시작 화면과 같은 함수로 답하고, system prompt 가져오기는 이 세션의 폴더에서
+  let stgDlg = null;
+  async function openProfileEditor(name = null, page = 'profiles') {
+    if (viaHost) { hostPost({ type: 'slcode.settings', page, profile: name, cwd: info?.cwd ?? null }); return; }
+    if (!stgDlg) {
+      const [{ settingsPage }, plugins, profiles, prompt] = await Promise.all([import('./settingsPage.js'), import('./plugins.js'), import('./profiles.js'), import('./prompt.js')]);
+      const call = (m, p) => rpc(m, m.startsWith('prompt.') ? { ...p, cwd: info?.cwd } : p ?? {});
+      const dlg = h('dialog', { class: 'stgdlg', onclose: () => { void loadProfiles(); if (current) void loadModels(); } }); // 고친 프로필·프로바이더가 프로필 고르기·모델 메뉴에 보이게
+      const pg = settingsPage(call, { panels: { ...plugins, ...profiles, ...prompt, providersPanel, previewDialog, h }, page, close: () => dlg.close() });
+      dlg.append(pg.el); closeOnBackdrop(dlg); document.body.append(dlg);
+      stgDlg = { dlg, pg };
+    }
+    stgDlg.pg.open(page, name);
+    stgDlg.dlg.showModal();
+  }
+
   // 프로바이더 관리 창 (ticket slcode-custom-provider) — 시작 화면의 것과 같은 panel. 요청은 serve 가 답한다. 닫으면 모델 메뉴를 다시 읽는다
   function openProviders() {
     const panel = providersPanel((m, p) => rpc(m, p ?? {}));

@@ -29,8 +29,9 @@ import { forkSession } from './fork.js';
 import { exportBundle } from './bundle.js';
 import { EventLog } from './eventLog.js';
 import { cleanInspect, inspectUsage } from './inspectDb.js';
-import { providerMethod, PROVIDER_METHODS } from './providerMethods.js';
-import { profileMethod, PROFILE_METHODS } from './profileMethods.js';
+import { providerMethod, PROVIDER_METHODS, type ProviderMethod } from './providerMethods.js';
+import { profileMethod, PROFILE_METHODS, type ProfileMethod } from './profileMethods.js';
+import { promptMethod, PROMPT_METHODS, type PromptMethod } from './promptMethods.js';
 import { listPlugins } from 'slcode-plugin/agentPlugins';
 import { addItem, copyPlugin, editManifest, editRoot, manifestText, removeItem, saveItem, type ItemKind, type ManifestOp } from 'slcode-plugin/agentEdit';
 
@@ -42,10 +43,8 @@ const TYPES: Record<string, string> = {
 };
 /** 화면 연결(웹·stdio)에서는 부를 수 없는 제어 메서드 — 소유권·웹 주소 등록(토큰이 붙은 url 을 돌려준다)·core 교체는 serve 의 제어 연결만 */
 const CONTROL_ONLY = new Set(['core.own', 'serve.register', 'core.retire']);
-/** serve 가 답하는 메서드 (ServeMethods) — core 로 넘기지 않는다 */
 /** dual chat 짝의 모델 (ticket slcode-dual-chat) — agy 목록에 없으면 어댑터가 알리고 벤더 기본으로 돈다 */
 const PAIR_MODEL = 'gemini-4-neon';
-const SERVE_METHODS = new Set(['settings.get', 'settings.set', 'serve.info', 'serve.sessions', 'update.run', 'serve.restart', 'start.back', 'inspect.usage', 'inspect.clean', 'web.files', 'web.vendor', 'file.get', 'file.list', 'file.resolve', 'serve.fork', 'serve.pair', 'serve.export', 'serve.exportName', 'file.complete', ...PROVIDER_METHODS, ...PROFILE_METHODS]);
 /** 프레임의 요청·응답 id — 앞머리만 본다 (첨부가 실린 큰 프레임을 해석하지 않게). 화면·core 는 id 를 맨 앞에 쓴다 ({id, method, params}·{id, result}). 아니면 null */
 const idOf = (line: string): string | null => /^\{"id":(-?\d+|"(?:[^"\\]|\\.)*")[,}]/.exec(line)?.[1] ?? null;
 /** 인증 전 줄 세워 둘 수 있는 요청 수 — 인증 안 된 원격 클라이언트가 serve 메모리를 키우지 못하게 */
@@ -265,8 +264,10 @@ export function fileHandler(req: http.IncomingMessage, res: http.ServerResponse,
 
 export const PLUGIN_METHODS = ['plugins.list', 'plugins.inspect', 'plugins.set', 'plugins.add', 'plugins.update',
   'plugins.new', 'plugins.copy', 'plugins.itemSave', 'plugins.itemAdd', 'plugins.itemRemove', 'plugins.manifest'] as const;
-/** 에이전트 플러그인 관리 화면의 요청 (ticket slcode-agent-plugin-ui) — 시작 화면만 쓴다: 웹은 startPage 의 api/, superlite 카드는 `slcode start-call`.
- *  대화 화면(serve)에는 두지 않는다 (ticket slcode-agent-plugin-export-action, 사용자 2026-11-01). 바꾸는 것은 `slcode plugin set·export` 를 자식으로 돌린다:
+/** serve 가 답하는 메서드 (ServeMethods) — core 로 넘기지 않는다. PLUGIN_METHODS 뒤에 둔다(모듈을 읽을 때 만든다) */
+const SERVE_METHODS = new Set(['settings.get', 'settings.set', 'serve.info', 'serve.sessions', 'update.run', 'serve.restart', 'start.back', 'inspect.usage', 'inspect.clean', 'web.files', 'web.vendor', 'file.get', 'file.list', 'file.resolve', 'serve.fork', 'serve.pair', 'serve.export', 'serve.exportName', 'file.complete', ...PROVIDER_METHODS, ...PROFILE_METHODS, ...PLUGIN_METHODS, ...PROMPT_METHODS]);
+/** 에이전트 플러그인 관리 화면의 요청 (ticket slcode-agent-plugin-ui) — 시작 화면(웹은 startPage 의 api/, superlite 카드는 `slcode start-call`)과
+ *  웹 대화 화면의 설정 창(serve, ticket profile-editor-anywhere — 2026-11-01 의 "대화 화면에는 두지 않는다" 를 사용자가 2026-12-12 설정 창으로 바꿨다). 바꾸는 것은 `slcode plugin set·export` 를 자식으로 돌린다:
  *  같은 경로이고, 빌드·하네스 CLI(claude·codex)가 serve 의 중계를 멈추지 않게 */
 export async function pluginMethod(dir: string, method: (typeof PLUGIN_METHODS)[number], params: unknown): Promise<unknown> {
   const p = (params ?? {}) as { name?: unknown; set?: unknown; to?: unknown; remove?: unknown; source?: unknown; dir?: unknown; file?: unknown; text?: unknown; at?: unknown; part?: unknown; kind?: unknown; item?: unknown };
@@ -552,11 +553,15 @@ export async function serveSession(opts: ServeOptions): Promise<ServeHandle> {
           if (what !== 'old' && what !== 'compact' && what !== 'all') throw new CoreError(ERR.badRequest, 'inspect.clean what must be old, compact or all');
           return cleanInspect(P.sessionsDir, what, Date.now(), log);
         }
-        // 프로바이더 관리 (ticket slcode-custom-provider) — 모델 메뉴의 "프로바이더 관리". 시작 화면과 같은 요청이다 (providerMethods.ts)
-        case 'provider.list': case 'provider.save': case 'provider.remove': case 'provider.models': return providerMethod(P.dir, m.method, m.params);
-        // 세션 구성 창의 '새 프로필로 저장'·'현재 프로필에 덮어쓰기' (ticket slcode-profile-builtin-revamp 할 것 3) — 시작 화면과 같은 함수
-        case 'profile.list': case 'profile.add': case 'profile.set': case 'profile.remove': case 'profile.rename': case 'profile.catalog': return profileMethod(P.dir, m.method, m.params);
       }
+      // 시작 화면과 같은 요청 — 프로바이더 관리(모델 메뉴의 "프로바이더 관리", ticket slcode-custom-provider), 세션 구성 창의 '새 프로필로 저장'(ticket slcode-profile-builtin-revamp 할 것 3),
+      // 웹 대화 화면의 설정 창(프로필·플러그인·프로바이더 탭과 system prompt 편집 창, ticket profile-editor-anywhere). system prompt 가져오기는 화면이 준 cwd(그 세션의 폴더)에서
+      const method = m.method as string, params = m.params as { cwd?: unknown } | undefined;
+      if ((PROVIDER_METHODS as readonly string[]).includes(method)) return providerMethod(P.dir, method as ProviderMethod, params);
+      if ((PROFILE_METHODS as readonly string[]).includes(method)) return profileMethod(P.dir, method as ProfileMethod, params);
+      if ((PLUGIN_METHODS as readonly string[]).includes(method)) return pluginMethod(P.dir, method as (typeof PLUGIN_METHODS)[number], params);
+      if ((PROMPT_METHODS as readonly string[]).includes(method)) return promptMethod(P.dir, typeof params?.cwd === 'string' && path.isAbsolute(params.cwd) ? params.cwd : os.homedir(), method as PromptMethod, params);
+      return undefined;
     };
     answer().then((result) => send(JSON.stringify({ id: m.id, result })), (e) => send(JSON.stringify({ id: m.id, error: { code: (e as CoreError).code, message: (e as Error).message } })));
     return true;

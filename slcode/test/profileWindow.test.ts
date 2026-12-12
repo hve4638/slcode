@@ -150,7 +150,7 @@ test('웹 시작 화면의 프로필 창: 세션 구성 창과 같은 탭(첫 �
     await b.until(`document.querySelector('.prpage .pvd .tabs button')`, '프로필 창');
     const tabs = `[...document.querySelectorAll('.pvd .tabs button')].map((x) => x.firstChild.textContent)`;
     assert.deepEqual(await b.ev(tabs), ['일반', '프롬프트', '도구', '스킬', '플러그인', '고급 설정'], 'AGENTS.md 탭은 없다(실릴 파일은 폴더마다 다르다)');
-    assert.equal(await b.ev(`document.querySelector('.prpage .phd h2').textContent`), 'w', '사용자 프로필을 먼저 고른다');
+    assert.equal(await b.ev(`document.querySelector('.prpage .pvd > header .pvlead h2').textContent`), 'w', '사용자 프로필을 먼저 고른다 — 이름은 탭 앞에 (사용자 2026-12-12)');
     // 일반 탭 — 요약과 프롬프트·하위 세션. 기본값과 다르게 정한 항목 목록은 없다 (사용자 2026-12-12)
     assert.equal(await b.ev(`!!document.querySelector('.pvd .uown')`), false);
     assert.equal(await b.ev(`[...document.querySelectorAll('.pvd .prpart h3')].map((x) => x.textContent).join(',')`), 'system prompt,하위 세션');
@@ -170,8 +170,8 @@ test('웹 시작 화면의 프로필 창: 세션 구성 창과 같은 탭(첫 �
     await b.ev(`document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
     await b.until(`!document.querySelector('.crpane') && ${editBtn}`, '일반 탭으로');
     await b.until(`document.querySelector('.pvsave').textContent === ''`, '저장 알림이 사라짐');
-    // 관리 메뉴 — 머리줄 ⋮ 에 이름 바꾸기·복제·지우기, 고르면 그 창이 열린다
-    await b.ev(`document.querySelector('.prpage .phd button.more').click()`);
+    // 관리 메뉴 — 탭 줄 끝(전체 보기 오른쪽) ⋮ 에 이름 바꾸기·복제·지우기, 고르면 그 창이 열린다
+    await b.ev(`document.querySelector('.prpage .pvd > header .pvsave button.more').click()`);
     assert.deepEqual(await b.ev(`[...document.querySelectorAll('.prmenu button')].map((x) => x.textContent)`), ['이름 바꾸기', '복제', '지우기']);
     await b.ev(`document.querySelector('.prmenu button').click()`);
     assert.equal(await b.ev(`document.querySelector('dialog[open] h4').textContent`), 'w 이름 바꾸기');
@@ -182,10 +182,10 @@ test('웹 시작 화면의 프로필 창: 세션 구성 창과 같은 탭(첫 �
     assert.deepEqual(await b.ev(`(() => { const r = document.querySelector('.pright').getBoundingClientRect(); return [r.left, r.top, r.width === innerWidth, r.height === innerHeight]; })()`), [0, 0, true, true]);
     await b.ev(`document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
     assert.equal(await b.ev(`document.querySelector('.pright').classList.contains('full')`), false);
-    assert.equal(await b.ev(`document.querySelector('.phd button.back')`), null, '‹ 는 전체 보기에만 — 평소에는 시작 화면 머리줄의 ‹');
+    assert.equal(await b.ev(`document.querySelector('.pvlead button.back')`), null, '‹ 는 전체 보기에만 — 평소에는 시작 화면 머리줄의 ‹');
     // 전체 보기에서 이름 왼쪽의 ‹ 로도 돌아온다 (사용자 2026-12-10)
     await b.ev(`document.querySelector('.prpage .pvd > header button.full').click()`);
-    await b.ev(`document.querySelector('.phd button.back').click()`);
+    await b.ev(`document.querySelector('.pvlead button.back').click()`);
     assert.equal(await b.ev(`document.querySelector('.pright').classList.contains('full')`), false);
     // 고급 설정 — 첫 무리가 Claude 설정 읽기(사용자·프로젝트 설정과 그 CLAUDE.md)
     await b.ev(`[...document.querySelectorAll('.pvd .tabs button')].find((x) => x.textContent.startsWith('고급')).click()`);
@@ -223,13 +223,14 @@ test('웹 시작 화면의 프로필 창: 세션 구성 창과 같은 탭(첫 �
     await b.until(`document.querySelector('.pvl .it[data-k="smy-skill"] .tag')?.textContent === '사용자'`, '스킬 출처');
     // 기본 제공 프로필은 스위치가 잠긴다
     await b.ev(`[...document.querySelectorAll('.prpage .pitem')].find((x) => x.querySelector('.nm').textContent === 'default').click()`);
-    await b.until(`document.querySelector('.prpage .phd h2').textContent === 'default'`, 'default');
+    await b.until(`document.querySelector('.prpage .pvd > header .pvlead h2').textContent === 'default'`, 'default');
     await b.ev(`[...document.querySelectorAll('.pvd .tabs button')].find((x) => x.textContent.startsWith('고급')).click()`);
     await b.ev(`document.querySelector('.uplist[data-page="claude"]')?.click()`); // 첫 쪽이면 Claude 쪽으로
     await b.ev(`(() => { const f = document.querySelector('.ufh'); if (f.getAttribute('aria-expanded') !== 'true') f.click(); })()`); // 펼친 무리는 프로필을 바꿔도 남는다
     assert.equal(await b.ev(`(() => { const l = [...document.querySelectorAll('.pvd .urow input.sw')]; return l.length > 0 && l.every((x) => x.disabled); })()`), true);
-    assert.equal(await b.ev(`document.querySelector('.pvsave').textContent`), '기본 제공 프로필은 고칠 수 없습니다');
-    assert.equal(await b.ev(`!!document.querySelector('.prpage .phd button.more')`), false, '기본 제공 프로필에는 관리 메뉴가 없다');
+    assert.equal(await b.ev(`document.querySelector('.pvsave').textContent`), '', '기본 제공 프로필은 안내 글 없이 잠긴다');
+    await b.ev(`document.querySelector('.prpage .pvd > header .pvsave button.more').click()`);
+    assert.deepEqual(await b.ev(`[...document.querySelectorAll('.prmenu button')].map((x) => x.textContent)`), ['복제'], '기본 제공 프로필의 관리 메뉴는 복제만 (사용자 2026-12-12)');
   } finally { pick.server.closeAllConnections(); pick.server.close(); await b.close(); restore(); }
 });
 

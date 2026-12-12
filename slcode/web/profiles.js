@@ -1,6 +1,6 @@
 // 프로필 관리 (ticket slcode-profile-manager, 사용자 2026-11-18) — 시작 화면(start.js)의 "프로필" 단추로 연다. 지금까지 CLI(slcode profile add·set·remove·rename)로만 하던 일을 화면에서 한다.
 // 꼴: 왼쪽 프로필 목록, 오른쪽은 세션 구성 창(web/preview.js)을 그대로 — 같은 탭·같은 줄·같은 스위치로 프로필을 고친다 (ticket slcode-profile-builtin-revamp 할 것 3, 사용자 2026-12-09 "A안, 대신 같이 관리할 수 있도록 재사용성을 높여").
-// 도구·스킬·서브에이전트 목록은 세션이 없어 profile.catalog 로 받는다(캐시를 먼저 보이고 다시 받는다). 바꾸면 바로 저장한다(profile.set — config.json 만 고쳐 빠르다). 기본 제공 프로필은 잠기고 "복제해서 고치기" 길을 보인다.
+// 도구·스킬·서브에이전트 목록은 세션이 없어 profile.catalog 로 받는다(캐시를 먼저 보이고 다시 받는다). 바꾸면 바로 저장한다(profile.set — config.json 만 고쳐 빠르다). 기본 제공 프로필은 잠기고 ⋮ 메뉴에 복제만 둔다.
 // 이 파일은 프로필에만 있는 것을 세션 구성 창에 조각(parts)으로 건넨다: 일반 탭의 프롬프트 고르기, 플러그인 탭의 part·옵션. 이름 바꾸기·복제·지우기는 머리줄의 ⋮ 메뉴에 둔다(사용자 2026-12-09).
 // 세션 구성 창은 .prpanel 밖(.acf)에 둔다 — 두 화면이 같은 class 이름(.tabs·.sw·.grp 등)을 따로 꾸민다.
 // 요청은 call(method, params) — 웹은 시작 화면 서버의 api/, superlite 카드는 카드가 `slcode start-call` 로 중계한다.
@@ -53,7 +53,8 @@ export function profilesPanel(call, { openPrompt, previewDialog, h } = {}) {
   });
   function moreOf(r) {
     const item = (label, fn, cls) => el('button', { role: 'menuitem', class: cls, onclick: () => { menu.hidePopover(); fn(); } }, label);
-    menu.replaceChildren(item('이름 바꾸기', () => renameDialog(r)), item('복제', () => newDialog(r.name)), item('지우기', () => removeDialog(r), 'danger'));
+    // 기본 제공 프로필은 고칠 수 없어 복제만 (사용자 2026-12-12 — '복제해서 고치기' 단추를 다른 프로필처럼 ⋮ 메뉴로)
+    menu.replaceChildren(...(r.builtin ? [item('복제', () => newDialog(r.name))] : [item('이름 바꾸기', () => renameDialog(r)), item('복제', () => newDialog(r.name)), item('지우기', () => removeDialog(r), 'danger')]));
     moreBtn = el('button', { class: 'ico more', title: '관리', 'aria-label': '관리', 'aria-haspopup': 'menu' }, glyph('more'));
     moreBtn.popoverTargetElement = menu;
     return moreBtn;
@@ -251,13 +252,16 @@ export function profilesPanel(call, { openPrompt, previewDialog, h } = {}) {
   const view = previewDialog(h, () => Promise.reject(new Error('no session')), () => {
     const r = cur();
     return { key: `profile:${r?.name}`, profile: r, plugins: S.plugins, catalog: C.cat, fetch: fetchOf, busy: S.busy, saved: S.saved, copyBtn,
-      save: (c) => save(r, c), parts: { general: () => general(r), head: fullBtn, plugin: (name) => plugPart(r, name) } };
+      save: (c) => save(r, c), parts: { general: () => general(r), lead: () => leadOf(r), head: () => [fullBtn(), r && moreOf(r)], plugin: (name) => plugPart(r, name) } };
   }, { inline: true });
   host.append(view.dialog);
   function drawStatus() {
     status.className = `pstat${S.error ? ' err' : ''}`;
     status.textContent = S.error ?? ''; // 저장했다는 알림은 세션 구성 창의 머리줄에
   }
+  /** 탭 앞 — 프로필 이름 (사용자 2026-12-12). 전체 보기에서는 시작 화면 머리줄의 ‹ 가 가려진다 — 이름 왼쪽의 ‹ 로 전체 보기를 끝내고 프로필 목록으로 (사용자 2026-12-10) */
+  const leadOf = (r) => (r ? [...(full ? [el('button', { class: 'ico back', title: '프로필 목록 (Esc)', 'aria-label': '프로필 목록으로', onclick: () => setFull(false) }, glyph('back'))] : []),
+    el('h2', { title: r.name }, r.name)] : []); // '기본 제공' 은 목록 줄과 탭 줄 끝의 알림이 말한다
   function draw() {
     drawStatus();
     if (!S.rows) { panel.replaceChildren(el('div', { class: 'none' }, S.error ? '' : '읽는 중…')); return; }
@@ -275,13 +279,11 @@ export function profilesPanel(call, { openPrompt, previewDialog, h } = {}) {
       rulesHost.replaceChildren(rulesPane(r));
       return;
     }
-    // 전체 보기에서는 시작 화면 머리줄의 ‹ 가 가려진다 — 이름 왼쪽의 ‹ 로 전체 보기를 끝내고 프로필 목록으로 (사용자 2026-12-10)
-    head.replaceChildren(...[...(full ? [el('button', { class: 'ico back', title: '프로필 목록 (Esc)', 'aria-label': '프로필 목록으로', onclick: () => setFull(false) }, glyph('back'))] : []), el('h2', { title: r.name }, r.name),
-      ...(r.builtin ? [el('span', { class: 'lock' }, '기본 제공')] : []), el('span', { class: 'grow' }),
-      ...(r.builtin ? [el('button', { class: 'btn solid', onclick: () => newDialog(r.name) }, '복제해서 고치기')] : [moreOf(r)])]);
+    // 이름과 ⋮ 메뉴는 세션 구성 창의 탭 줄 양 끝에 둔다(leadOf·parts.head) — 위 칸은 조건별 규칙 화면만 쓴다 (사용자 2026-12-12)
+    head.replaceChildren();
     view.paint();
   }
   draw();
   view.open('session');
-  return { el: root, status, load, /** system prompt 편집 창에서 돌아올 때 — 그 프로필의 일반 탭으로 */ show: (name) => { if (name) S.sel = name; S.rules = false; view.open('session'); return load(); } };
+  return { el: root, status, load, /** system prompt 편집 창에서 돌아올 때, 설정 화면을 그 프로필로 열 때 — 그 프로필의 일반 탭으로 */ show: (name) => { if (name) S.sel = name; S.rules = false; if (S.rows) view.open('session'); return load(); } }; // 목록을 읽기 전(설정 화면을 그 프로필로 막 연 때)에는 그릴 프로필이 없다
 }

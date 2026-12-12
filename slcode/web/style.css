@@ -1615,9 +1615,6 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 
 /* 프로필 관리 (web/profiles.js, ticket slcode-profile-manager) — 왼쪽 프로필 목록, 오른쪽 위 탭. 줄·스위치는 system prompt 편집 창(.spanel)과 같은 꼴:
    이름 + 회색 설명 한 줄, 무채색 스위치는 줄 맨 오른쪽, 묶음 사이 얇은 줄, 절 위 24px, 모서리 6px, 채운 단추는 하나(기본 제공의 "복제해서 고치기") */
-.st.pl .phead .pstat { font-size: 12px; color: var(--acf-muted); }
-.st.pl .phead .pstat.ok { color: var(--acf-ok); }
-.st.pl .phead .pstat.err { color: var(--acf-err); }
 .prpanel { font: 14px/20px var(--acf-sans); color: var(--acf-fg); }
 .prpanel .prbody { display: grid; grid-template-columns: 200px minmax(0, 1fr); min-height: 60vh; }
 .prpanel * { box-sizing: border-box; }
@@ -1662,6 +1659,18 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .pvd > header .pvsave button.full { width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--acf-muted); display: grid; place-items: center; cursor: pointer; }
 .acf .pvd > header .pvsave button.full:hover { background: var(--acf-soft); color: var(--acf-fg); }
 .acf .pvd > header .pvsave button.full svg.gi { width: 16px; height: 16px; }
+.acf .pvd > header .pvsave button.more { width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--acf-muted); display: grid; place-items: center; cursor: pointer; }
+.acf .pvd > header .pvsave button.more:hover { background: var(--acf-soft); color: var(--acf-fg); }
+.acf .pvd > header .pvsave button.more svg.gi { width: 16px; height: 16px; }
+/* 프로필 창 (사용자 2026-12-12) — 이름은 탭 앞, ⋮·복제해서 고치기는 탭 줄 끝(전체 보기 오른쪽). 바깥 테두리는 없고 탭 줄 밑줄과 칸 사이 줄만 */
+.acf .pvd > header .pvlead { display: flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 48px; max-width: 30%; }
+.acf .pvd > header .pvlead:empty { display: none; }
+.acf .pvd > header .pvlead h2 { margin: 0; font-size: 16px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acf .pvd > header .pvlead button.back { width: 28px; height: 28px; flex: none; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--acf-muted); display: grid; place-items: center; cursor: pointer; }
+.acf .pvd > header .pvlead button.back:hover { background: var(--acf-soft); color: var(--acf-fg); }
+.acf .pvd.pvin { border: 0; border-radius: 0; }
+.acf .pvd.pvin > header { padding-left: 0; padding-right: 0; }
+.prpage > .pright > .prpanel:has(> .phd:empty) { display: none; }
 /* 관리 메뉴 — 머리줄 ⋮ 의 팝오버 */
 .prmenu { position: fixed; inset: auto; margin: 0; padding: 4px; min-width: 140px; flex-direction: column; background: var(--acf-panel); color: var(--acf-fg); border: 1px solid var(--acf-line); border-radius: 9px; box-shadow: 0 6px 20px var(--acf-shadow); font: 13px/20px var(--acf-sans); }
 .prmenu:popover-open { display: flex; }

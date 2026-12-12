@@ -52,7 +52,8 @@ function ago(t) {
 const base = (p) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 
 const RECENT = 6; // 목록마다 처음에 이만큼 — 나머지는 '모두 보기'
-const state = { list: null, open: { here: false, all: false }, error: null, busy: null, plugins: null, prompt: null, profiles: null, providers: null };
+const state = { list: null, open: { here: false, all: false }, error: null, busy: null, settings: null };
+const SETTINGS = [['plugins', '플러그인'], ['profiles', '프로필'], ['providers', '프로바이더']]; // 시작 화면 아래 단추 — 누르면 그 탭으로 설정 화면
 
 async function load() {
   try { state.list = await call('list'); state.error = null; }
@@ -107,16 +108,7 @@ html:not([data-theme*="-"]) .st .go:hover{filter:none;border-color:light-dark(#0
 .st .none{padding:6px 10px;color:var(--acf-muted);font-size:12px}
 .st .err{color:var(--acf-err);white-space:pre-wrap;margin-top:16px;text-align:center}
 .st .tools{display:flex;justify-content:center;gap:8px;margin-top:40px}
-.st.pl{max-width:1040px;padding-top:16px;padding-bottom:16px}
-.st.pl .phead{display:flex;align-items:center;gap:6px;padding-bottom:10px;border-bottom:1px solid var(--acf-line)}
-.st.pl .phead .more{margin:0;padding:0 6px;height:28px;font-size:18px}
 #start.fill{height:100%}
-.st.pp{display:flex;flex-direction:column;height:100%}
-.st.pp .ppanel{flex:1;min-height:0}
-.st.pl .apply{background:var(--acf-bg)}
-.st.pl h1{margin:0;font-size:15px;font-weight:600;text-align:left;letter-spacing:0}
-.st.pl .phead .grow{flex:1}
-.st.pl .phead .pname{color:var(--acf-muted);font-size:13px}
 @container (max-width:640px){
   .st{padding:32px 16px 24px}
   .st h1{font-size:22px}
@@ -151,77 +143,45 @@ function column(key, head, full, rows, pick, where) {
     rows.length > shown.length ? el('button', { class: 'more', on: { click: () => { state.open[key] = true; draw(); } } }, `모두 보기 (${rows.length})`) : null);
 }
 
-/** 에이전트 플러그인 관리 (ticket slcode-agent-plugin-ui) — slcode 의 유일한 입구 (ticket slcode-agent-plugin-export-action, 사용자 2026-11-01: 세션 화면에는 두지 않는다).
- *  웹은 모듈을 누를 때 읽고, 카드(srcdoc)는 import 가 닿지 않아 startPageHtml 이 넣어 둔 globalThis.slcodePlugins 를 쓴다. 요청은 call — 카드는 slcode.start.plugins.* 로 중계 */
-async function openPlugins() {
-  const { pluginsPanel } = globalThis.slcodePlugins ?? await import('./plugins.js');
-  state.plugins = pluginsPanel(call);
-  draw();
-  state.plugins.load();
-}
-
-/** 프로필 관리 (ticket slcode-profile-manager, 사용자 2026-11-18: 시작 화면의 "system prompt" 단추 자리를 "프로필" 로) — 모듈을 읽는 길은 openPlugins 와 같다 */
-// 오른쪽 칸은 세션 구성 창(preview.js)을 그대로 쓴다 (ticket slcode-profile-builtin-revamp 할 것 3) — 카드에서는 startPageHtml 이 이어 붙여 넣은 globalThis.slcodePreview
-async function openProfiles() {
-  const { profilesPanel } = globalThis.slcodeProfiles ?? await import('./profiles.js');
-  const { previewDialog, h } = globalThis.slcodePreview ?? { ...await import('./preview.js'), ...await import('./settings.js') };
-  state.profiles = profilesPanel(call, { openPrompt: (name) => void openPrompt(name), previewDialog, h });
-  draw();
-  state.profiles.load();
-}
-/** 프로바이더 관리 (ticket slcode-custom-provider, 사용자 결정 2026-11-25) — 프로필 관리와 같은 꼴. 모듈을 읽는 길은 openPlugins 와 같다 */
-async function openProviders() {
-  const { providersPanel } = globalThis.slcodeProviders ?? await import('./providers.js');
-  state.providers = providersPanel(call);
-  draw();
-  state.providers.load();
-}
-/** system prompt 편집 창 (ticket slcode-profile-system-prompt → slcode-prompt-library) — 프로필 화면의 system prompt 탭에서 그 프롬프트로 연다. ‹ 는 프로필 화면의 그 탭으로 */
-async function openPrompt(name) {
-  const { promptPanel } = globalThis.slcodePrompt ?? await import('./prompt.js');
+/** 플러그인·프로필·프로바이더 창 (ticket slcode-agent-plugin-ui·slcode-profile-manager·slcode-custom-provider) — 탭 셋의 설정 화면 하나로 연다 (ticket profile-editor-anywhere, web/settingsPage.js).
+ *  웹은 모듈을 누를 때 읽고, 카드(srcdoc)는 import 가 닿지 않아 startPageHtml 이 넣어 둔 globalThis.slcode* 를 쓴다. 요청은 call — 카드는 slcode.start.* 로 중계.
+ *  프로필 창의 오른쪽 칸은 세션 구성 창(preview.js)을 그대로 쓴다 (ticket slcode-profile-builtin-revamp 할 것 3) */
+async function openSettings(page, profile = null) {
+  if (state.settings) { state.settings.open(page, profile); return; }
+  const { settingsPage } = globalThis.slcodeSettingsPage ?? await import('./settingsPage.js');
+  const panels = {
+    ...(globalThis.slcodePlugins ?? await import('./plugins.js')), ...(globalThis.slcodeProfiles ?? await import('./profiles.js')),
+    ...(globalThis.slcodeProviders ?? await import('./providers.js')), ...(globalThis.slcodePrompt ?? await import('./prompt.js')),
+    ...(globalThis.slcodePreview ?? { ...await import('./preview.js'), ...await import('./settings.js') }),
+  };
   // 블록 번역 — 카드에서만(번역은 superlite 카드가 한다, ticket slcode-prompt-block-translate). 웹에는 단추가 없다
   const translator = mode === 'card' && cardHost ? { translate: (text, o) => call('translate', { text, fresh: !!o?.fresh }).then((r) => r.pairs) } : null;
-  state.prompt = promptPanel(call, { name, translator });
+  // 설정 카드는 시작 화면이 없다 — ‹ 대신 제목
+  state.settings = settingsPage(call, { panels, translator, page, ...(only ? { title: '설정' } : { back: () => { state.settings = null; draw(); } }) });
+  if (profile) state.settings.open(page, profile);
   draw();
-  state.prompt.load();
 }
+// superlite 설정 카드 (ticket profile-editor-anywhere) — <html data-settings="<탭>"> 면 시작 화면 없이 설정 화면만. data-profile 이면 그 프로필을 골라 연다.
+// 카드가 이미 떠 있을 때 다른 탭·프로필로 부르면 플러그인 카드가 globalThis.slcodeSettingsOpen 을 부른다
+const only = html.dataset.settings ?? null;
+globalThis.slcodeSettingsOpen = (page, profile) => void openSettings(page, profile ?? null);
 
 function draw() {
   const l = state.list;
-  // 플러그인 창은 높이를 채우고 목록과 상세가 각자 스크롤한다 (ticket slcode-agent-plugin-ui-design, 사용자 2026-12-12) — 웹은 body, 카드는 wrap 의 높이
-  root.classList.toggle('fill', !!state.plugins && !state.prompt && !state.profiles && !state.providers);
-  if (state.prompt) {
-    root.replaceChildren(el('style', {}, STYLE), el('div', { class: 'st pl sp' },
-      el('div', { class: 'phead' }, el('button', { class: 'more', title: '프로필', on: { click: () => state.prompt.leave(() => { state.prompt = null; draw(); void state.profiles?.show(null); }) } }, glyph('back')), el('h1', {}, 'system prompt'), state.prompt.name),
-      state.prompt.el));
+  if (state.settings) {
+    root.classList.add('fill');
+    root.replaceChildren(el('style', {}, STYLE), state.settings.el);
     return;
   }
-  if (state.profiles) {
-    root.replaceChildren(el('style', {}, STYLE), el('div', { class: 'st pl' },
-      el('div', { class: 'phead' }, el('button', { class: 'more', title: '시작 화면', on: { click: () => { state.profiles = null; draw(); } } }, glyph('back')), el('h1', {}, '프로필'), el('span', { class: 'grow' }), state.profiles.status),
-      state.profiles.el));
-    return;
-  }
-  if (state.providers) {
-    root.replaceChildren(el('style', {}, STYLE), el('div', { class: 'st pl' },
-      el('div', { class: 'phead' }, el('button', { class: 'more', title: '시작 화면', on: { click: () => { state.providers = null; draw(); } } }, glyph('back')), el('h1', {}, '프로바이더'), el('span', { class: 'grow' }), state.providers.status),
-      state.providers.el));
-    return;
-  }
-  if (state.plugins) {
-    root.replaceChildren(el('style', {}, STYLE), el('div', { class: 'st pl pp' },
-      el('div', { class: 'phead' }, el('button', { class: 'more', title: '시작 화면', on: { click: () => { state.plugins = null; draw(); } } }, glyph('back')), el('h1', {}, '플러그인')),
-      state.plugins.el));
-    return;
-  }
+  root.classList.remove('fill');
   root.replaceChildren(el('style', {}, STYLE), el('div', { class: 'st' },
     el('h1', {}, 'slcode'),
     el('button', { class: 'go', disabled: !!state.busy, on: { click: () => void go({ new: true }, 'new session') } }, 'new session'),
     state.busy ? el('div', { class: 'busy' }, `${state.busy} — 여는 중…`) : null,
     l ? el('div', { class: 'cols' }, column('here', pathHead(l.cwd), l.cwd, l.here, true, false), column('all', 'all sessions', null, l.all, false, true)) : null,
     state.error ? el('div', { class: 'err' }, state.error) : null,
-    el('div', { class: 'tools' }, el('button', { class: 'more', on: { click: () => void openPlugins() } }, '플러그인'), el('button', { class: 'more', on: { click: () => void openProfiles() } }, '프로필'), el('button', { class: 'more', on: { click: () => void openProviders() } }, '프로바이더'))));
+    el('div', { class: 'tools' }, ...SETTINGS.map(([k, label]) => el('button', { class: 'more', on: { click: () => void openSettings(k) } }, label)))));
 }
 
-draw();
-void load();
+if (only) void openSettings(only, html.dataset.profile ?? null);
+else { draw(); void load(); }

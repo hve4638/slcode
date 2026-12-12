@@ -21,7 +21,7 @@ const mcpOf = (t) => /^mcp__(.+?)__/.exec(t)?.[1];
  *  get(): { id, ready, vendor, key, mcp, agentPlugins, translator, copyBtn(text), parts: { prompt(), plugins(), mcp(name) } } — key 가 바뀌면(세션·모델) 받은 것을 버린다. parts 는 Node 또는 null.
  *  프로필 창 (ticket slcode-profile-builtin-revamp 할 것 3, 사용자 2026-12-09 — A안을 두 벌 만들지 않고 이 창을 같이 쓴다): get() 이 profile 을 주면 세션 대신 그 프로필을 보이고 고친다 (profView).
  *    { key, profile: profile.list 의 행, plugins: profile.list 의 플러그인, catalog: profile.catalog 결과 | null, fetch(which: 'prompt'|'src') → Promise, save({plugins, units}) → Promise<bool>,
- *      copyBtn, parts: { general() — 일반 탭 아래(프롬프트 고르기), head() — 탭 줄 끝(전체 보기), plugin(name) — 에이전트 플러그인의 part·옵션 } } — web/profiles.js
+ *      copyBtn, parts: { general() — 일반 탭 아래(프롬프트 고르기), lead() — 탭 앞(프로필 이름), head() — 탭 줄 끝(전체 보기·메뉴), plugin(name) — 에이전트 플러그인의 part·옵션 } } — web/profiles.js
  *  inline 이면 대화상자 대신 그 자리에 그린다(프로필 창의 오른쪽 칸) — 제목·닫기 단추가 없고 늘 열려 있다 */
 export function previewDialog(h, rpc, get, { inline = false } = {}) {
   let tab = 'session', filter = null, key = null, prompt = null, src = null; // prompt·src(session.sources): { loading } | { error } | 결과
@@ -31,8 +31,8 @@ export function previewDialog(h, rpc, get, { inline = false } = {}) {
   const dirs = new Map(); // 폴더 → { loading } | { error } | { files, truncated } (file.list)
   const pick = new Map(); // 스킬 이름 → 고른 하위 파일(상대 경로)
   let hideCut = false; // 오른쪽 글에서 끈 조각을 숨긴다 (사용자 2026-12-02) — 목록의 줄은 다시 켤 자리라 그대로
-  const tabs = h('div', { class: 'tabs' }), acts = h('div', { class: 'pvsave' }), list = h('div', { class: 'pvl' }), info = h('div', { class: 'pvb doc' }), body = h('div', { class: 'pvc' }, list, info);
-  const dialog = inline ? h('div', { class: 'pvd pvin' }, h('header', {}, tabs, acts), body)
+  const lead = h('div', { class: 'pvlead' }), tabs = h('div', { class: 'tabs' }), acts = h('div', { class: 'pvsave' }), list = h('div', { class: 'pvl' }), info = h('div', { class: 'pvb doc' }), body = h('div', { class: 'pvc' }, list, info);
+  const dialog = inline ? h('div', { class: 'pvd pvin' }, h('header', {}, lead, tabs, acts), body)
     : h('dialog', { class: 'pvd' }, h('header', {}, h('h2', {}, '세션 구성'), tabs, acts, h('button', { class: 'ghost x', title: '닫기', 'aria-label': '닫기', onclick: () => dialog.close() }, glyph('x'))), body);
   const isOpen = () => (inline ? dialog.isConnected : dialog.open);
   if (!inline) closeOnBackdrop(dialog);
@@ -338,8 +338,9 @@ export function previewDialog(h, rpc, get, { inline = false } = {}) {
   /** 바꾼 것이 있거나, 저장만 해 두고 적용을 기다리는 것이 있을 때 창 머리줄의 닫기 단추 옆에 (사용자 2026-11-30·12-02) */
   const saveActs = (g, sv) => {
     const n = draft.size + unitDraft.size, w = [...waiting(sv).map((p) => p.name), ...Object.keys(sv.unitsSaved ?? {}).map((k) => unitOf(k)?.[1] ?? k)];
-    // 프로필 창은 저장 알림 뒤에 프로필 창이 주는 단추(전체 보기)를 탭 줄 끝에 둔다 (사용자 2026-12-10)
-    if (sv.prof) return [h('span', { class: 'pvhint' }, sv.ro ? '기본 제공 프로필은 고칠 수 없습니다' : sv.saving ? '저장하는 중…' : g.saved ? '저장했습니다' : ''), g.parts.head?.()];
+    // 프로필 창은 저장 알림 뒤에 프로필 창이 주는 단추(전체 보기·⋮ 메뉴)를 탭 줄 끝에 둔다 (사용자 2026-12-10·12-12).
+    // 기본 제공 프로필이면 알림을 두지 않는다 — 탭 줄이 좁고, 스위치가 잠겨 있고 ⋮ 메뉴에 복제만 있다
+    if (sv.prof) return [h('span', { class: 'pvhint' }, sv.ro ? '' : sv.saving ? '저장하는 중…' : g.saved ? '저장했습니다' : ''), ...[g.parts.head?.()].flat()];
     if (sv.saving || (!n && !w.length)) return [];
     // 저장은 두 칸 (사용자 2026-12-02) — '저장' 은 값만 남겨 지금 대화의 프롬프트 캐시를 깨지 않고, '!' 는 다시 띄워 다음 턴부터 바로.
     // 저장만 해 둔 것은 바꾼 것이 없어도 '!' 로 바로 적용할 수 있게 남긴다 — 이때 '저장' 칸은 이미 저장됐으므로 잠근다.
@@ -674,6 +675,7 @@ export function previewDialog(h, rpc, get, { inline = false } = {}) {
     if (draftOf !== (sv.id ?? g.key)) { draft.clear(); unitDraft.clear(); unitSel = null; profNote = null; draftOf = sv.id ?? g.key; }
     for (const n of draft.keys()) if (sv.plugins && !sv.plugins.some((p) => p.name === n)) draft.delete(n); // 지워진 플러그인
     acts.replaceChildren(...saveActs(g, sv)); // 바꾼 것은 탭을 바꿔도 남는다
+    lead.replaceChildren(...[g.parts?.lead?.()].flat().filter(Boolean)); // 프로필 창 — 탭 앞의 프로필 이름 (사용자 2026-12-12)
     // 세션·고급 설정 탭은 목록 없이(.one) — 세션은 한 칸, 고급 설정은 두 칸(.two: 왼쪽 무리, 오른쪽은 고른 항목의 영향)
     body.classList.toggle('one', tab === 'session' || tab === 'adv');
     body.classList.toggle('two', tab === 'adv');

@@ -3,14 +3,16 @@
 // 카드 화면·사이드바와는 메모리를 함께 쓰지 않는다 — 화면이 post 로 보낸 {type} 을 받고 views.post 로 돌려준다:
 //   카드 → tab(이 창의 탭 id 를 알림)·known(세션 id 를 알았다 — 기록)·count(목록 다시 세기)·handoffFailed(핸드오프의 숨긴 새 카드가 뜨지 못함 — 옛 카드에 사유를)
 //   사이드바 → refresh·open(id 또는 spawn {cwd}, 둘 다 없으면 시작 화면)·forceClose·goTo(다른 superlite 세션 탭의 카드로 {id, root})
-//   카드 → goto(같은 가족의 세션 카드로 {id})
-//   카드로 → hello(renderer 가 새로 떴다 — tab 을 다시 알림)·revive(닫힌 세션의 카드를 다시 띄움)·close(세션 종료)·closing·closed·handoffFailed·seen(사이드바가 눌러 앞에 보였다), 사이드바로 → rows
+//   카드 → goto(같은 가족의 세션 카드로 {id})·settings(설정 카드를 열거나 그 탭으로 {page, profile, cwd})
+//   카드로 → settings(떠 있는 설정 카드를 그 탭으로)·hello(renderer 가 새로 떴다 — tab 을 다시 알림)·revive(닫힌 세션의 카드를 다시 띄움)·close(세션 종료)·closing·closed·handoffFailed·seen(사이드바가 눌러 앞에 보였다), 사이드바로 → rows
 
 const VIEW = 'session';
 const SIDEBAR = 'sessions';
 const DEFAULT_NAME = 'SLCode'; // 이름 없는 세션의 카드 제목 (slcode 웹의 기본 이름과 같다)
 const PICK_NAME = 'Resume'; // 고르기 전 resume 카드의 제목 — deck 에서 이름 없는 세션 카드와 갈리게
 const START_NAME = 'Start'; // 시작 화면 카드의 제목 (views/session.js 와 같다)
+const SETTINGS_NAME = 'Settings'; // 설정 카드의 제목 (views/session.js 와 같다)
+const SETTINGS_KEY = 'settings'; // 설정 카드는 창마다 하나 — 늘 이 key 라 다시 열면 떠 있는 카드로 간다
 
 /** @param {import('@superlite/plugin').RendererApi} api */
 export function activate(api) {
@@ -64,11 +66,22 @@ export function activate(api) {
   /** 폴더를 고르지 않은 새 세션(사이드바 머리 +, 팔레트) — slcode new 는 폴더를 꼭 받으므로 지금 superlite 세션의 워크스페이스 폴더로 시작 화면 카드를 연다.
    *  slcode.start 동사와 같은 카드지만 main 동사는 창의 verbs.run 으로 닿지 않고, renderer API 에 root 가 없어 그 세션의 셸에 묻는다(proc 의 기본 cwd 가 root).
    *  마지막 줄만 — 로그인 셸의 프로필이 stdout 에 무언가 찍을 수 있다 */
-  async function openStart() {
+  async function openStart() { await open({ start: await rootDir() }); }
+  async function rootDir() {
     const r = await api.proc.run((await api.platform()).os === 'windows' ? 'cd' : 'pwd');
     const root = r.stdout.trim().split(/\r?\n/).pop();
     if (r.code !== 0 || !root) throw new Error(r.stderr.trim() || `exit ${r.code}`);
-    await open({ start: root });
+    return root;
+  }
+
+  /** 설정 카드 (ticket profile-editor-anywhere, 사용자 2026-12-12) — 프로필·플러그인·프로바이더 탭의 설정 화면을 세션과 무관한 카드 하나로. 이미 떠 있으면 그 카드로 가서
+   *  그 탭(프로필이면 그 프로필)을 보인다. cwd 는 system prompt 가져오기를 돌릴 폴더 — 대화 화면이 부르면 그 세션의 폴더, 팔레트면 지금 superlite 세션의 폴더.
+   *  opener(부른 카드의 탭)가 있으면 새 카드를 그 옆에 */
+  async function openSettings({ page = 'profiles', profile = null, cwd = null, opener = null } = {}) {
+    cwd ??= await rootDir();
+    const state = { key: SETTINGS_KEY, id: null, start: cwd, settings: page, ...(profile ? { profile } : {}) };
+    await api.views.open(VIEW, state, { as: 'card', key: SETTINGS_KEY, title: SETTINGS_NAME, preserve: true, focus: true, ...(opener ? { opener } : {}) });
+    void api.views.post({ type: 'settings', key: SETTINGS_KEY, page, profile }); // 이미 떠 있던 카드 — 새 state 를 받지 않으니 탭을 옮기게 알린다
   }
 
   // main 이 부른다 — scope own 이라 이 플러그인의 main 만
@@ -182,6 +195,7 @@ export function activate(api) {
       case 'goTo': void goTo(m.id, m.root).catch(fail); return;
       // 카드 화면의 관련 세션 링크 (ticket slcode-web-session-url) — 사용자가 누른 동작이라 다른 superlite 세션 탭의 카드면 그 탭으로 옮긴다(reveal). 카드가 없으면 누른 카드 옆에
       case 'goto': void openFromSidebar(m.id, 4, { opener: from.tabId, reveal: true }).catch(fail); return;
+      case 'settings': void openSettings({ page: m.page, profile: m.profile, cwd: m.cwd, opener: from.tabId }).catch(fail); return;
       case 'handoffFailed': void api.views.post({ type: 'handoffFailed', key: m.key, reason: m.reason }); return;
     }
   });
@@ -196,6 +210,7 @@ export function activate(api) {
 
   // ---- 팔레트
   api.commands.register({ id: 'new', title: 'slcode: New session (card)', run: () => void openStart().catch(fail) });
+  api.commands.register({ id: 'settings', title: 'slcode: Settings (profiles, plugins, providers)', run: () => void openSettings().catch(fail) });
   api.commands.register({
     id: 'close', title: 'slcode: Close session (active card)', run: async () => {
       const a = await api.views.active();

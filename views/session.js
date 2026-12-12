@@ -17,6 +17,7 @@ const SVC = 'session';
 const DEFAULT_NAME = 'SLCode'; // 이름 없는 세션의 카드 제목 (slcode 웹의 기본 이름과 같다)
 const PICK_NAME = 'Resume'; // 고르기 전 resume 카드의 제목
 const START_NAME = 'Start'; // 시작 화면 카드의 제목
+const SETTINGS_NAME = 'Settings'; // 설정 카드의 제목 (renderer.js 와 같다)
 const FAR = Number.MAX_SAFE_INTEGER; // attach since — 이력은 화면이 그린다, 여기선 pending 만
 // 일부러 끝난 세션의 종료 사유 — 카드는 닫기 요청을 걸고 스스로 다시 띄우지 않는다. closed by client: land 한 팀원의 slcode close·리더가 닫은 팀원·사용자의 닫기,
 // answered: 답하고 닫힌 서브에이전트(endWithAnswer), decided: 판정을 내고 닫힌 flow 팀원. 벤더가 죽은 것·소유자 유예 만료(owner gone)·signal 은 되살린다
@@ -126,6 +127,9 @@ export function mount(el, ctx) {
     spawn: !st.id && st.spawn ? st.spawn : null, // slcode.new 의 새 세션 — 세션 id 를 알면 main 에 알리고 state 에서 지운다
     // 동사 없는 `slcode` 의 시작 화면 카드 — 그 폴더 (ticket slcode-session-profile, 사용자 2026-10-30). 고르면 이 카드가 새 세션(spawn)이나 이어서 할 세션(id)이 된다
     start: !st.id && typeof st.start === 'string' ? st.start : null,
+    // 설정 카드 (ticket profile-editor-anywhere, 사용자 2026-12-12) — 시작 화면 html 을 설정 화면(프로필·플러그인·프로바이더 탭)만으로 그린다. 세션과 무관하고 창마다 하나(renderer 의 key 'settings').
+    // start 는 system prompt 가져오기를 돌릴 폴더. 고르는 것(go)이 없어 세션이 되지 않는다
+    settings: !st.id && typeof st.start === 'string' && typeof st.settings === 'string' ? { page: st.settings, profile: typeof st.profile === 'string' ? st.profile : null } : null,
     takeover: !!st.takeover, from: st.from ?? null, // 핸드오프의 숨긴 새 카드 — 소유권을 가져오고, 붙으면 옛 카드(from)의 자리로 교체를 확정한다
     handoff: null, // 옛 카드 — 숨긴 새 카드를 기다리는 제한 시간
     seen: !!st.seen, // 사이드바가 눌러 연 새 카드 — 붙으면 "봤다" 신호를 한 번 (ticket slcode-sidebar-orca)
@@ -232,7 +236,7 @@ export function mount(el, ctx) {
     const icon = !info || info.provider ? 'agent' : `icons/${info.vendor}${rel}.svg`;
     if (icon !== c.icon) { c.icon = icon; void ctx.setIcon(icon); }
   }
-  function applyTitle() { void ctx.setTitle(c.title || (c.pick && !c.id ? PICK_NAME : c.start ? START_NAME : DEFAULT_NAME)); } // 카드 제목 = 세션 이름, 없으면 SLCode
+  function applyTitle() { void ctx.setTitle(c.title || (c.pick && !c.id ? PICK_NAME : c.settings ? SETTINGS_NAME : c.start ? START_NAME : DEFAULT_NAME)); } // 카드 제목 = 세션 이름, 없으면 SLCode
   /** 무엇을 띄우는가 — 카드 모드 화면(web.files, 주소 없음)이면 'port', 아니면 /svc 주소 */
   const shownKey = () => (c.web ? 'port' : c.url);
   function render() {
@@ -368,6 +372,7 @@ export function mount(el, ctx) {
       if (!wrap.isConnected) return;
       if (!html.includes('slcodeCardHost')) { startInFrame(wrap, html); return; }
       const parsed = enterFlat(wrap, html);
+      if (c.settings) { document.documentElement.dataset.settings = c.settings.page; if (c.settings.profile) document.documentElement.dataset.profile = c.settings.profile; } // start.js 가 설정 화면만 그린다
       wrap.style.overflow = 'auto'; // 화면 문서의 body 는 스크롤하지 않는다
       for (const st of parsed.querySelectorAll('style')) addCss(st.textContent);
       const root = document.createElement('div');
@@ -395,7 +400,7 @@ export function mount(el, ctx) {
   /** 시작 화면에서 골랐다 — {new} 면 그 폴더의 새 세션(시작 화면에서 연 표시 — 첫 메시지 전엔 돌아갈 수 있다), {resume} 이면 그 세션.
    *  시작 화면을 이 문서에 그렸으면 state 를 먼저 저장하고 문서를 다시 읽어 새 문서에서 세션을 띄운다 */
   async function begin(what) {
-    if (!c.start) return;
+    if (!c.start || c.settings) return;
     const cwd = c.start;
     c.start = null;
     if (typeof what.resume === 'string') {
@@ -595,6 +600,7 @@ export function mount(el, ctx) {
   // renderer 가 보낸 것 (renderer.js 머리말)
   ctx.onMessage((m) => {
     switch (m?.type) {
+      case 'settings': if (m.key === c.key && c.settings) globalThis.slcodeSettingsOpen?.(m.page, m.profile); return; // 떠 있는 설정 카드를 다른 탭·프로필로
       case 'hello': void ctx.post({ type: 'tab', key: c.key }); return; // renderer 가 새로 떴다 — mount 때 보낸 tab 은 renderer 가 듣기 전이었을 수 있다
       case 'revive': // 닫힌 세션의 카드를 다시 열었다 — 다시 띄운다
         if (m.key === c.key && c.state === 'exited' && !c.conn && !c.starting && c.id) { c.state = null; c.error = null; dot(); render(); void ensure(); }
@@ -628,12 +634,14 @@ export function mount(el, ctx) {
     // 편집 창 블록의 번역 단추 (ticket slcode-prompt-block-translate) — 대화의 번역 단추와 같은 translator·캐시
     'slcode.start.translate': ({ params: { text, fresh } }) => tr.translate(String(text), { fresh: !!fresh }).then((pairs) => ({ pairs })),
     // 프로필 관리 (ticket slcode-profile-manager)
-    ...Object.fromEntries(['list', 'add', 'set', 'remove', 'rename'].map((m) => [`slcode.start.profile.${m}`, ({ params }) => host('startCall', `profile.${m}`, params)])),
+    ...Object.fromEntries(['list', 'add', 'set', 'remove', 'rename', 'catalog', 'setChild'].map((m) => [`slcode.start.profile.${m}`, ({ params }) => host('startCall', `profile.${m}`, params)])),
     // 프로바이더 관리 (ticket slcode-custom-provider)
     ...Object.fromEntries(['list', 'save', 'remove', 'models', 'keySave', 'keyRemove'].map((m) => [`slcode.start.provider.${m}`, ({ params }) => host('startCall', `provider.${m}`, params)])),
     'slcode.back': backToStart,
     // 같은 가족의 세션으로 (ticket slcode-web-session-url) — renderer 가 그 세션의 카드로 옮긴다. 다른 터미널·다른 superlite 세션 탭에 있어도 찾아가고, 카드가 없으면 이 카드 옆에 연다
     'slcode.goto': (d) => { void ctx.post({ type: 'goto', id: String(d.target) }); return {}; },
+    // 설정 카드 (ticket profile-editor-anywhere) — 대화 화면의 '프로필 편집'. renderer 가 창마다 하나인 설정 카드를 이 카드 옆에 열거나 그리로 간다. cwd 는 system prompt 가져오기 폴더
+    'slcode.settings': (d) => { void ctx.post({ type: 'settings', page: String(d.page ?? 'profiles'), profile: typeof d.profile === 'string' ? d.profile : null, cwd: typeof d.cwd === 'string' ? d.cwd : null }); return {}; },
   };
   function dispatch(d, reply) {
     const fn = HOST[d?.type];
