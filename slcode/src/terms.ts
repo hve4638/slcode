@@ -6,6 +6,7 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn, type IPty } from '@lydell/node-pty';
 import { CoreError, ERR, type Vendor } from './protocol.js';
@@ -57,7 +58,46 @@ export class Terms {
 const size = (v: unknown, d: number) => (Number.isInteger(v) && (v as number) > 0 && (v as number) <= 1000 ? (v as number) : d);
 const quote = (p: string, platform: NodeJS.Platform) => (platform === 'win32' ? `"${p}"` : `'${p.replaceAll("'", `'\\''`)}'`);
 
-/** Agent SDK 에 동봉된 claude — 세션이 쓰는 바로 그 실행 파일. SDK 가 찾는 순서와 같다(glibc 먼저). 없으면 PATH 의 claude */
+export type LoginInfo = { installed: boolean; loggedIn: boolean | null; command: string; typed?: string };
+
+const BIN: Record<Vendor, string> = { claude: 'claude', codex: 'codex', antigravity: 'agy' };
+const STATUS: Record<Vendor, string[]> = { claude: ['auth', 'status', '--json'], codex: ['login', 'status'], antigravity: ['login', '--status'] };
+
+/** 그 벤더의 공식 설치 명령 — Windows 의 install.cmd 는 세션 폴더를 더럽히지 않게 %TEMP% 에서 받는다 */
+function installCommand(vendor: Vendor, platform: NodeJS.Platform): string {
+  if (vendor === 'codex') return 'npm install -g @openai/codex';
+  const base = vendor === 'claude' ? 'https://claude.ai/install' : 'https://antigravity.google/cli/install';
+  return platform === 'win32' ? `cd /d "%TEMP%" && curl -fsSL ${base}.cmd -o install.cmd && install.cmd && del install.cmd` : `curl -fsSL ${base}.sh | bash`;
+}
+
+/** PATH 에서 실행 파일을 찾는다 (Windows 는 PATHEXT — npm 의 codex 는 codex.cmd) */
+function which(bin: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | null {
+  const key = Object.keys(env).find((k) => k.toUpperCase() === 'PATH');
+  const exts = platform === 'win32' ? (env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';') : [''];
+  for (const dir of (key ? env[key] ?? '' : '').split(platform === 'win32' ? ';' : ':')) {
+    if (!dir) continue;
+    for (const ext of exts) {
+      const f = path.join(dir, bin + ext);
+      try { if (fs.statSync(f).isFile()) { if (platform !== 'win32') fs.accessSync(f, fs.constants.X_OK); return f; } } catch {}
+    }
+  }
+  return null;
+}
+
+/** 터미널 창에서 돌릴 명령과 상태 — 실행 파일이 없으면 공식 설치 명령, 있으면 로그인 명령(주소·코드 꼴, 사용자 2026-12-13). claude 는 셸만 띄우고 'claude' 를 입력해 둔다:
+ *  Enter 는 사용자가 누르고 로그인은 그 Claude Code 안에서 한다 — slcode 는 claude.ai 로그인을 내지 않고 터미널만 연다 (사용자 2026-12-14). Google·agy 는 공식 명령만 */
+export async function loginInfo(vendor: Vendor, env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): Promise<LoginInfo> {
+  const bin = which(BIN[vendor], env, platform);
+  // 상태는 세션이 실제로 쓰는 실행 파일로 — claude 세션은 Agent SDK 에 동봉된 claude 로 돌아 PATH 에 claude 가 없어도 로그인되어 있을 수 있다
+  const statusBin = vendor === 'claude' ? sdkClaude(platform) ?? bin : bin;
+  const loggedIn = statusBin ? await status(vendor, statusBin, env, platform) : null;
+  if (!bin) return { installed: false, loggedIn, command: installCommand(vendor, platform) };
+  if (vendor === 'codex') return { installed: true, loggedIn, command: 'codex login --device-auth' };
+  if (vendor === 'antigravity') return { installed: true, loggedIn, command: 'agy login --no-browser' };
+  return { installed: true, loggedIn, command: platform === 'win32' ? 'cmd' : 'exec "${SHELL:-/bin/sh}" -i', typed: 'claude' };
+}
+
+/** Agent SDK 에 동봉된 claude — 세션이 쓰는 바로 그 실행 파일. SDK 가 찾는 순서와 같다(glibc 먼저) */
 function sdkClaude(platform: NodeJS.Platform): string | null {
   try {
     const req = createRequire(fileURLToPath(import.meta.resolve('@anthropic-ai/claude-agent-sdk')));
@@ -70,19 +110,11 @@ function sdkClaude(platform: NodeJS.Platform): string | null {
   return null;
 }
 
-/** 그 벤더의 공식 로그인 명령 한 줄 — 원격·브라우저 없는 머신에서도 되는 주소·코드 꼴 (사용자 2026-12-13). Google·agy 는 공식 명령만 */
-export function loginCommand(vendor: Vendor, platform: NodeJS.Platform = process.platform): string {
-  if (vendor === 'codex') return 'codex login --device-auth';
-  if (vendor === 'antigravity') return 'agy login --no-browser';
-  const bin = sdkClaude(platform);
-  return `${bin ? quote(bin, platform) : 'claude'} auth login`; // 브라우저를 못 열면 주소를 보이고 코드를 받는다
-}
-
-/** 로그인되어 있는가 — 10초 안에 답이 없거나 실행 파일이 없으면 null */
-export function loginStatus(vendor: Vendor, env: NodeJS.ProcessEnv): Promise<boolean | null> {
-  const [bin, args] = vendor === 'codex' ? ['codex', ['login', 'status']] : vendor === 'antigravity' ? ['agy', ['login', '--status']] : [sdkClaude(process.platform) ?? 'claude', ['auth', 'status', '--json']];
+/** 로그인되어 있는가 — 10초 안에 답이 없으면 null */
+function status(vendor: Vendor, bin: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platform): Promise<boolean | null> {
+  const shell = platform === 'win32' && /\.(cmd|bat)$/i.test(bin); // Windows 의 .cmd 는 셸로만 돈다
   return new Promise((resolve) => {
-    execFile(bin, args, { env, timeout: 10_000, windowsHide: true }, (err, stdout) => {
+    execFile(shell ? quote(bin, platform) : bin, STATUS[vendor], { env, timeout: 10_000, windowsHide: true, shell }, (err, stdout) => {
       if (err && (typeof err.code !== 'number' || err.killed)) { resolve(null); return; } // 실행 못 함·시간 초과
       if (vendor !== 'claude') { resolve(!err); return; }
       try { const j = JSON.parse(stdout); resolve(typeof j.loggedIn === 'boolean' ? j.loggedIn : null); } catch { resolve(null); }

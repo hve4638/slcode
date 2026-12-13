@@ -202,7 +202,11 @@ export function mountAgentFront(root, transport, opts = {}) {
   // 기억해 둔 것이 없으면(Antigravity 처음 등) 목록을 받으려고 바로 바꾼다
   function showVendor(v) {
     if (turned || switching || !models) return;
-    if (v !== vendorNow() && !models.cached?.[v]?.length) { switchVendor(v); return; }
+    if (v !== vendorNow() && !models.cached?.[v]?.length) {
+      // 처음 쓰는 벤더 — 설치·로그인이 필요하면 바꾸지 않고 그 칸에 설치·로그인 줄을 보인다 (없는 벤더로 바꾸면 뜨지 못하고 되돌아간다)
+      loginInfo(v).then((r) => { loginKnown.set(v, r); if (needsLogin(r)) { segTab = v; renderModels(); } else switchVendor(v); }, () => switchVendor(v));
+      return;
+    }
     segTab = v === vendorNow() ? null : v; renderModels();
   }
   modelMenu.addEventListener('toggle', (e) => { if (e.newState === 'closed' && segTab) { segTab = null; if (models) renderModels(); } });
@@ -2806,10 +2810,11 @@ export function mountAgentFront(root, transport, opts = {}) {
     let r; try { r = await rpc('session.models', { id: current }); } catch { modelBtn.style.display = 'none'; return; }
     models = r; renderModels(); paintMark();
   }
-  // ---- 로그인 (ticket plugin-float-terminal, 사용자 2026-12-13) — 그 벤더의 공식 로그인 명령(session.loginInfo, 주소·코드 꼴)을 떠 있는 터미널 창(term.js)에서 돌린다.
-  // 자리: 모델 메뉴의 벤더 칸(사용자 시안)과 인증 실패한 턴의 오류 블록. 코드 0 으로 끝나면 그 벤더가 이 세션의 벤더일 때 벤더를 같은 대화로 다시 띄워(session.reopen) 새 로그인을 읽게 한다.
-  // 벤더 칸: 로그인이 없을 때만 목록 자리에 한 줄 (사용자 2026-12-13 — 시안 B 의 '한 줄', Gemini 4 Neon 의 다듬기 조언을 반영)
-  const loginState = new Map(); // 벤더 → session.loginInfo 의 답 (Promise) — 로그인을 마치면 지운다
+  // ---- 로그인 (ticket plugin-float-terminal, 사용자 2026-12-13) — session.loginInfo 의 명령을 떠 있는 터미널 창(term.js)에서 돌린다. 실행 파일이 없으면 공식 설치 명령,
+  // 있으면 로그인 명령(codex·agy 는 주소·코드 꼴 로그인, claude 는 셸에 'claude' 만 입력해 두고 사용자가 Enter — 사용자 2026-12-14).
+  // 자리: 모델 메뉴의 벤더 칸(사용자 시안)과 인증 실패한 턴의 오류 블록. 창이 끝나면(어떻게 끝나든) 상태를 다시 묻고, 로그인됐으면 그 벤더가 이 세션의 벤더일 때
+  // 벤더를 같은 대화로 다시 띄워(session.reopen) 새 로그인을 읽게 한다. 벤더 칸: 설치·로그인이 필요할 때만 목록 자리에 한 줄 (사용자 2026-12-13 — 시안 B 의 '한 줄', Gemini 4 Neon 의 다듬기 조언)
+  const loginState = new Map(); // 벤더 → session.loginInfo 의 답 (Promise) — 다시 물을 때 지운다
   const loginInfo = (v) => { if (!loginState.has(v)) loginState.set(v, rpc('session.loginInfo', { id: current, vendor: v }).catch((e) => { loginState.delete(v); throw e; })); return loginState.get(v); };
   const openUrl = (url) => (inCard ? hostPost({ type: 'slcode.open', target: url }) : window.open(url, '_blank', 'noopener'));
   let loggingIn = false;
@@ -2818,14 +2823,14 @@ export function mountAgentFront(root, transport, opts = {}) {
     loggingIn = true;
     const sid = current, name = VENDOR_NAME[v];
     try {
-      const { command } = await loginInfo(v);
-      await openTerm({ rpc, sid, command, title: `${name} 로그인`, openUrl, copy: copyText, at: el, onExit: (code) => {
+      const { command, typed, installed } = await loginInfo(v);
+      await openTerm({ rpc, sid, command, typed, title: `${name} ${installed ? '로그인' : '설치'}`, openUrl, copy: copyText, at: el, onExit: () => {
         loggingIn = false;
-        if (code === 0) loggedIn(v, sid);
+        recheck(v, sid);
       } });
-    } catch (e) { loggingIn = false; push(h('div', { class: 'meta err' }, `${name} 로그인을 열지 못했습니다: ${e.message}`)); }
+    } catch (e) { loggingIn = false; push(h('div', { class: 'meta err' }, `${name} 터미널을 열지 못했습니다: ${e.message}`)); }
   }
-  /** 로그인이 되었다 (로그인 창이 0 으로 끝남, 또는 다시 확인에서 로그인됨) — 상태 기억을 지우고, 이 세션의 벤더면(Claude·Codex, custom 아님) 같은 대화로 다시 띄워
+  /** 로그인이 되었다 — 상태 기억을 지우고, 이 세션의 벤더면(Claude·Codex, custom 아님) 같은 대화로 다시 띄워
    *  새 로그인을 읽게 한 뒤 모델 목록을 다시 받는다. 다시 띄우지 못하는 agy 는 목록만 다시 받는다 */
   function loggedIn(v, sid) {
     const name = VENDOR_NAME[v];
@@ -2836,38 +2841,40 @@ export function mountAgentFront(root, transport, opts = {}) {
     rpc('session.reopen', { id: sid }).then(() => push(h('div', { class: 'meta' }, `${name} 로그인을 마쳤습니다. 새 로그인으로 ${name} 를 다시 띄웠습니다.`)),
       () => push(h('div', { class: 'meta' }, `${name} 로그인을 마쳤습니다.`))).finally(() => loadModels());
   }
-  /** 다시 확인 — 로그인 창을 닫았거나 실패로 끝났거나 slcode 밖에서 로그인했을 때 (superlite 카드는 새로 고칠 수 없다, 사용자 2026-12-13). 로그인됐으면 loggedIn */
-  async function recheck(v, btn) {
-    btn.disabled = true; btn.classList.add('spin');
+  /** 다시 묻기 — 터미널 창이 끝났을 때와 ↻ (superlite 카드는 새로 고칠 수 없다, 사용자 2026-12-13). 로그인됐으면 loggedIn, 아니면 벤더 칸을 다시 그린다 */
+  async function recheck(v, sid = current, btn) {
+    if (btn) { btn.disabled = true; btn.classList.add('spin'); }
     loginState.delete(v);
-    const sid = current;
     try {
       const r = await loginInfo(v);
       if (r.loggedIn) { loggedIn(v, sid); return; }
-      loginKnown.set(v, r.loggedIn);
+      loginKnown.set(v, r);
     } catch {}
-    finally { btn.disabled = false; btn.classList.remove('spin'); }
-    renderModels();
+    finally { if (btn) { btn.disabled = false; btn.classList.remove('spin'); } }
+    if (sid === current) renderModels();
   }
   /** 인증 실패한 턴의 안내 — 이 세션의 벤더로 로그인 */
   function authHint() {
     const v = info?.vendor ?? ready?.vendor ?? 'claude';
     return h('div', { class: 'hint login' }, `${VENDOR_NAME[v]} 로그인이 필요합니다.`, h('button', { class: 'loginbtn', onclick: () => login(v) }, glyph('term'), `${VENDOR_NAME[v]} 로그인`));
   }
-  /** 벤더 칸의 로그인 — 로그인이 없을 때만 목록 대신 (custom 칸에는 없다). 상태를 모르면(처음·못 물음) 목록 그대로 */
+  /** 벤더 칸의 설치·로그인 — 실행 파일이 없거나 로그인이 없을 때만 목록 대신 (custom 칸에는 없다). 상태를 모르면(처음·못 물음) 목록 그대로 */
   function loginRow(v) {
     if (v === 'custom') return null;
-    if (!loginKnown.has(v)) { loginInfo(v).then((r) => { loginKnown.set(v, r.loggedIn); renderModels(); }, () => {}); return null; }
-    if (loginKnown.get(v) !== false) return null;
+    if (!loginKnown.has(v)) { loginInfo(v).then((r) => { loginKnown.set(v, r); renderModels(); }, () => {}); return null; }
+    const r = loginKnown.get(v);
+    if (!needsLogin(r)) return null;
+    const what = r.installed ? '로그인' : '설치';
     const go = () => { modelMenu.hidePopover(); login(v); }; // 메뉴(popover)는 맨 위 층이라 열어 두면 터미널 창을 가린다
-    // 줄 전체가 버튼, 아래에 실제로 돌릴 명령 (동봉된 claude 의 긴 경로는 claude 로 줄여 보인다)
-    const command = h('code', { class: 'lcmd' }); loginInfo(v).then((r) => { command.textContent = r.command.replace(/^'[^']*\/claude' /, 'claude '); }, () => {});
-    const again = h('button', { class: 'again', title: '로그인 상태 다시 확인', 'aria-label': '로그인 상태 다시 확인', onclick: (e) => { e.stopPropagation(); recheck(v, again); } }, glyph('refresh'));
+    // 줄 전체가 버튼, 아래에 실제로 돌릴 명령 (claude 는 셸에 입력해 둘 'claude')
+    const again = h('button', { class: 'again', title: '상태 다시 확인', 'aria-label': '상태 다시 확인', onclick: (e) => { e.stopPropagation(); recheck(v, current, again); } }, glyph('refresh'));
     return h('div', { class: 'loginrow' },
-      h('button', { class: 'row', onclick: go }, h('span', { class: 'mk' }, glyph('term')), h('span', { class: 'lt' }, '로그인 필요'), h('span', { class: 'lb' }, '로그인', glyph('next'))),
-      h('div', { class: 'foot' }, command, again));
+      h('button', { class: 'row', onclick: go }, h('span', { class: 'mk' }, glyph('term')), h('span', { class: 'lt' }, `${what} 필요`), h('span', { class: 'lb' }, what, glyph('next'))),
+      h('div', { class: 'foot' }, h('code', { class: 'lcmd', title: r.typed ?? r.command }, r.typed ?? r.command), again));
   }
-  const loginKnown = new Map(); // 벤더 → loggedIn (true | false | null). 로그인을 마치면 지운다
+  /** 설치·로그인 줄이 필요한가 — 로그인이 없거나, 실행 파일이 없고 로그인도 확인되지 않았다 (claude 는 SDK 의 claude 로 돌아 PATH 에 없어도 로그인돼 있으면 쓸 수 있다) */
+  const needsLogin = (r) => r.loggedIn === false || (!r.installed && r.loggedIn !== true);
+  const loginKnown = new Map(); // 벤더 → session.loginInfo 의 답 ({installed, loggedIn, command, typed?}). 로그인을 마치면 지운다
   function renderModels() {
     // 다른 벤더 칸을 보는 중 — 그 벤더의 기억해 둔 목록을 그리고, 고르면 그 벤더로 바꾼다 (showVendor)
     const peek = !switching && segTab && segTab !== 'custom' && segTab !== vendorNow() ? segTab : null;

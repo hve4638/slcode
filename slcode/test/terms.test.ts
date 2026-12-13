@@ -1,11 +1,11 @@
 // 터미널 창 (ticket plugin-float-terminal, 사용자 결정 2026-12-13) — core 가 pty 로 명령을 돌리고 출력·끝남을 연 연결에만 보낸다.
-// 단위는 Terms·loginCommand 를 바로, 통합은 가짜 codex 세션의 core (dist 를 빌드한 뒤에 돈다 — core 는 dist/coreMain.js)
+// 단위는 Terms·loginInfo 를 바로, 통합은 가짜 codex 세션의 core (dist 를 빌드한 뒤에 돈다 — core 는 dist/coreMain.js)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { Terms, TERM_KEEP_MS, loginCommand, loginStatus } from '../src/terms.ts';
+import { Terms, TERM_KEEP_MS, loginInfo } from '../src/terms.ts';
 import { serveSession } from '../src/serve.ts';
 import { connectSession } from '../src/client.ts';
 import type { EventFrame } from '../src/protocol.ts';
@@ -46,18 +46,24 @@ test('Terms: pty 에서 셸로 돌려 출력·종료 코드를 보낸다. 크기
   assert.equal(TERM_KEEP_MS, 15_000);
 });
 
-test('loginCommand: 주소·코드 꼴 공식 명령 — claude 는 동봉된 claude 의 auth login. loginStatus 는 실행 파일이 없으면 null', async () => {
-  assert.equal(loginCommand('codex'), 'codex login --device-auth');
-  assert.equal(loginCommand('antigravity'), 'agy login --no-browser');
-  const c = loginCommand('claude', 'linux');
-  assert.match(c, /^'.*@anthropic-ai\/claude-agent-sdk-linux-[^/]+\/claude' auth login$/);
-  assert.equal(await loginStatus('codex', { PATH: '/nonexistent' }), null);
-  // 가짜 agy·codex — 종료 코드로
+test('loginInfo: 없으면 공식 설치 명령, 있으면 로그인 명령 — claude 는 셸에 claude 를 입력해 둔다. 상태는 종료 코드·loggedIn (claude 는 SDK 의 claude)', async () => {
+  assert.deepEqual(await loginInfo('codex', { PATH: '/nonexistent' }, 'linux'), { installed: false, loggedIn: null, command: 'npm install -g @openai/codex' });
+  // claude 의 상태는 SDK 에 동봉된 claude 로 — PATH 에 없어도 묻는다 (빈 HOME 이라 로그인 없음)
+  const home = tmp('slcode-login-home-');
+  assert.deepEqual(await loginInfo('claude', { PATH: '/nonexistent', HOME: home }, 'linux'), { installed: false, loggedIn: false, command: 'curl -fsSL https://claude.ai/install.sh | bash' });
+  assert.equal((await loginInfo('antigravity', { PATH: '' }, 'linux')).command, 'curl -fsSL https://antigravity.google/cli/install.sh | bash');
+  assert.match((await loginInfo('claude', {}, 'win32')).command, /^cd \/d "%TEMP%" && curl -fsSL https:\/\/claude\.ai\/install\.cmd -o install\.cmd && install\.cmd && del install\.cmd$/);
+  // 가짜 agy·codex·claude
   const bin = tmp('slcode-login-');
   fs.writeFileSync(path.join(bin, 'agy'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   fs.writeFileSync(path.join(bin, 'codex'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-  assert.equal(await loginStatus('antigravity', { PATH: bin }), false);
-  assert.equal(await loginStatus('codex', { PATH: bin }), true);
+  fs.writeFileSync(path.join(bin, 'claude'), '#!/bin/sh\nexit 9\n', { mode: 0o755 }); // 셸에서 띄울 claude — 상태는 이것으로 묻지 않는다
+  assert.deepEqual(await loginInfo('antigravity', { PATH: bin }, 'linux'), { installed: true, loggedIn: false, command: 'agy login --no-browser' });
+  assert.deepEqual(await loginInfo('codex', { PATH: `/nonexistent:${bin}` }, 'linux'), { installed: true, loggedIn: true, command: 'codex login --device-auth' });
+  assert.deepEqual(await loginInfo('claude', { PATH: bin, HOME: home }, 'linux'), { installed: true, loggedIn: false, command: 'exec "${SHELL:-/bin/sh}" -i', typed: 'claude' });
+  // 실행 권한이 없으면 없는 것
+  fs.chmodSync(path.join(bin, 'codex'), 0o644);
+  assert.equal((await loginInfo('codex', { PATH: bin }, 'linux')).installed, false);
 });
 
 test('core: session.termOpen 의 출력·끝남은 연 연결에만, termKeep 이 끊기거나 연결이 끊기면 끝낸다. reopen 은 idle 에서 벤더를 다시 띄운다', async () => {

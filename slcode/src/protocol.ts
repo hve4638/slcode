@@ -460,7 +460,7 @@ export type Methods = {
   /** 프로세스를 끝낸다 — exit 알림은 오지 않는다. 없는 터미널은 무동작 */
   'session.termClose': { params: { id: string; term: string }; result: { ok: true } };
   /** 그 벤더의 공식 로그인 명령(주소·코드 꼴)과 지금 로그인되어 있는가 (못 물으면 null) */
-  'session.loginInfo': { params: { id: string; vendor: Vendor }; result: { command: string; loggedIn: boolean | null } };
+  'session.loginInfo': { params: { id: string; vendor: Vendor }; result: { installed: boolean; loggedIn: boolean | null; command: string; typed?: string } };
   /** 벤더를 같은 대화로 다시 띄운다 — idle 일 때만, antigravity 는 거절. 로그인 뒤 새 로그인을 읽게 */
   'session.reopen': { params: { id: string }; result: { ok: true } };
   // ---- flow (ticket slcode-flow-core, 사용자 결정 2026-11-28 — 형식은 잠정) — 세션 안의 `slcode flow` 가 자기 세션 소켓으로 부른다. 스크립트 노드는 이 core 가 실행한다.

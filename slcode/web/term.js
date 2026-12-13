@@ -17,9 +17,10 @@ export function termEvent(p) { open.get(p.term)?.event(p); }
 export function termsGone(sid) { for (const w of [...open.values()]) if (w.sid === sid) w.end(null, '연결이 끊겨 끝났습니다'); }
 
 /** command 를 세션 폴더의 pty 에서 돌리는 창을 띄운다 — onExit(code | null) 는 한 번. openUrl 은 출력 속 주소를 외부 브라우저로, copy(text) 는 클립보드로.
+ *  typed 는 셸이 첫 프롬프트를 낸 뒤(출력이 잠시 멎으면) 입력해 둘 글 — Enter 없이 (claude 로그인, 사용자 2026-12-14).
  *  at 은 창을 처음 놓을 화면 요소(그 가운데) — 사이드챗처럼 한 문서에 칸이 둘이면 연 칸 위에 */
-export async function openTerm({ rpc, sid, command, title, onExit = () => {}, openUrl = (u) => window.open(u, '_blank', 'noopener'), copy, at = document.documentElement }) {
-  let term = null, done = false, timer = null, min = false;
+export async function openTerm({ rpc, sid, command, typed, title, onExit = () => {}, openUrl = (u) => window.open(u, '_blank', 'noopener'), copy, at = document.documentElement }) {
+  let term = null, done = false, timer = null, min = false, typeTimer = null;
   const titleEl = h('span', { class: 't' }, title || command);
   const band = h('div', { class: 'band', hidden: '' });
   // 출력 속 주소를 누르면 그 자리에 메뉴 "외부 브라우저에서 열기 | 클립보드에 복사" (사용자 2026-12-13 — 창 아래에 늘 보이는 주소 줄은 두지 않는다)
@@ -153,7 +154,12 @@ export async function openTerm({ rpc, sid, command, title, onExit = () => {}, op
   if (done) { rpc('session.termClose', { id: sid, term }).catch(() => {}); return { close }; } // 시작 중에 닫았다
   open.set(term, {
     sid,
-    event: (p) => { if ('data' in p) xt.write(p.data); else end(p.exit); },
+    event: (p) => {
+      if (!('data' in p)) { end(p.exit); return; }
+      xt.write(p.data);
+      // 셸이 준비되기 전에 넣으면 tty 가 먼저 메아리쳐 프롬프트 앞에 겹친다 — 첫 출력 뒤 150ms 조용하면 넣는다
+      if (typed) { clearTimeout(typeTimer); typeTimer = setTimeout(() => { const t = typed; typed = null; if (!done) rpc('session.termInput', { id: sid, term, data: t }).catch(() => {}); }, 150); }
+    },
     end,
   });
   xt.onData((data) => { if (!done) rpc('session.termInput', { id: sid, term, data }).catch(() => {}); });

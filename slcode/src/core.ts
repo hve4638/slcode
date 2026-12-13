@@ -30,7 +30,7 @@ import { FLOW_TOOL_NAMES, PAIR_TOOL_NAME, TEAM_TOOL_NAMES, slcodeMcp, slcodeTool
 import { enterText, Flow, FLOW_DIR, flowText, startVars, type Prepared } from './flow.js';
 import { listFlows, type FlowPlugin } from './flowDef.js';
 import { Background, BG_DIR, BG_STOP_TOOL, endText } from './background.js';
-import { Terms, loginCommand, loginStatus } from './terms.js';
+import { Terms, loginInfo } from './terms.js';
 import { blockInspect, CODEX_ROUTE, codexArgs, codexUpstream, inspectBlocked, inspectEnv, keepsFirstParty, sdkVersion, startInspect, turnCalls, upstreamOf, type InspectProxy } from './inspect.js';
 import { InspectStore, maybeSweep } from './inspectDb.js';
 import { Activity } from './activity.js';
@@ -1054,7 +1054,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     'session.loginInfo': async (_c, p) => {
       mine(p?.id);
       if (p.vendor !== 'claude' && p.vendor !== 'codex' && p.vendor !== 'antigravity') throw new CoreError(ERR.badRequest, 'vendor claude|codex|antigravity');
-      return { command: loginCommand(p.vendor), loggedIn: await loginStatus(p.vendor, env) };
+      return loginInfo(p.vendor, env);
     },
     'session.reopen': async (_c, p) => {
       const s = mine(p?.id);

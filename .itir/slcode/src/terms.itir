@@ -7,9 +7,6 @@ export val TERM_KEEP_MS
 export class Terms {
   role: 세션 하나의 터미널들 — open({command, cwd, env, cols, rows}, send, signal) → term id(셸: unix sh -c, Windows ComSpec /c; 출력은 send({term, data}), 스스로 끝나면 send({term, exit}) — 신호로 끝났으면 exit null; signal 이 abort 되면 끝낸다)·input·resize·keep(시한을 TERM_KEEP_MS 뒤로)·close(끝내고 exit 를 보내지 않는다, 없는 id 는 무동작)·closeAll. 없는 term 의 input·resize·keep 은 bad_request(화면이 창을 닫는다)
 }
-export fn loginCommand(vendor, platform) -> string {
-  role: 그 벤더의 공식 로그인 명령 한 줄 — 원격·브라우저 없는 머신에서도 되는 주소·코드 꼴(사용자 2026-12-13): claude 는 Agent SDK 에 동봉된 claude(세션이 쓰는 바로 그 실행 파일 — @anthropic-ai/claude-agent-sdk-<platform>-<arch>[-musl]/claude, SDK 를 기준으로 찾는다)의 `auth login`(브라우저를 못 열면 주소를 보이고 코드를 받는다), codex 는 `codex login --device-auth`, antigravity 는 `agy login --no-browser`. 경로는 셸 따옴표로 감싼다(unix '…', Windows "…"). Google·agy 는 공식 명령만
-}
-export fn loginStatus(vendor, env) -> LoginState {
-  role: 로그인되어 있는가 — claude `auth status --json` 의 loggedIn, codex `login status`·agy `login --status` 의 종료 코드 0. 10초 안에 답이 없거나 실행 파일이 없으면 null
+export fn loginInfo(vendor, env, platform) -> LoginInfo {
+  role: 터미널 창에서 돌릴 명령과 상태 — {installed, loggedIn, command, typed?}. 실행 파일은 env 의 PATH 에서 찾는다(Windows 는 PATHEXT). 상태 명령(claude `auth status --json` 의 loggedIn, codex `login status`·agy `login --status` 의 종료 코드 0)은 세션이 실제로 쓰는 실행 파일로 돈다 — claude 는 Agent SDK 에 동봉된 claude(@anthropic-ai/claude-agent-sdk-<platform>-<arch>[-musl]/claude, PATH 에 claude 가 없어도 로그인돼 있으면 세션은 쓸 수 있다), codex·agy 는 PATH 의 것(없으면 loggedIn null). 실행 파일이 PATH 에 없으면 installed false 이고 command 는 공식 설치 명령(claude `curl -fsSL https://claude.ai/install.sh | bash`, codex `npm install -g @openai/codex`, agy `curl -fsSL https://antigravity.google/cli/install.sh | bash`; Windows 는 claude·agy 의 install.cmd 를 %TEMP% 에서). 있으면 로그인 명령 — 원격·브라우저 없는 머신에서도 되는 주소·코드 꼴(사용자 2026-12-13): claude 는 사용자의 셸(unix $SHELL -i — PATH 를 물려받는다(로그인 셸은 /etc/profile 이 PATH 를 다시 쓴다), Windows cmd)만 띄우고 typed 'claude'(Enter 는 사용자 — slcode 가 claude.ai 로그인을 내지 않고 터미널만 연다, 사용자 2026-12-14; 세션은 그대로 Agent SDK 의 claude 를 쓰고 로그인은 같은 ~/.claude 를 읽는다), codex 는 `codex login --device-auth`, antigravity 는 `agy login --no-browser`. 10초 안에 답이 없으면 loggedIn null. Google·agy 는 공식 명령만
 }
