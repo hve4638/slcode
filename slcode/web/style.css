@@ -9,12 +9,14 @@
   --acf-line: light-dark(#e2e3e8, #2c2c31); --acf-soft: light-dark(#ececef, #26262b); --acf-accent: light-dark(#2f6fed, #6b9cff); --acf-on-accent: #fff;
   --acf-ok: light-dark(#17834a, #3ec27a); --acf-warn: light-dark(#b45f06, #f0a23a); --acf-err: light-dark(#c93a3a, #ef6b6b); --acf-user: light-dark(#eaecf1, #26262b);
   --acf-shadow: light-dark(rgba(0,0,0,.12), rgba(0,0,0,.4));
+  --acf-fill: light-dark(#2f6fed, #5383ea); /* 꽉 채운 단추·탭·스위치의 바탕. 다크의 강조색 #6b9cff 로 채우면 화면에서 혼자 튀어 한 단계 가라앉혔다 (ticket new-message-pill-style, 사용자 2026-12-13). 글자·선·점은 --acf-accent */
   /* 세그먼트(회색 바탕 줄 안의 칸 묶음)에서 고른 칸. 라이트는 panel 칸을 그림자로 띄우고, 다크는 글자색을 조금 섞어 바탕 줄보다 밝힌 채 그림자를 뺀다.
      다크 테마는 --acf-panel 이 --acf-soft 보다 어두워 panel+그림자로 칠하면 파인 구멍처럼 보였다 (ticket vendor-toggle-brand-color, 사용자 2026-12-13 다크만 D안) */
   --acf-pressed: light-dark(var(--acf-panel), color-mix(in srgb, var(--acf-fg) 10%, transparent)); --acf-pressed-shadow: light-dark(var(--acf-shadow), transparent);
 }
 [data-theme="light"], [data-theme$="-light"] { color-scheme: light; }
 [data-theme="dark"], [data-theme$="-dark"] { color-scheme: dark; }
+[data-theme*="-"] { --acf-fill: var(--acf-accent); } /* 색 묶음(id 에 - 가 있다)은 원본의 강조색 그대로 채운다 */
 /* 색 묶음 — 라이트·다크 짝을 light-dark() 로 한 벌씩, 어느 쪽을 쓸지는 id 끝(-light·-dark)이 위에서 정한다. 값은 각 원본에서 그대로 옮겼다 (2026-10-16) */
 [data-theme^="graphite-"] { /* ChatGPT 의 색 (openai/apps-sdk-ui, MIT) — 강조색 없이 검정·흰 버튼 */
   --acf-bg: light-dark(#ffffff, #212121); --acf-panel: light-dark(#ffffff, #303030); --acf-fg: light-dark(#0d0d0d, #ffffff); --acf-muted: light-dark(#5d5d5d, #afafaf);
@@ -87,7 +89,7 @@ html, body { margin: 0; height: 100%; background: var(--acf-bg); }
 @supports not selector(::-webkit-scrollbar) { .acf, .acf * { scrollbar-color: color-mix(in srgb, var(--acf-muted) 45%, transparent) transparent; } }
 .acf button { font: inherit; color: inherit; background: var(--acf-panel); border: 1px solid var(--acf-line); border-radius: 8px; padding: 5px 11px; cursor: pointer; }
 .acf button:hover { background: var(--acf-soft); }
-.acf button.primary { background: var(--acf-accent); border-color: var(--acf-accent); color: var(--acf-on-accent); }
+.acf button.primary { background: var(--acf-fill); border-color: var(--acf-fill); color: var(--acf-on-accent); }
 .acf button.primary:hover { filter: brightness(1.08); }
 .acf button.danger { color: var(--acf-err); }
 .acf button.ghost { border-color: transparent; background: transparent; color: var(--acf-muted); }
@@ -150,11 +152,11 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .col { max-width: 780px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
 .acf .older:not(:empty) { margin-bottom: 14px; } /* 앞 턴 붙이기 — 위치 보정은 app.js 가 직접 한다, 브라우저 scroll anchoring 과 겹치면 두 번 밀린다 */
 .acf .feed { overflow-anchor: none; }
-/* 맨 아래로 (ticket slcode-scroll-nav) — 피드 끝의 높이 0 sticky 줄이라 늘 피드 아래 가운데에 뜬다. 새 메시지가 있으면 글자·개수가 붙은 강조색 알약으로 */
+/* 맨 아래로 (ticket slcode-scroll-nav) — 피드 끝의 높이 0 sticky 줄이라 늘 피드 아래 가운데에 뜬다. 새 메시지가 있으면 같은 꼴에 글자·개수만 붙은 알약으로 (강조색으로 채우지 않는다, ticket new-message-pill-style) */
 .acf .jump { position: sticky; bottom: 0; height: 0; display: flex; justify-content: center; pointer-events: none; }
 .acf .jump button { position: absolute; bottom: 10px; display: flex; align-items: center; gap: 6px; height: 34px; min-width: 34px; padding: 0 8px; border-radius: 17px; background: var(--acf-panel); color: var(--acf-fg); box-shadow: 0 2px 10px var(--acf-shadow); font-size: 13px; white-space: nowrap; opacity: 0; transition: opacity .15s; }
 .acf .jump button.on { opacity: 1; pointer-events: auto; }
-.acf .jump button.hot { padding: 0 14px 0 10px; background: var(--acf-accent); border-color: var(--acf-accent); color: var(--acf-on-accent); }
+.acf .jump button.hot { padding: 0 14px 0 10px; }
 .acf .jump button svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .acf .jump .n:empty { display: none; }
 /* 입력창 쪽(.below)은 피드 바닥 위에 겹친다 (ticket slcode-feed-fade-under-composer, 사용자 2026-11-26: 흐림 없이) — --solid 위는 투명이라 대화가 알약 줄 뒤로 비치고,
@@ -408,8 +410,8 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .card .tab i { width: 9px; height: 9px; border: 1.5px solid currentColor; border-radius: 3px; display: inline-block; }
 .acf .card .tab.done { color: var(--acf-fg); }
 .acf .card .tab.done i { border-color: var(--acf-ok); background: var(--acf-ok); box-shadow: inset 0 0 0 2px var(--acf-panel); }
-.acf .card .tab.on, .acf .card button.tab.on:hover { background: var(--acf-accent); border-color: var(--acf-accent); color: var(--acf-on-accent); font-weight: 600; }
-.acf .card .tab.on.done i { border-color: var(--acf-on-accent); background: var(--acf-on-accent); box-shadow: inset 0 0 0 2px var(--acf-accent); }
+.acf .card .tab.on, .acf .card button.tab.on:hover { background: var(--acf-fill); border-color: var(--acf-fill); color: var(--acf-on-accent); font-weight: 600; }
+.acf .card .tab.on.done i { border-color: var(--acf-on-accent); background: var(--acf-on-accent); box-shadow: inset 0 0 0 2px var(--acf-fill); }
 .acf .card .tab.submit { border-style: dashed; }
 /* 답변 검토 — 머리말 | 답 두 칸 표, 줄을 누르면 그 질문 탭, 질문 글은 올리면 (ticket slcode-ask-card-compact, 사용자 2026-12-04 R1안) */
 .acf .card .review { display: grid; gap: 8px; }
@@ -641,10 +643,10 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .menu.acf-models .effort .lbl { text-align: center; text-transform: capitalize; font-size: 15px; margin-bottom: 10px; }
 .acf .menu.acf-models .effort .track { position: relative; height: 32px; }
 .acf .menu.acf-models .effort input[type=range] { position: absolute; inset: 0; width: 100%; margin: 0; -webkit-appearance: none; appearance: none; background: transparent; cursor: pointer; z-index: 1; }
-.acf .menu.acf-models .effort input[type=range]::-webkit-slider-runnable-track { height: 32px; border-radius: 16px; background: linear-gradient(to right, var(--acf-accent) var(--p), var(--acf-soft) var(--p)); }
+.acf .menu.acf-models .effort input[type=range]::-webkit-slider-runnable-track { height: 32px; border-radius: 16px; background: linear-gradient(to right, var(--acf-fill) var(--p), var(--acf-soft) var(--p)); }
 .acf .menu.acf-models .effort input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 32px; height: 32px; border-radius: 50%; background: #fff; border: 0; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
 .acf .menu.acf-models .effort input[type=range]::-moz-range-track { height: 32px; border-radius: 16px; background: var(--acf-soft); }
-.acf .menu.acf-models .effort input[type=range]::-moz-range-progress { height: 32px; border-radius: 16px; background: var(--acf-accent); }
+.acf .menu.acf-models .effort input[type=range]::-moz-range-progress { height: 32px; border-radius: 16px; background: var(--acf-fill); }
 .acf .menu.acf-models .effort input[type=range]::-moz-range-thumb { width: 32px; height: 32px; border-radius: 50%; background: #fff; border: 0; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
 /* 단계 점: 트랙 위에 n 개, 엄지 폭만큼 안쪽으로 */
 .acf .menu.acf-models .effort .track i { position: absolute; top: 14px; width: 4px; height: 4px; border-radius: 50%; background: var(--acf-muted); opacity: .6; pointer-events: none; z-index: 2; }
@@ -729,7 +731,7 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf dialog.settings label.switch h3 { margin: 0; }
 .acf dialog.settings input[role=switch] { -webkit-appearance: none; appearance: none; position: relative; width: 34px; height: 20px; margin: 0; border-radius: 10px; background: var(--acf-line); cursor: pointer; transition: background .15s; }
 .acf dialog.settings input[role=switch]::before { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.3); transition: transform .15s; }
-.acf dialog.settings input[role=switch]:checked { background: var(--acf-accent); }
+.acf dialog.settings input[role=switch]:checked { background: var(--acf-fill); }
 .acf dialog.settings input[role=switch]:checked::before { transform: translateX(14px); }
 .acf dialog.settings input[role=switch]:focus-visible { outline: 2px solid var(--acf-accent); outline-offset: 2px; }
 .acf dialog.settings .ctxbody { padding: 30px 0 4px; }
@@ -1309,10 +1311,10 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .ppanel .apply[hidden] { display: none; }
 .ppanel .apply .sub { margin-right: auto; font-size: 12px; color: var(--acf-muted); }
 .ppanel .apply button { height: 28px; padding: 0 12px; border: 1px solid var(--acf-line); border-radius: 6px; background: transparent; color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
-.ppanel .apply button.solid { border-color: var(--acf-accent); background: var(--acf-accent); color: var(--acf-on-accent); }
+.ppanel .apply button.solid { border-color: var(--acf-fill); background: var(--acf-fill); color: var(--acf-on-accent); }
 .ppanel .apply button:disabled { opacity: .5; cursor: default; }
 .ppanel .src button { height: 26px; padding: 0 10px; border: 1px solid var(--acf-line); border-radius: 6px; background: transparent; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
-.ppanel .addform button { height: 28px; padding: 0 12px; border: 1px solid var(--acf-accent); border-radius: 6px; background: var(--acf-accent); color: var(--acf-on-accent); font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.ppanel .addform button { height: 28px; padding: 0 12px; border: 1px solid var(--acf-fill); border-radius: 6px; background: var(--acf-fill); color: var(--acf-on-accent); font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
 .ppanel .src button:disabled, .ppanel .addform button:disabled { opacity: .5; cursor: default; }
 /* 플러그인 추가 (ticket slcode-plugin-manager-add) — 목록 끝의 단추가 오른쪽을 추가 화면으로. 출처 줄은 플러그인 이름 아래 */
 .ppanel .plist .add { display: flex; align-items: center; gap: 6px; margin-top: 6px; padding: 6px 8px; border: 0; border-radius: 6px; background: none; color: var(--acf-muted); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
@@ -1413,7 +1415,7 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .ppanel .ln input:not([role=switch]) { width: 180px; padding: 3px 6px; border: 1px solid var(--acf-line); border-radius: 6px; background: var(--acf-bg); color: inherit; font: inherit; font-size: 13px; }
 .ppanel input[role=switch] { -webkit-appearance: none; appearance: none; position: relative; flex: none; width: 34px; height: 20px; margin: 0; border-radius: 10px; background: var(--acf-line); cursor: pointer; transition: background .15s; }
 .ppanel input[role=switch]::before { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.3); transition: transform .15s; }
-.ppanel input[role=switch]:checked { background: var(--acf-accent); }
+.ppanel input[role=switch]:checked { background: var(--acf-fill); }
 .ppanel input[role=switch]:checked::before { transform: translateX(14px); }
 .ppanel input[role=switch]:disabled { opacity: .5; cursor: default; }
 .ppanel input[role=switch]:focus-visible { outline: 2px solid var(--acf-accent); outline-offset: 2px; }
@@ -1432,7 +1434,7 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .ppanel .mkform { margin-top: 8px; border-top: 1px solid var(--acf-line); }
 .ppanel .mkform .note { margin: 6px 0 0; text-align: left; }
 .ppanel :is(.iacts, .ieditor .isrchead, .mrow, .copybox, .icreate, .medit, .eband) button { height: 26px; padding: 0 10px; border: 1px solid var(--acf-line); border-radius: 6px; background: transparent; color: inherit; font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; }
-.ppanel :is(.iacts, .ieditor .isrchead, .mrow, .copybox, .icreate, .eband) button.solid { border-color: var(--acf-accent); background: var(--acf-accent); color: var(--acf-on-accent); }
+.ppanel :is(.iacts, .ieditor .isrchead, .mrow, .copybox, .icreate, .eband) button.solid { border-color: var(--acf-fill); background: var(--acf-fill); color: var(--acf-on-accent); }
 .ppanel :is(.iacts, .medit) button.ghost { border-color: transparent; color: var(--acf-muted); }
 .ppanel :is(.iacts, .medit) button.ghost:hover { color: var(--acf-err); }
 .ppanel :is(.iacts, .ieditor .isrchead, .mrow, .copybox, .icreate, .medit, .eband) button:disabled { opacity: .5; cursor: default; }
@@ -1522,7 +1524,7 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .spanel button { cursor: pointer; }
 .spanel button:hover:not(:disabled) { background: var(--acf-soft); }
 .spanel button:disabled, .spanel select:disabled { opacity: .5; cursor: default; }
-.spanel button.primary { background: var(--acf-accent); border-color: var(--acf-accent); color: var(--acf-on-accent); }
+.spanel button.primary { background: var(--acf-fill); border-color: var(--acf-fill); color: var(--acf-on-accent); }
 .spanel .grow { flex: 1; }
 .spanel .head, .spanel .foot { position: sticky; z-index: 3; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px; background: var(--acf-bg); }
 .spanel .head { top: 0; border-bottom: 1px solid var(--acf-line); }
@@ -1566,8 +1568,8 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .spanel .ln { position: relative; min-height: 20px; }
 .spanel .ln.can { cursor: pointer; }
 .spanel .ln.can:hover { background: var(--acf-soft); }
-.spanel .ln.can:hover::before { content: ''; position: absolute; left: 0; right: 0; top: -1px; height: 2px; background: var(--acf-accent); }
-.spanel .ln.can:hover::after { content: '이 줄부터 나누기'; position: absolute; right: 0; top: -10px; padding: 0 6px; border-radius: 4px; background: var(--acf-accent); color: var(--acf-on-accent); font: 11px/18px var(--acf-sans); }
+.spanel .ln.can:hover::before { content: ''; position: absolute; left: 0; right: 0; top: -1px; height: 2px; background: var(--acf-fill); }
+.spanel .ln.can:hover::after { content: '이 줄부터 나누기'; position: absolute; right: 0; top: -10px; padding: 0 6px; border-radius: 4px; background: var(--acf-fill); color: var(--acf-on-accent); font: 11px/18px var(--acf-sans); }
 .spanel .ins { position: relative; height: 16px; }
 .spanel .ins::before { content: ''; position: absolute; left: 0; right: 0; top: 50%; border-top: 1px solid var(--acf-line); }
 .spanel .ins.bare { height: 8px; }
@@ -1714,7 +1716,7 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 @media (hover: none) { .prpanel .act { opacity: 1; } }
 .prpanel .btn { flex-shrink: 0; height: 26px; padding: 0 12px; border: 1px solid var(--acf-line); border-radius: 6px; background: none; font-size: 12px; }
 .prpanel .btn:hover { background: var(--acf-soft); }
-.prpanel .btn.solid { border-color: var(--acf-accent); background: var(--acf-accent); color: var(--acf-on-accent); }
+.prpanel .btn.solid { border-color: var(--acf-fill); background: var(--acf-fill); color: var(--acf-on-accent); }
 .prpanel .btn.danger { color: var(--acf-err); }
 .prpanel input.val { width: 180px; height: 26px; padding: 0 8px; border: 1px solid var(--acf-line); border-radius: 6px; background: var(--acf-bg); color: inherit; font: inherit; font-size: 13px; }
 .prpanel input.val:disabled { opacity: .5; }
@@ -1938,7 +1940,7 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .pvd > header .x { margin-left: auto; }
 .acf .pvd > header .pvsave { display: flex; align-items: center; gap: 6px; margin-left: auto; min-width: 0; } .acf .pvd > header .pvsave button { margin: 0; padding: 4px 14px; font-size: 13px; line-height: 20px; flex: none; white-space: nowrap; } .acf .pvd > header .pvsave:empty { display: none; }
 .acf .pvd > header .pvsave .split { display: flex; flex: none; } .acf .pvd > header .pvsave .split button:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
-.acf .pvd > header .pvsave .split button.now { padding: 4px 12px; font-size: 15px; font-weight: 700; border-top-left-radius: 0; border-bottom-left-radius: 0; border-left-color: color-mix(in srgb, var(--acf-on-accent) 45%, var(--acf-accent)); }
+.acf .pvd > header .pvsave .split button.now { padding: 4px 12px; font-size: 15px; font-weight: 700; border-top-left-radius: 0; border-bottom-left-radius: 0; border-left-color: color-mix(in srgb, var(--acf-on-accent) 45%, var(--acf-fill)); }
  .acf .pvd > header .pvsave .pvhint { margin-right: 6px; font-size: 12px; color: var(--acf-muted); white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; } .acf .pvd > header .pvsave:not(:empty) + .x { margin-left: 4px; }
 .acf .pvd .tabs { display: flex; gap: 4px; flex: none; }
 .acf .pvd .tabs button { border: 0; background: none; color: var(--acf-muted); font: inherit; font-size: 13.5px; padding: 5px 10px; border-radius: 7px; cursor: pointer; white-space: nowrap; }
@@ -2066,7 +2068,7 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .pvb button.lnk:hover { color: var(--acf-fg); }
 .acf .pvd input.sw { appearance: none; flex: none; position: relative; width: 30px; height: 17px; margin: 0; border-radius: 9px; background: var(--acf-line); cursor: pointer; transition: background .15s; }
 .acf .pvd input.sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 13px; height: 13px; border-radius: 50%; background: var(--acf-fg); transition: left .15s; }
-.acf .pvd input.sw:checked { background: var(--acf-accent); }
+.acf .pvd input.sw:checked { background: var(--acf-fill); }
 .acf .pvd input.sw:checked::after { left: 15px; background: var(--acf-on-accent); }
 .acf .pvd input.sw:disabled { opacity: .5; cursor: default; }
 .acf .pvb .uown { display: flex; flex-direction: column; gap: 2px; }
