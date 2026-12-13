@@ -3,7 +3,8 @@
 // 화면 하나 = 세션 하나 (사용자 결정 2026-09-25/26): 세션 id 는 opts.sessionId(웹 주소 /s/<id>), 없으면 서버에 server.info 로 묻는다. 서버 하나는 메인 세션과 그 자손을 다룬다 (ticket slcode-web-session-url).
 // 세션 목록·새 세션은 이 화면에 없다 — 새 세션은 새 `slcode` 명령(또는 superlite 의 새 카드).
 // transport = { request(method, params), onEvent(fn), onStatus(fn) } (rpc.js 표면).
-import { fileLink, renderInline, renderMarkdown } from './markdown.js';
+import { fileLink, linkTarget, renderInline, renderMarkdown } from './markdown.js';
+import { extractLinks, linkLabel } from './links.js';
 import { setVisualRequest, splitVisuals, visualCard } from './visual.js';
 import { skillBodyHtml, skillLang, skillLangMenu, skillLangOf, skillLangTabs } from './skilldoc.js';
 import { DEFAULTS, applySettings, closeOnBackdrop, ctxLevel, glyph, h, settingsDialog } from './settings.js';
@@ -856,15 +857,41 @@ export function mountAgentFront(root, transport, opts = {}) {
     if (d && opts.translator) d._sum.append(translateButton({ text: sc.thinkBuf, body: d._t, translate: opts.translator.translate, keep: keepAt, before: () => { d.open = true; } }));
     sc.thinkEl = null; sc.thinkBuf = '';
   }
-  function endText(sc = main) { endThink(sc); if (sc.textEl) { sc.textEl.classList.remove('streaming'); sc.textEl.append(sc.textEl._acts = sc.acts = acts(iconBtn('copy', '복사', copyOf(sc.textBuf)), rawBtn(), ...quoteBtns(sc.textBuf))); } sc.textEl = null; sc.textBuf = ''; }
+  function endText(sc = main) { endThink(sc); if (sc.textEl) { sc.textEl.classList.remove('streaming'); sc.textEl.append(sc.textEl._acts = sc.acts = acts(iconBtn('copy', '복사', copyOf(sc.textBuf)), rawBtn(), ...quoteBtns(sc.textBuf))); placeLinks(sc.textEl); } sc.textEl = null; sc.textBuf = ''; }
   // 원문 보기 (ticket slcode-response-raw-toggle, 사용자 2026-11-10) — 어느 응답의 버튼이든 이 채팅(화면 하나 = 세션 하나)의 모든 응답을 함께 바꾼다.
   // 켜 둔 동안 새로 오는 응답도 원문으로 그린다. 글꼴은 그대로 두고 마크다운만 그리지 않는다. 다시 그리면(새로 고침·이어받기) 꺼진다
   let rawMode = false;
   const rawTitle = () => (rawMode ? '마크다운으로 보기' : '원문 보기');
+  // 링크 태그(web/links.js, ticket reply-link-buttons)는 글에서 빼고 맨 아래 단추 줄로 — 동작 단추 줄 바로 위. 원문 보기는 태그째 보이고 단추 줄이 없다.
+  // 스트리밍 중 델타마다 다시 그리므로 주소·이름이 같으면 단추 줄을 그대로 둔다(호버·펼친 메뉴가 끊기지 않게)
   function paintText(t, text) {
     t._text = text;
-    if (rawMode) { t._segs = null; t.replaceChildren(h('pre', { class: 'rawtext' }, text)); } else paintSegs(t, text);
+    const { text: body, links } = rawMode ? { text, links: [] } : extractLinks(text);
+    if (rawMode) { t._segs = null; t.replaceChildren(h('pre', { class: 'rawtext' }, text)); } else paintSegs(t, body);
+    const key = JSON.stringify(links);
+    if (t._links?.key !== key) { t._links?.remove(); t._links = links.length ? Object.assign(linkRow(links), { key }) : null; }
+    placeLinks(t);
+  }
+  function placeLinks(t) {
+    if (t._links) t.append(t._links);
     if (t._acts) t.append(t._acts);
+  }
+  // 옅은 테두리 칩, 아이콘만 강조색 (사용자 2026-12-13 — 시안 k·m 중 Gemini Neon 이 고른 m). 앞 LINKS_SHOWN 개는 바로, 나머지는 '+N' 메뉴(펼쳐도 답 높이가 늘지 않는다)
+  const LINKS_SHOWN = 3;
+  function linkItem({ href, label }, withPath) {
+    const l = linkTarget(href, info?.cwd ?? ready?.cwd), web = /^https?:/.test(href), name = label || linkLabel(href);
+    const kids = [icon(web ? 'globe' : 'file'), h('span', { class: 'n' }, name), withPath ? h('span', { class: 'p' }, web ? href.replace(/^https?:\/\//, '') : href) : null];
+    return l ? h('a', { class: 'lk', href: l.href, 'data-open': l.open, target: '_blank', rel: 'noopener' }, ...kids) : h('span', { class: 'lk bad', title: href }, ...kids);
+  }
+  function linkRow(links) {
+    const rest = links.length - LINKS_SHOWN, row = h('div', { class: 'links' }, ...links.slice(0, LINKS_SHOWN).map((x) => linkItem(x, false)));
+    if (rest <= 0) return row;
+    const menu = h('div', { class: 'menu' }, ...links.slice(LINKS_SHOWN).map((x) => linkItem(x, true)));
+    const more = h('details', { class: 'more' }, h('summary', {}, `+${rest}`, icon('chevron')), menu);
+    // 아래에 자리가 없으면(피드 맨 아래 답 — 입력창이 피드 위에 떠서 가린다) 위로 연다
+    more.ontoggle = () => { if (!more.open) return; more.classList.remove('up'); more.classList.toggle('up', menu.getBoundingClientRect().bottom > Math.min(feed.getBoundingClientRect().bottom, composer.isConnected ? composer.getBoundingClientRect().top : Infinity) - 8); };
+    row.append(more);
+    return row;
   }
   // 답 글을 조각(글·그림, visual.js splitVisuals)으로 그린다 (ticket slcode-inline-visuals). 스트리밍 중 델타마다 다시 그리므로 바뀐 조각만 갈아 끼운다 —
   // 앞의 그림(특히 html iframe)을 옮기거나 다시 만들면 처음부터 다시 그려진다. 글 조각은 감싸지 않고 노드를 그대로 둔다(.assistant > :first-child 등의 여백 규칙)
@@ -879,7 +906,7 @@ export function mountAgentFront(root, transport, opts = {}) {
       const tp = document.createElement('template');
       if (!s.kind) tp.innerHTML = renderMarkdown(s.md, cwd);
       const nodes = s.kind ? [visualCard(s)] : [...tp.content.childNodes];
-      const at = old.slice(i).flatMap((o) => o.nodes)[0] ?? (t._acts?.parentNode === t ? t._acts : null); // 빈 글 조각은 노드가 없다 — 뒤 조각의 첫 노드 앞에
+      const at = old.slice(i).flatMap((o) => o.nodes)[0] ?? [t._links, t._acts].find((n) => n?.parentNode === t) ?? null; // 빈 글 조각은 노드가 없다 — 뒤 조각의 첫 노드 앞에, 맨 끝 조각은 링크·동작 단추 줄 앞에
       for (const n of nodes) t.insertBefore(n, at);
       for (const n of old[i]?.nodes ?? []) n.remove();
       cur.push({ key, nodes });
@@ -1034,6 +1061,7 @@ export function mountAgentFront(root, transport, opts = {}) {
     stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
     flow: '<rect width="8" height="8" x="3" y="3" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect width="8" height="8" x="13" y="13" rx="2"/>', // lucide workflow
     chevron: '<path d="M6 9l6 6 6-6"/>',
+    link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>', // lucide link — 답 맨 아래의 링크 (ticket reply-link-buttons)
     passed: '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>', // lucide circle-check — flow 목록의 지난 스크립트 (ticket slcode-flow-status-line)
     failed: '<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/>', // lucide circle-x
     panel: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/>',
@@ -2946,6 +2974,8 @@ export function mountAgentFront(root, transport, opts = {}) {
     if (img) { e.preventDefault(); viewing = a; viewImg.src = img.src; viewImg.alt = img.alt; viewer.showModal(); return; }
     if (inCard) { e.preventDefault(); openLink(a); }
   });
+  // 링크 단추의 '+N' 메뉴는 밖을 누르거나 링크를 고르면 닫는다
+  el.addEventListener('click', (e) => { for (const d of el.querySelectorAll('.links details.more[open]')) if (!d.contains(e.target) || e.target.closest('a')) d.open = false; });
   // 링크 대상 팝오버 (ticket slcode-link-hover-target, 사용자 2026-11-09) — 0.3초 머물면 링크 위에 data-open(적힌 그대로 푼 절대 경로, URL 전체)를 줄바꿈해 다 보인다, 위에 자리가 없으면 아래.
   // 카드에는 주소가 없어 상태 표시줄에도 안 뜬다. 보기만 해서 마우스를 받지 않는다. 누르거나 스크롤하면(따라가기 포함) 닫는다
   const tip = h('div', { class: 'linktip', popover: 'manual' });

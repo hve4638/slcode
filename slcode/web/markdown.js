@@ -40,6 +40,12 @@ function target(raw) {
   if (!abs) p = resolve(p);
   return { href: fileUrls ? esc(`file?path=${encodeURIComponent(p)}${fileToken ? `&token=${encodeURIComponent(fileToken)}` : ''}`) : '', open: esc(p) };
 }
+/** 꾸밈 없는 주소 하나 → { href, open } (이스케이프하지 않은), 그릴 수 없으면 null — 화면이 직접 그리는 링크(답 맨 아래의 링크 단추, web/links.js). 본문 링크와 같은 규칙 */
+export function linkTarget(u, base = '') {
+  cwd = base;
+  const t = target(esc(u));
+  return t && { href: unesc(t.href), open: unesc(t.open) };
+}
 const IMG = new RegExp(String.raw`!\[([^\]]*)\]\(${URL_RE}\)`, 'g');
 const LINK = new RegExp(String.raw`\[([^\]]+)\]\(${URL_RE}\)`, 'g');
 
