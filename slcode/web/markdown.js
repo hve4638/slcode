@@ -2,6 +2,7 @@
 // 지원: 제목, 코드 펜스, 인라인 코드, 굵게·기울임, 목록(-, *, 1. 중첩·항목 안 블록 포함), 인용, 링크, 이미지, 표, 단락.
 // 링크·이미지는 웹 주소와 로컬 파일 절대 경로 — 에이전트에게 알리는 문구는 src/prompt.ts (ticket slcode-append-system-prompt). 형식을 바꾸면 같이 바꾼다.
 // 상대 경로(./ ../ 맨 이름)와 <…> 로 감싼 주소도 받는다 — 고정 지시 없는 세션이 쓴다. 상대 경로는 세션 cwd 기준 절대 경로로 풀고, cwd 를 모르면 원문 (ticket slcode-markdown-relative-links).
+// [글](주소) 로 감싸지 않은 웹 주소·host:port·파일 경로도 꼴만 보고 링크로 그린다 (실존은 보지 않는다, ticket auto-link-paths). 인라인 코드는 내용 전체가 주소·경로 하나일 때만 코드 모양 그대로 링크, 코드 펜스는 원문.
 
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const unesc = (s) => s.replace(/&(amp|lt|gt|quot);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"' }[e]));
@@ -42,16 +43,51 @@ function target(raw) {
 const IMG = new RegExp(String.raw`!\[([^\]]*)\]\(${URL_RE}\)`, 'g');
 const LINK = new RegExp(String.raw`\[([^\]]+)\]\(${URL_RE}\)`, 'g');
 
+// 자동 링크 — 이스케이프된 글에서 찾는다(& 는 &amp; 로만 받아 &quot; &lt; 에서 끊긴다). 한글·공백에서 끝나 붙은 조사가 들지 않는다.
+// 경로: 절대(/a/b — 조각 둘 이상이라 /side 같은 명령은 빼고, C:\a), ./ ../, 맨 상대 경로는 마지막 조각에 확장자가 있을 때만(a/b.ts — and/or, 브랜치 이름은 빼고). 꼬리 :12 :12:5 #L12
+const URLCH = String.raw`(?:&amp;|[\w\-.~:/?#\[\]@!$'()*+,;=%])`;
+const PCH = String.raw`[\w.@%+~=,-]`;
+const SUFFIX = String.raw`(?::\d+(?::\d+)?|#L\d+(?:-L?\d+)?)?`;
+const AUTO_SRC = [
+  String.raw`(?<!\w)https?://${URLCH}+`,
+  String.raw`(?<![\w.:/@-])(?:localhost|(?:\d{1,3}\.){3}\d{1,3}):\d{1,5}(?!\d|\.\d)(?:/${URLCH}*)?`,
+  String.raw`(?:(?<![\w/.:~\\-])/(?:${PCH}+/)+${PCH}*|(?<!\w)[A-Za-z]:[\\/](?:${PCH}+[\\/])*${PCH}+|(?<![\w/.~-])\.\.?/(?:${PCH}+/)*${PCH}+|(?<![\w/.~@:-])\.?[\w-]+/(?:${PCH}+/)*${PCH}*\.[A-Za-z]\w*)${SUFFIX}`,
+].join('|');
+// 이미 그린 <a>…</a> 는 건너뛴다. <…> 로 감싼 웹 주소는 꺾쇠를 뗀다
+const AUTO = new RegExp(String.raw`(<a [^>]*>[\s\S]*?</a>)|&lt;(https?://${URLCH}+)&gt;|(${AUTO_SRC})`, 'g');
+const WHOLE = new RegExp(`^(?:${AUTO_SRC})$`);
+const autoLink = (u, body) => { const t = target(/^(localhost|[\d.]+):\d/.test(u) ? `http://${u}` : u); return t ? `<a href="${t.href}" data-open="${t.open}" target="_blank" rel="noopener">${body}</a>` : null; };
+// 끝의 문장 부호와 짝 없는 닫는 괄호는 링크 밖으로
+function trimTail(u) {
+  for (;;) {
+    if (/[.,;:!?'*]$/.test(u)) { u = u.slice(0, -1); continue; }
+    const c = u.at(-1), o = { ')': '(', ']': '[' }[c];
+    if (o && u.split(c).length > u.split(o).length) { u = u.slice(0, -1); continue; }
+    return u;
+  }
+}
+const autoLinks = (s) => s.replace(AUTO, (m, a, angled, raw) => {
+  if (a) return a;
+  if (angled) return autoLink(angled, angled) ?? m;
+  const u = trimTail(raw);
+  const l = u && autoLink(u, u);
+  return l ? l + raw.slice(u.length) : m;
+});
+
 function inline(s) {
   let out = '';
   const parts = s.split(/(`[^`]*`)/);
   for (const part of parts) {
-    if (part.startsWith('`') && part.endsWith('`') && part.length >= 2) { out += `<code>${esc(part.slice(1, -1))}</code>`; continue; }
-    out += esc(part)
+    if (part.startsWith('`') && part.endsWith('`') && part.length >= 2) {
+      const c = `<code>${esc(part.slice(1, -1))}</code>`, e = esc(part.slice(1, -1));
+      out += (WHOLE.test(e) && autoLink(e, c)) || c;
+      continue;
+    }
+    out += autoLinks(esc(part)
       .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
       .replace(/(^|[^*\w])\*([^*\n]+)\*/g, '$1<em>$2</em>')
       .replace(IMG, (m, alt, a, b) => { const t = target(a ?? b); if (!t) return m; return `<a class="img" href="${t.href}" data-open="${t.open}" target="_blank" rel="noopener"><img${t.href ? ` src="${t.href}"` : ''} alt="${alt}"></a>`; })
-      .replace(LINK, (m, s, a, b) => { const t = target(a ?? b); if (!t) return m; return `<a href="${t.href}" data-open="${t.open}" target="_blank" rel="noopener">${s}</a>`; });
+      .replace(LINK, (m, s, a, b) => { const t = target(a ?? b); if (!t) return m; return `<a href="${t.href}" data-open="${t.open}" target="_blank" rel="noopener">${s}</a>`; }));
   }
   return out;
 }
@@ -96,6 +132,12 @@ function list(lines, i, html) {
 export function renderMarkdown(src, base = '') {
   cwd = base;
   return blocks(src.split('\n'));
+}
+
+/** 한 줄 글(질문 카드의 질문·선택지) — 블록 없이 인라인 꾸밈과 링크만 */
+export function renderInline(src, base = '') {
+  cwd = base;
+  return inline(src).replace(/\n/g, '<br>');
 }
 
 function blocks(lines) {

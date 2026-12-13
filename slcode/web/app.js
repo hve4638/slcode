@@ -3,7 +3,7 @@
 // 화면 하나 = 세션 하나 (사용자 결정 2026-09-25/26): 세션 id 는 opts.sessionId(웹 주소 /s/<id>), 없으면 서버에 server.info 로 묻는다. 서버 하나는 메인 세션과 그 자손을 다룬다 (ticket slcode-web-session-url).
 // 세션 목록·새 세션은 이 화면에 없다 — 새 세션은 새 `slcode` 명령(또는 superlite 의 새 카드).
 // transport = { request(method, params), onEvent(fn), onStatus(fn) } (rpc.js 표면).
-import { fileLink, renderMarkdown } from './markdown.js';
+import { fileLink, renderInline, renderMarkdown } from './markdown.js';
 import { setVisualRequest, splitVisuals, visualCard } from './visual.js';
 import { skillBodyHtml, skillLang, skillLangMenu, skillLangOf, skillLangTabs } from './skilldoc.js';
 import { DEFAULTS, applySettings, closeOnBackdrop, ctxLevel, glyph, h, settingsDialog } from './settings.js';
@@ -1919,6 +1919,8 @@ export function mountAgentFront(root, transport, opts = {}) {
       if (!ro && document.activeElement !== card && !panel.contains(document.activeElement)) card.focus({ preventScroll: true });
     }
     const mark = (qi) => items.forEach((el, i) => el.classList.toggle('cur', i === state[qi].cur));
+    // 질문·선택지 글 — 감싸지 않은 주소·경로도 답변처럼 링크로 (ticket auto-link-paths)
+    const md = (tag, attrs, text) => { const e = h(tag, attrs); e.innerHTML = renderInline(text, info?.cwd ?? ready?.cwd ?? ''); return e; };
     function questionPane(qi) {
       const q = qs[qi], st = state[qi];
       const name = `q${req.requestId}-${qi}`;
@@ -1928,7 +1930,7 @@ export function mountAgentFront(root, transport, opts = {}) {
           if (q.multiSelect) { if (inp.checked) st.picked.add(o.label); else st.picked.delete(o.label); }
           else { st.picked = new Set([o.label]); st.otherSet = false; if (!multi) return send(); show(qi + 1); }
         };
-        return h('label', {}, inp, h('span', { class: 'n' }, `${oi + 1}.`), h('span', {}, h('div', {}, o.label), o.description ? h('div', { class: 'd' }, o.description) : null));
+        return h('label', {}, inp, h('span', { class: 'n' }, `${oi + 1}.`), h('span', {}, md('div', {}, o.label), o.description ? md('div', { class: 'd' }, o.description) : null));
       });
       const other = h('input', { type: 'text', placeholder: '직접 입력', value: st.other, disabled: ro ? '' : null });
       other.oninput = () => { st.other = other.value; };
@@ -1940,7 +1942,7 @@ export function mountAgentFront(root, transport, opts = {}) {
       other.onfocus = () => { st.cur = opts.length; mark(qi); };
       const talk = h('div', { class: 'talk', onclick: chat }, 'Chat about this');
       items = [...opts, other, talk]; mark(qi);
-      const pane = h('div', { class: 'q' }, h('div', { class: 'qt' }, q.question), ...opts, other, h('div', { class: 'sep' }), talk);
+      const pane = h('div', { class: 'q' }, md('div', { class: 'qt' }, q.question), ...opts, other, h('div', { class: 'sep' }), talk);
       if (!multi && q.multiSelect) pane.append(h('div', { class: 'btns' }, h('button', { class: 'primary', onclick: () => { if (answerOf(0).length) send(); } }, '답변')));
       else if (!multi) pane.append(h('div', { class: 'btns' }, h('button', { class: 'primary', onclick: () => { if (other.value.trim()) send(); } }, '답변')));
       else if (q.multiSelect) pane.append(h('div', { class: 'btns' }, h('button', { onclick: () => show(qi + 1) }, '다음')));

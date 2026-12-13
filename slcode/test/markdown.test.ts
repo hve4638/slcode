@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 // @ts-ignore — 빌드 없는 웹 ES 모듈 (tsc 검사 밖)
-import { renderMarkdown, setFileToken } from '../web/markdown.js';
+import { renderInline, renderMarkdown, setFileToken } from '../web/markdown.js';
 
 test('markdown: 이미지·링크 — 웹 주소는 그대로, 로컬 절대 경로는 file?path= 로 (토큰이 있으면 붙인다); data-open 은 superlite 카드가 open 동사에 넘길 대상', () => {
   setFileToken('');
@@ -54,4 +54,32 @@ test('markdown: 목록 중첩 — 표지보다 깊게 들여쓴 줄은 그 항�
   assert.equal(renderMarkdown('1. a\n\n2. b\n\n3. c'), '<ol><li>a</li><li>b</li><li>c</li></ol>', '빈 줄로 띄운 항목');
   assert.equal(renderMarkdown('1. a\n- x\n2. b'), '<ol><li>a</li></ol><ul><li>x</li></ul><ol start="2"><li>b</li></ol>', '꼴이 바뀌면 목록이 끊기고, 번호는 원문대로');
   assert.equal(renderMarkdown('- a\n- b\n\ntext'), '<ul><li>a</li><li>b</li></ul><p>text</p>', '들여쓰지 않은 문단은 목록 밖');
+});
+
+test('markdown: 감싸지 않은 웹 주소·host:port·파일 경로도 링크 — 끝의 문장 부호·조사·짝 없는 괄호는 밖으로, 이미 링크인 것과 코드 펜스는 그대로 (ticket auto-link-paths)', () => {
+  setFileToken('');
+  const a = (open: string, text = open, href = open) => `<a href="${href}" data-open="${open}" target="_blank" rel="noopener">${text}</a>`;
+  const f = (p: string, text = p) => a(p, text, `file?path=${encodeURIComponent(p)}`);
+  assert.equal(renderMarkdown('브라우저에서 http://127.0.0.1:8742/?ws&proto 를 새로 고치면'), `<p>브라우저에서 ${a('http://127.0.0.1:8742/?ws&amp;proto')} 를 새로 고치면</p>`, '보고된 꼴');
+  assert.equal(renderMarkdown('데모: http://127.0.0.1:8724/?pv=A'), `<p>데모: ${a('http://127.0.0.1:8724/?pv=A')}</p>`);
+  assert.equal(renderMarkdown('https://e.com/a를 보세요. (https://e.com/b) https://e.com/c.'), `<p>${a('https://e.com/a')}를 보세요. (${a('https://e.com/b')}) ${a('https://e.com/c')}.</p>`, '붙은 조사, 괄호, 마침표');
+  assert.equal(renderMarkdown('see https://en.wikipedia.org/wiki/A_(b), ok'), `<p>see ${a('https://en.wikipedia.org/wiki/A_(b)')}, ok</p>`, '짝 맞는 괄호는 주소에 남긴다');
+  assert.equal(renderMarkdown('"https://e.com/q" <https://e.com/r>'), `<p>&quot;${a('https://e.com/q')}&quot; ${a('https://e.com/r')}</p>`, '따옴표에서 끊기고 꺾쇠는 뗀다');
+  assert.equal(renderMarkdown('서버는 localhost:8797 과 127.0.0.1:8797/x.'), `<p>서버는 ${a('http://localhost:8797', 'localhost:8797')} 과 ${a('http://127.0.0.1:8797/x', '127.0.0.1:8797/x')}.</p>`, 'host:port 는 http:// 로');
+  assert.equal(renderMarkdown('파일 /w/src/a.ts:12, /w/b.md#L3 와 /w/c.txt를 고쳤다.'), `<p>파일 ${f('/w/src/a.ts:12')}, ${f('/w/b.md#L3')} 와 ${f('/w/c.txt')}를 고쳤다.</p>`, 'file:line, #L, 붙은 조사');
+  assert.equal(renderMarkdown('(/w/a.ts) C:\\w\\a.ts'), `<p>(${f('/w/a.ts')}) ${f('C:\\w\\a.ts')}</p>`, '괄호 안, Windows 경로');
+  assert.equal(renderMarkdown('/side 를 치고 and/or 1/2 TCP/IP feat/auto-link'), '<p>/side 를 치고 and/or 1/2 TCP/IP feat/auto-link</p>', '조각 하나뿐인 명령, 단어 사이 / 는 원문');
+  assert.equal(renderMarkdown('see web/app.js:3 and ./x/y', '/w'), `<p>see ${f('/w/web/app.js:3', 'web/app.js:3')} and ${f('/w/x/y', './x/y')}</p>`, '상대 경로는 cwd 기준');
+  assert.equal(renderMarkdown('see web/app.js and ./x/y'), '<p>see web/app.js and ./x/y</p>', 'cwd 를 모르면 상대 경로는 원문');
+  assert.equal(renderMarkdown('[doc](https://e.com/d) [https://e.com/x](https://e.com/y) [/w/a](/w/a)'),
+    `<p>${a('https://e.com/d', 'doc')} ${a('https://e.com/y', 'https://e.com/x')} ${f('/w/a')}</p>`, '이미 링크인 것은 겹쳐 감싸지 않는다');
+  assert.equal(renderMarkdown('**https://e.com/s** *http://e.com/t*'), `<p><strong>${a('https://e.com/s')}</strong> <em>${a('http://e.com/t')}</em></p>`);
+  assert.equal(renderMarkdown('```\ncat /w/a.txt http://e.com\n```'), '<pre><code>cat /w/a.txt http://e.com</code></pre>', '코드 펜스는 원문');
+  assert.equal(renderMarkdown('`/w/a.ts:12` `http://127.0.0.1:8797` `cat /w/a.txt` `/side`'),
+    `<p>${f('/w/a.ts:12', '<code>/w/a.ts:12</code>')} ${a('http://127.0.0.1:8797', '<code>http://127.0.0.1:8797</code>')} <code>cat /w/a.txt</code> <code>/side</code></p>`, '인라인 코드는 내용 전체가 주소·경로 하나일 때만, 코드 모양 그대로 (사용자 2026-12-13)');
+  assert.equal(renderMarkdown('- http://e.com/a\n\n| a |\n|---|\n| /w/b.c |'), `<ul><li>${a('http://e.com/a')}</li></ul><table><thead><tr><th>a</th></tr></thead><tbody><tr><td>${f('/w/b.c')}</td></tr></tbody></table>`, '목록·표 안');
+});
+
+test('markdown: renderInline — 질문 카드의 한 줄 글도 같은 링크 규칙 (ticket auto-link-paths)', () => {
+  assert.equal(renderInline('데모: http://127.0.0.1:8724/?pv=A\n**b**'), '데모: <a href="http://127.0.0.1:8724/?pv=A" data-open="http://127.0.0.1:8724/?pv=A" target="_blank" rel="noopener">http://127.0.0.1:8724/?pv=A</a><br><strong>b</strong>');
 });
