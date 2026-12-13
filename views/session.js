@@ -14,6 +14,7 @@
 
 const VIEW = 'session';
 const SVC = 'session';
+const SIDE = 'side'; // 카드 안 사이드챗 칸의 짝 세션에 붙는 서비스 (ticket card-side-pane)
 const DEFAULT_NAME = 'SLCode'; // 이름 없는 세션의 카드 제목 (slcode 웹의 기본 이름과 같다)
 const PICK_NAME = 'Resume'; // 고르기 전 resume 카드의 제목
 const START_NAME = 'Start'; // 시작 화면 카드의 제목
@@ -189,7 +190,7 @@ export function mount(el, ctx) {
     // 곧바로 열린다. 팀원의 상태·승인이 바뀔 때도 오므로 처음 보는 팀원이 있을 때만 (ticket teammate-card-adopt-trigger)
     if (event === 'session.children') { if (p.id === c.id && p.children.some((k) => !c.kids.has(k.id))) { for (const k of p.children) c.kids.add(k.id); countLive(); } return; }
     if (event === 'session.closed') {
-      c.state = 'exited'; dot(); countLive();
+      c.state = 'exited'; dot(); countLive(); sideStop();
       // 일부러 끝났다(ENDED — land 한 팀원의 slcode close, 리더가 닫은 팀원, 답하고 닫힌 서브에이전트) — "연결 끊김" 으로 남기지 않고 닫기 요청([D], 사용자가 확인한다).
       // 벤더가 죽은 것은 남겨 본다. 카드에서 닫는 길(closing)은 그쪽이 이미 건다 (ticket slcode-builtin-orchestrate, 사용자 2026-12-01)
       if (ENDED.has(p?.reason) && !c.closing && ctx.tabId) void ctx.verbs.run('card.close', [ctx.tabId]).catch(() => {});
@@ -345,7 +346,7 @@ export function mount(el, ctx) {
       const root = document.createElement('div');
       root.style.cssText = 'flex:1;min-height:0';
       wrap.appendChild(root);
-      mountCard(root, openPort(), ui, { host: flatHost, reload: () => location.reload(), translator: tr, nonce: flat.nonce }); // serve 가 바뀌었다 — 새 문서가 새 화면 파일을 받는다
+      mountCard(root, openPort(), ui, { host: flatHost, reload: () => location.reload(), translator: tr, nonce: flat.nonce, side: sidePort, card: c.key }); // reload: serve 가 바뀌었다 — 새 문서가 새 화면 파일을 받는다
       if (c.conn) c.port.postMessage({ status: { connected: true } });
       // 머리줄 높이를 superlite 에 알려 카드 알림·떠 있는 창이 그 아래에 뜨게 한다 (ticket slcode-card-top-inset). 0.21.0 이하 superlite 에는 setTopInset 이 없다
       const hdr = root.querySelector('.acf > .hdr');
@@ -534,7 +535,7 @@ export function mount(el, ctx) {
     const gen = c.portSeq;
     ch.port1.onmessage = (e) => {
       const m = e.data;
-      if (m?.ui && typeof m.ui.key === 'string') { void uiSet(m.ui.key, m.ui.value); return; }
+      if (m?.ui && typeof m.ui.key === 'string') { uiSet(m.ui.key, m.ui.value); return; }
       if (!m || m.id === undefined || typeof m.method !== 'string') return;
       if (!c.conn) { ch.port1.postMessage({ id: m.id, error: { code: 'closed', message: 'not connected' } }); return; }
       const id = `${WIN}.p${gen}.${m.id}`;
@@ -551,11 +552,15 @@ export function mount(el, ctx) {
     f.contentWindow.postMessage({ type: 'slcode.port', files: c.web.files, ui }, '*', [port]);
     if (c.conn && c.web) c.port.postMessage({ status: { connected: true } });
   }
-  /** 화면 상태 한 칸 — storage 'ui' 를 다시 읽어 고친다 (같은 머신의 다른 카드가 다른 칸을 바꿨을 수 있다) */
-  async function uiSet(k, v) {
-    const ui = (await ctx.storage.get('ui').catch(() => null)) ?? {};
-    ui[k] = String(v);
-    await ctx.storage.set('ui', ui).catch(() => {});
+  /** 화면 상태 한 칸 — storage 'ui' 를 다시 읽어 고친다 (같은 머신의 다른 카드가 다른 칸을 바꿨을 수 있다). 한 칸씩 차례로 — 사이드챗은 두 칸을 잇달아 바꿔,
+   *  함께 읽고 쓰면 앞 칸이 사라졌다 (ticket card-side-pane) */
+  let uiSaving = Promise.resolve();
+  function uiSet(k, v) {
+    uiSaving = uiSaving.then(async () => {
+      const ui = (await ctx.storage.get('ui').catch(() => null)) ?? {};
+      ui[k] = String(v);
+      await ctx.storage.set('ui', ui).catch(() => {});
+    });
   }
   function portStatus(connected) {
     if (!c.port) return;
@@ -567,6 +572,100 @@ export function mount(el, ctx) {
     if (!c.web) return;
     c.port?.close(); c.port = null;
     render();
+  }
+
+  // ---- 사이드챗 칸 (ticket card-side-pane, 사용자 2026-12-14) — 카드 화면(card.js)의 dual.js 가 이 카드 안 옆 칸에 짝 세션을 그린다. 이 카드의 서비스(SVC)는
+  // 카드 세션의 소켓에만 중계하므로 짝에는 카드 단위 서비스(SIDE, `resume <짝> --stdio`)를 하나 더 띄워 붙는다. 짝 core 는 메인 칸의 serve.pair 가 띄워 메인 serve 가
+  // 소유하고 SIDE 는 보기만 하는 중계다 (꺼져 있던 짝이면 resume 이 띄워 SIDE 가 소유한다 — 카드를 지우면 함께 끝난다). 칸은 하나라 다른 짝을 붙이면 SIDE 를 멈추고 다시 띄운다.
+  // 카드 제목·동그라미·알림은 메인 세션만 따른다 — 짝의 프레임은 칸에 넘기기만 한다. 짝이 꺼지면 되살리지 않는다(칸은 화면이 닫는다)
+  const side = { id: null, conn: null, port: null, fwd: new Map(), gen: 0, unsub: null, starting: null, hello: null, pending: new Map(), nextId: 1 };
+  const sideSend = (id, method, params) => ctx.services.send(SIDE, { id, method, params }, { owner });
+  function onSideMessage(m) {
+    if (!m || typeof m !== 'object' || typeof m.fatal === 'string') return;
+    if ('url' in m && 'sock' in m) { side.hello = m.id ?? null; return; }
+    if (m.id !== undefined && side.pending.has(m.id)) { const p = side.pending.get(m.id); side.pending.delete(m.id); m.error ? p.reject(new Error(m.error.message ?? 'error')) : p.resolve(m.result); return; }
+    if (m.event) { side.port?.postMessage(m); return; }
+    if (m.id !== undefined && side.fwd.has(m.id)) { const id = side.fwd.get(m.id); side.fwd.delete(m.id); side.port?.postMessage({ ...m, id }); }
+  }
+  function sideAsk(method, params) {
+    const id = `${WIN}.s${side.nextId++}`;
+    return new Promise((resolve, reject) => { side.pending.set(id, { resolve, reject }); sideSend(id, method, params).catch((e) => { side.pending.delete(id); reject(e); }); });
+  }
+  /** 화면이 짝 id 의 칸을 만든다 — 그 칸의 포트. 옛 칸의 포트는 닫는다 */
+  function sidePort(id) {
+    side.port?.close();
+    const ch = new MessageChannel(), gen = ++side.gen;
+    side.port = ch.port1; side.fwd = new Map();
+    ch.port1.onmessage = (e) => {
+      const m = e.data;
+      if (!m || m.id === undefined || typeof m.method !== 'string') return;
+      if (!side.conn) { ch.port1.postMessage({ id: m.id, error: { code: 'closed', message: 'not connected' } }); return; }
+      const fid = `${WIN}.q${gen}.${m.id}`;
+      side.fwd.set(fid, m.id);
+      sideSend(fid, m.method, m.params).catch((err) => { side.fwd.delete(fid); ch.port1.postMessage({ id: m.id, error: { code: 'closed', message: String(err?.message ?? err) } }); });
+    };
+    const same = side.id === id && side.conn;
+    side.id = id;
+    if (same) ch.port1.postMessage({ status: { connected: true } }); else void sideConnect();
+    return ch.port2;
+  }
+  function sideStatus(connected) {
+    if (!side.port) return;
+    if (!connected) { for (const id of side.fwd.values()) side.port.postMessage({ id, error: { code: 'closed', message: 'connection closed' } }); side.fwd.clear(); }
+    side.port.postMessage({ status: { connected } });
+  }
+  /** side.id 에 붙는다. 떠 있던 SIDE 가 다른 짝을 중계하면(짝 칸의 /new, 다른 창에서 바꾼 짝) 멈추고 다시 띄운다 */
+  function sideConnect() {
+    if (side.starting) return side.starting;
+    side.starting = (async () => {
+      try {
+        side.unsub ??= ctx.services.onMessage(SIDE, onSideMessage, { owner });
+        const old = side.conn; side.conn = null;
+        await old?.close().catch(() => {});
+        for (let tries = 0; side.id && tries < 2; tries++) {
+          const id = side.id;
+          side.hello = null;
+          const conn = await ctx.services.open(SIDE, { owner, command: await host('command', { id }) });
+          const now = side.hello ?? (await sideAsk('server.info', {})).session;
+          if (now === id && side.id === id) { sideAttached(conn, id); return; }
+          await conn.close().catch(() => {});
+          await ctx.services.stop(SIDE, { owner }).catch(() => {});
+        }
+        sideStatus(false);
+      } catch (e) {
+        sideStatus(false);
+        if (e?.code === BACKEND_DISCONNECTED) setTimeout(() => void sideRetry(side.id), 1000);
+      } finally { side.starting = null; }
+    })();
+    return side.starting;
+  }
+  function sideAttached(conn, id) {
+    side.conn = conn;
+    conn.onClose((reason) => {
+      if (side.conn !== conn) return;
+      side.conn = null; sideStatus(false);
+      if (reason !== null) setTimeout(() => void sideRetry(id), 1000); // reason null — 이 카드가 닫았다
+    });
+    sideStatus(true);
+  }
+  /** 끊긴 칸 다시 붙기 — 짝이 꺼졌으면(lastExit) 되살리지 않는다 */
+  async function sideRetry(id) {
+    if (!id || side.id !== id || side.conn || side.starting) return;
+    if (await host('lastExit', id).catch(() => null)) return;
+    if (side.id === id) void sideConnect();
+  }
+  /** 이 화면이 내려간다 — 연결만 거둔다 (SIDE 는 다시 읽은 화면이 다시 붙는다) */
+  function sideDetach() {
+    side.unsub?.(); side.unsub = null;
+    const conn = side.conn; side.conn = null; side.id = null;
+    void conn?.close().catch(() => {});
+    side.port?.close(); side.port = null;
+  }
+  /** 카드 세션이 닫혔다 — 짝 칸도 내린다. 짝이 SIDE 의 것이면 함께 끝난다 */
+  function sideStop() {
+    if (!side.id && !side.conn) return;
+    sideDetach();
+    void ctx.services.stop(SIDE, { owner }).catch(() => {});
   }
 
   // ---- serve 교체 (ticket slcode-core-serve-split 2단계, 사용자 확정 2026-10-14·2026-10-19) — 화면의 [업데이트]·[restart required] 가 부른다.
@@ -610,7 +709,7 @@ export function mount(el, ctx) {
         request('session.close', { id: c.id }).catch((e) => ctx.notify(`slcode: ${e.message}`, { color: 'red' }));
         return;
       case 'closing': if (m.id === c.id) c.closing = !!m.on; return;
-      case 'closed': if (m.id === c.id) { c.state = 'exited'; c.url = null; c.web = null; dot(); render(); } return;
+      case 'closed': if (m.id === c.id) { c.state = 'exited'; c.url = null; c.web = null; dot(); sideStop(); render(); } return;
       case 'handoffFailed': if (m.key === c.key && c.handoff) handoffFailed(m.reason); return;
       case 'seen': if (m.key === c.key) { if (c.attached) seenNow(); else c.seen = true; } return; // 아직 붙기 전(숨긴 deck 을 다시 연 카드)이면 붙은 뒤에
     }
@@ -662,7 +761,7 @@ export function mount(el, ctx) {
     dispatch(d, (o) => e.source.postMessage(o, '*'));
   };
   window.addEventListener('message', onFrame);
-  cleanup = () => { window.removeEventListener('message', onFrame); clearTimeout(c.handoff); c.io?.disconnect(); clearInterval(alive); detach(); };
+  cleanup = () => { window.removeEventListener('message', onFrame); clearTimeout(c.handoff); c.io?.disconnect(); clearInterval(alive); detach(); sideDetach(); };
 
   render(); applyTitle(); dot();
   if (!c.pick && !c.start) void reattach();

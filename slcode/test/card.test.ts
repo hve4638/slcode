@@ -38,7 +38,7 @@ test('카드 플러그인 문서는 CSP script-src blob: 를 건다 — 주입 �
   const src = fs.readFileSync(path.resolve(import.meta.dirname, '..', '..', 'views', 'session.js'), 'utf8');
   assert.match(src, /csp\.content = `script-src blob: 'nonce-\$\{flat\.nonce\}'`/);
   assert.match(src, /flat\.nonce \?\?= \[\.\.\.crypto\.getRandomValues\(new Uint8Array\(16\)\)\]/, '추측할 수 없는 값');
-  assert.match(src, /mountCard\(root, openPort\(\), ui, \{.*nonce: flat\.nonce \}\)/, '화면 코드에만 건넨다');
+  assert.match(src, /mountCard\(root, openPort\(\), ui, \{[^}]*nonce: flat\.nonce[,}]/, '화면 코드에만 건넨다');
 });
 
 test('file.get: 절대 경로만, 줄 번호 꼬리는 없으면 떼고, 본문은 base64', () => {

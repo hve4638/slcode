@@ -20,6 +20,9 @@ import { translateButton } from './translate.js';
 import { providersPanel } from './providers.js';
 import { failLabel, toolArg, toolIcon, toolLabel, toolName, toolView } from './tools.js';
 
+// 플러그인에 묻는 요청 번호 — 문서에 하나. 카드 안 사이드챗 칸은 두 화면이 같은 창의 message 로 답을 받는다 (ticket card-side-pane)
+let hostSeq = 0;
+
 export const STATE_LABEL = { starting: '시작 중', idle: '대기', running: '실행 중', requires_action: '응답 필요', exited: '종료', disconnected: '연결 끊김' };
 const fmtTok = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(n % 1e6 ? 1 : 0)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
 
@@ -63,7 +66,6 @@ export function mountAgentFront(root, transport, opts = {}) {
   // 카드는 플러그인이 확인하고 새 카드로 옮긴다 (serve 의 stdio 로 보내면 그 카드를 띄운 모든 브라우저의 플러그인이 받는다)
   const page = document.documentElement.dataset; // serve 가 넣는다: version·build·kind
   const viaHost = page.kind === 'superlite';
-  let hostSeq = 0;
   const hostWait = new Map();
   // 카드 화면이 플러그인에 보내는 길. 1단 카드는 같은 문서의 플러그인 함수(opts.host)이고 답은 같은 창의 message 로 온다. 옛 플러그인의 iframe 카드는 parent 와 주고받는다 (ticket slcode-card-iframe-flatten)
   const hostPost = opts.host ?? ((m) => window.parent.postMessage(m, '*'));
@@ -414,11 +416,11 @@ export function mountAgentFront(root, transport, opts = {}) {
   const DUAL_CMD = { name: 'side', description: '옆에 사이드챗을 엽니다 (이미 있으면 이어서 엽니다)' };
   // 짝 칸의 /exit (사용자 2026-12-06) — 사이드챗을 닫고 세션은 남긴다(메인 머리의 '사이드챗 열기' 로 다시 연다). 짝 칸에는 닫기 단추가 없다
   const EXIT_CMD = { name: 'exit', description: '사이드챗을 닫습니다 (세션은 남깁니다)' };
-  // 짝 칸의 /new (ticket dualchat-any-vendor, 사용자 2026-12-13) — 막힌 짝을 빈 새 채팅으로 갈아 끼운다. 이 짝 세션은 지우지 않고 가족 메뉴에 남는다. 카드도 쓴다(새 짝을 옆 카드로)
+  // 짝 칸의 /new (ticket dualchat-any-vendor, 사용자 2026-12-13) — 막힌 짝을 빈 새 채팅으로 갈아 끼운다. 이 짝 세션은 지우지 않고 가족 메뉴에 남는다
   const NEW_CMD = { name: 'new', description: '현재 채팅은 남기고 새 사이드챗으로 바꿉니다' };
   // Antigravity 는 /fork 가 없고(복제 미지원), agy 자체 명령에 agy 꼬리표를 단다 — 쳐서 보내면 agy 가 처리한다 (ticket slcode-antigravity-vendor, 사용자 2026-11-29 C안)
   async function loadCommands() {
-    const agy = (info?.vendor ?? ready?.vendor) === 'antigravity', own = [...(agy ? [] : [FORK_CMD]), ...(info?.parent?.kind !== 'pair' ? [DUAL_CMD] : [NEW_CMD, ...(opts.dual ? [EXIT_CMD] : [])])];
+    const agy = (info?.vendor ?? ready?.vendor) === 'antigravity', own = [...(agy ? [] : [FORK_CMD]), ...(info?.parent?.kind !== 'pair' ? [DUAL_CMD] : [NEW_CMD, EXIT_CMD])];
     try { commands = [...own, ...(await rpc('session.commands', { id: current })).filter((c) => !own.some((o) => o.name === c.name)).map((c) => (agy && c.kind !== 'command' ? { ...c, tag: 'agy' } : c))]; } catch { commands = own; }
     paintSlashAll();
   }
@@ -585,7 +587,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   // 입력창 쪽(팀원 승인·승인 카드·입력창)은 피드 아래 칸이 아니라 피드 바닥 위에 겹쳐 놓는다 — 대화가 알약 줄 뒤를 지나 입력 상자 뒤로 들어가 사라진다 (ticket slcode-feed-fade-under-composer, 사용자 2026-11-26: 흐림 없이).
   // 겹친 높이(--below)만큼 피드 아래 여백을 두어 맨 아래의 글이 가리지 않게 하고, 스크롤바 폭(--sbw)만큼 비켜 스크롤바는 끝까지 보인다.
   // 배경색은 입력 상자(승인 카드가 떠 있으면 그 카드) 윗변에서 모서리 반지름만큼 내려온 높이(--solid)부터 — 글이 잘리는 선이 상자 뒤에 숨는다
-  // side chat 의 머리 자리 (ticket slcode-dual-chat) — 웹은 화면 틀(index.html 의 dual.js)이 채운다. 카드에는 없다(짝은 /side 로 옆 카드에)
+  // side chat 의 머리 자리 (ticket slcode-dual-chat) — 화면 틀의 dual.js(웹 index.html, 카드 card.js)가 채운다
   const dualLeft = h('span', { class: 'dual-left' }), dualRight = h('span', { class: 'dual-right' });
   const below = h('div', { class: 'below' }, kidAsks, queueTray, wk, warnBar, dock, composer);
   const center = h('div', { class: 'main' }, feed, below);
@@ -1153,7 +1155,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   // 인용 단추 (ticket slcode-dual-chat) — 이 대화의 입력창에, 짝이 있는 화면(웹의 side chat)이면 짝의 입력창에도
   // 다른 칸 인용의 이름은 받는 칸 — 사이드챗 칸에서는 메인으로 간다 (사용자 2026-12-13, Gemini Neon 문구 검수)
   const otherQuote = () => (info?.parent?.kind === 'pair' ? '메인에 인용' : '사이드챗에 인용');
-  const quoteBtns = (text) => [iconBtn('quote', '채팅에 인용', () => addQuote(text)), opts.dual ? iconBtn('quoteDual', otherQuote(), () => opts.dual.quote(current, text)) : null];
+  const quoteBtns = (text) => [iconBtn('quote', '채팅에 인용', () => addQuote(text)), iconBtn('quoteDual', otherQuote(), () => opts.dual.quote(current, text))];
   // 도구 줄 (ticket slcode-tool-card-polish, 사용자 2026-11-25) — 도구 아이콘(실행 중 깜박)·화면 이름·인자 한 줄, 실패면 줄 오른쪽 끝에 빨간 'exit N'·'실패'. 다른 MCP 는 흐린 '서버 · ' 뒤에 도구.
   // 펼치면 아는 도구는 정돈된 입력(tools.js toolView), 오른쪽 위 단추로 JSON 원문(입력·결과 라벨)과 오간다. 모르는 도구는 JSON 그대로. input 이 없으면(task 카드) 입력 칸이 없다
   function toolCard(name, arg, input, ic = toolIcon(name)) {
@@ -2173,7 +2175,7 @@ export function mountAgentFront(root, transport, opts = {}) {
     paintWk(); // 부모로 돌아가는 알약
     const main = family.sessions.find((s) => s.id === family.main);
     // 꺼진 사이드챗 칸 — 메인은 바로 옆이라 메인 링크 대신, 메인의 사이드챗을 serve.pair 로 다시 띄워 이 칸을 갈아 끼운다 (ticket dualchat-any-vendor, 사용자 2026-12-13 '되돌릴 방법')
-    const side = me?.parent?.kind === 'pair' && opts.dual;
+    const side = me?.parent?.kind === 'pair';
     push(h('div', { class: 'meta err fam-refused' }, me ? `꺼진 세션입니다: ${famName(me)}` : `이 화면에서 열 수 없는 세션입니다: ${id}`, ' ',
       side ? h('a', { class: 'fam-back', href: '#', onclick: (e) => { e.preventDefault(); opts.dual.open(me.parent.id); } }, '사이드챗 다시 열기')
         : main ? famGo(main, 'fam-back', `메인 세션 열기 (${famName(main)})`) : null));
@@ -2992,7 +2994,7 @@ export function mountAgentFront(root, transport, opts = {}) {
     if (slashMenu.matches(':popover-open')) slashMenu.hidePopover();
     const typed = resolveSlash(input.value.trim()), t = pendingQuotes.length ? withQuotes(typed) : typed; if ((!t && !pendingFiles.length) || !current) return;
     if (t === '/fork' && !pendingFiles.length) { input.value = ''; input.style.height = ''; paintInputHl(); canSend(); hist.reset(); saveDraft(true); void fork(null); return; }
-    if (t === '/exit' && !pendingFiles.length && info?.parent?.kind === 'pair' && opts.dual) { input.value = ''; input.style.height = ''; paintInputHl(); canSend(); hist.reset(); saveDraft(true); opts.dual.exit(current); return; }
+    if (t === '/exit' && !pendingFiles.length && info?.parent?.kind === 'pair') { input.value = ''; input.style.height = ''; paintInputHl(); canSend(); hist.reset(); saveDraft(true); opts.dual.exit(current); return; }
     if (t === '/new' && !pendingFiles.length && info?.parent?.kind === 'pair') { input.value = ''; input.style.height = ''; paintInputHl(); canSend(); hist.reset(); saveDraft(true); void newPair(); return; }
     if (t === '/side' && !pendingFiles.length && info?.parent?.kind !== 'pair') { input.value = ''; input.style.height = ''; paintInputHl(); canSend(); hist.reset(); saveDraft(true); void openSide(); return; }
     const attachments = pendingFiles.splice(0).map(({ dataUrl, ...a }) => { if (a.mediaType.startsWith('image/')) sentFiles.set(a.name, dataUrl); return a; });
@@ -3005,8 +3007,8 @@ export function mountAgentFront(root, transport, opts = {}) {
     saveDraft(true);
     toBottom();
   }
-  // 바깥(superlite 카드)이 탭을 다시 보일 때 입력창으로 — focus() 는 직전 커서·선택을 그대로 둔다 (사용자 2026-10-04)
-  window.addEventListener('message', (e) => { if (e.data?.type === 'slcode.focus' && !input.disabled) input.focus(); });
+  // 바깥(superlite 카드)이 탭을 다시 보일 때 입력창으로 — focus() 는 직전 커서·선택을 그대로 둔다 (사용자 2026-10-04). 사이드챗 칸이 함께 보이면 마지막으로 누른 칸만 (ticket card-side-pane)
+  window.addEventListener('message', (e) => { if (e.data?.type === 'slcode.focus' && !input.disabled && ownsKeys()) input.focus(); });
   // 답변 속 링크·이미지(data-open, ticket slcode-append-system-prompt). superlite 카드면 링크는 superlite 가 연다 — 웹 주소는 URL 탭, 파일은 에디터
   // (main.js 의 open 동사). 브라우저로 연 웹은 그대로 새 탭. 이미지는 어디서든 보기 화면으로 (ChatGPT 꼴, 사용자 2026-10-17)
   const inCard = window.parent !== window;
@@ -3169,7 +3171,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   const takeSel = (fn) => () => { const text = selText(); getSelection().removeAllRanges(); selBar.hidden = true; if (text) fn(text); };
   const selBar = h('div', { class: 'selbar', hidden: '' },
     h('button', { onmousedown: (e) => e.preventDefault(), onclick: takeSel((text) => addQuote(text)) }, '채팅에 인용'),
-    opts.dual ? h('button', { class: 'sel-other', onmousedown: (e) => e.preventDefault(), onclick: takeSel((text) => opts.dual.quote(current, text)) }, otherQuote()) : null);
+    h('button', { class: 'sel-other', onmousedown: (e) => e.preventDefault(), onclick: takeSel((text) => opts.dual.quote(current, text)) }, otherQuote()));
   el.append(selBar);
   const paintSelBar = () => {
     const r = selText() && getSelection().getRangeAt(0).getBoundingClientRect();
@@ -3185,24 +3187,15 @@ export function mountAgentFront(root, transport, opts = {}) {
   feed.addEventListener('mouseup', () => setTimeout(paintSelBar));
   document.addEventListener('selectionchange', () => { if (!selBar.hidden && !selText()) selBar.hidden = true; });
   feed.addEventListener('scroll', () => { selBar.hidden = true; }, { passive: true });
-  // /side (ticket slcode-dual-chat) — 웹은 화면 틀이 옆 칸에 연다. 카드 하나는 세션 하나에만 붙으므로 카드는 짝을 옆 카드로 연다(복제와 같은 slcode.goto)
+  // /side (ticket slcode-dual-chat) — 화면 틀(웹 index.html, 카드 card.js 의 dual.js)이 같은 화면 옆 칸에 연다 (카드도 옆 카드가 아니라 같은 카드 안에, ticket card-side-pane)
+  const openSide = () => { if (current) opts.dual.open(current); };
+  /** 짝 칸의 /new — 메인의 짝을 새로 만들어(serve.pair fresh) 이 칸을 갈아 끼운다 (화면 틀의 renew) */
   let pairing = false;
-  async function openSide() {
-    if (opts.dual) { opts.dual.open(current); return; }
-    if (pairing || !current) return;
-    pairing = true;
-    try { const { id } = await rpc('serve.pair', { id: current }); if (viaHost) hostPost({ type: 'slcode.goto', target: id }); else location.assign(`s/${encodeURIComponent(id)}`); }
-    catch (e) { push(h('div', { class: 'meta err' }, `사이드챗을 열지 못했습니다: ${e.message}`)); }
-    finally { pairing = false; }
-  }
-  /** 짝 칸의 /new — 메인의 짝을 새로 만들어(serve.pair fresh) 이 칸을 갈아 끼운다. 웹은 화면 틀이 옆 칸을 바꾸고, 카드는 새 짝을 옆 카드로 연다 */
   async function newPair() {
     if (pairing || !current) return;
     pairing = true;
-    try {
-      const { id } = await rpc('serve.pair', { id: info.parent.id, fresh: true });
-      if (opts.dual) opts.dual.replace(current, id); else if (viaHost) hostPost({ type: 'slcode.goto', target: id }); else location.assign(`s/${encodeURIComponent(id)}`);
-    } catch (e) { push(h('div', { class: 'meta err' }, `새 사이드챗을 만들지 못했습니다: ${e.message}`)); }
+    try { await opts.dual.renew(current); }
+    catch (e) { push(h('div', { class: 'meta err' }, `새 사이드챗을 만들지 못했습니다: ${e.message}`)); }
     finally { pairing = false; }
   }
   renderSide();
@@ -3211,7 +3204,8 @@ export function mountAgentFront(root, transport, opts = {}) {
     /** side chat (ticket slcode-dual-chat) — 머리의 자리(화면 틀이 채운다), 인용 카드 넣기, 짝 세션 열기(serve.pair) */
     dualSlots: { left: dualLeft, right: dualRight },
     quote: addQuote,
-    pair: () => rpc('serve.pair', { id: current }).then((r) => r.id),
+    /** id(기본 이 세션)의 짝 — fresh 면 빈 새 짝 (serve.pair) */
+    pair: (id = current, fresh = false) => rpc('serve.pair', { id, fresh }).then((r) => r.id),
     /** 숨겨 둔 화면이 다시 보인다 — 사이드바는 열림 기억을 따르고, 목록을 새로 받고(숨은 동안은 받지 않는다), 입력창으로 */
     shown() {
       el.classList.toggle('side-open', store.get(SIDE_KEY) === 'open');

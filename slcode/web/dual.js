@@ -1,4 +1,4 @@
-// side chat (ticket slcode-dual-chat, 사용자 2026-12-05) — 웹 모드의 화면 틀(index.html)이 메인 세션 화면 옆에 짝 세션 화면을 함께 보인다.
+// side chat (ticket slcode-dual-chat, 사용자 2026-12-05) — 화면 틀이 메인 세션 화면 옆에 짝 세션 화면을 함께 보인다. 웹은 index.html, superlite 카드는 card.js 가 같은 틀을 쓴다 (ticket card-side-pane, 사용자 2026-12-14).
 // 배치는 나란히(side)와 겹친 창(float) 둘 중 하나다 — 나란히는 가운데 경계선을 눌러, 겹친 창은 그 창 머리의 배치 단추로 배치 창을 연다.
 // 나란히의 짝 칸 폭은 경계선을 끌어 정한다(좁게 배치는 끌기와 겹쳐 뺐다, 사용자 2026-12-06).
 // 겹친 창은 숨기면 그 자리에 머리 줄만 남는다. 화면 밖으로 치워 둘 수도 있다.
@@ -7,7 +7,7 @@
 // 짝은 빈 새 채팅으로 시작한다 — 벤더·프로필·모델은 그 칸에서 고른다 (ticket dualchat-any-vendor, 사용자 2026-12-12).
 // 머리 줄 (Fable·Astra 합의안, 사용자 2026-12-05): 업데이트·설정은 두 칸 중 한 곳에만(어느 칸인지는 style.css), 짝 칸은 이름 없이 비운다(사용자 2026-12-13).
 // 아는 짝·열어 둔 짝·배치·폭은 브라우저에 기억하고, 집중은 기억하지 않는다.
-// 카드 모드는 이 틀이 없다 — 카드는 /side 가 짝을 옆 카드로 연다(app.js openSide). 옆 칸 부품은 짝의 뜻을 모른 채 '메인 + 옆 화면' 만 다룬다.
+// 카드에서 보이는 화면은 늘 그 카드의 세션이다(visible). 옆 칸 부품은 짝의 뜻을 모른 채 '메인 + 옆 화면' 만 다룬다.
 // host = { root, slots: Map<id, slot>, mount(id) → slot, visible() → slot, navigate(id), store: {get, set} }. slot = { el, front, info, state }
 
 const KEY = { pairs: 'slcode.dual.pairs', open: 'slcode.dual.open', layout: 'slcode.dual.layout', width: 'slcode.dual.width' };
@@ -27,6 +27,7 @@ const SVG = {
 
 export function dualLayout(host) {
   const { root, store } = host;
+  root.classList.add('dual-root'); // style.css 의 배치 규칙이 이 이름을 본다
   const h = (tag, attrs = {}, ...kids) => {
     const e = document.createElement(tag);
     for (const [k, v] of Object.entries(attrs)) { if (k === 'class') e.className = v; else if (k.startsWith('on')) e[k] = v; else if (v !== null && v !== undefined) e.setAttribute(k, v); }
@@ -182,6 +183,13 @@ export function dualLayout(host) {
     if (host.visible() === s) host.navigate(mid); else sync();
     host.slots.get(newId)?.front.shown?.();
   }
+  /** 짝 칸의 /new — 메인의 빈 새 짝을 serve.pair fresh 로 만들어 이 칸을 갈아 끼운다. 옆에 함께 보이면 메인 칸의 연결로 묻는다 —
+   *  카드는 칸마다 연결(serve)이 따로라 새 짝 core 를 메인 칸의 serve 가 소유해야 짝 칸을 바꿔 붙여도 꺼지지 않는다 (ticket card-side-pane) */
+  async function renew(pairId) {
+    const s = host.slots.get(pairId), mid = mainOf(s);
+    if (!mid) return;
+    replace(pairId, await (cur?.pair === s ? cur.main : s).front.pair(mid, true));
+  }
   /** 혼자 열린 짝 화면 — 메인 화면으로 옮기고 이 짝을 옆에 */
   function withMain(slot) {
     const mid = mainOf(slot);
@@ -278,7 +286,7 @@ export function dualLayout(host) {
   return {
     sync, quote,
     /** /side — 짝을 만들거나 다시 열어 옆 칸에. 짝 쪽 화면에서 치면 메인과 함께 본다 */
-    exit, replace,
+    exit, renew,
     // 연 사이드챗 칸에 입력 포커스를 준다 (사용자 2026-12-13 '/side 를 쳤으면 포커스가 side 로') — 집중 중이면 그 칸으로 옮긴다
     open: (id) => { const s = host.slots.get(id); if (!s) return; if (mainOf(s)) withMain(s); else void openPair(s).then((p) => { if (!p || cur?.pair !== p) return; if (focus || mini) { focus = focus && 'pair'; mini = false; sync(); } keys = 'pair'; p.front.shown?.(); }); },
     /** 이 화면이 문서 키를 받는가 (app.js opts.ownsKeys) — 함께 보일 때는 마지막으로 누른 칸만 */
