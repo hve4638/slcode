@@ -30,6 +30,7 @@ import { FLOW_TOOL_NAMES, PAIR_TOOL_NAME, TEAM_TOOL_NAMES, slcodeMcp, slcodeTool
 import { enterText, Flow, FLOW_DIR, flowText, startVars, type Prepared } from './flow.js';
 import { listFlows, type FlowPlugin } from './flowDef.js';
 import { Background, BG_DIR, BG_STOP_TOOL, endText } from './background.js';
+import { Terms, loginCommand, loginStatus } from './terms.js';
 import { blockInspect, CODEX_ROUTE, codexArgs, codexUpstream, inspectBlocked, inspectEnv, keepsFirstParty, sdkVersion, startInspect, turnCalls, upstreamOf, type InspectProxy } from './inspect.js';
 import { InspectStore, maybeSweep } from './inspectDb.js';
 import { Activity } from './activity.js';
@@ -222,6 +223,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   const env: NodeJS.ProcessEnv = withBinPath({ ...shell, ...logFile.meta.env, ...Object.fromEntries(Object.entries(params).map(([k, v]) => [PARAM_ENV + k, v])), SLCODE_SESSION_ID: logFile.meta.id, ...(parentId ? { SLCODE_PARENT_ID: parentId } : {}), ...(team()?.selfEnd ? { SLCODE_SELF_END: '1' } : {}) }, PKG);
   // background 실행 (ticket slcode-background-run-tool, 사용자 결정 2026-11-23) — 명령은 벤더 env 로. 스스로 끝나면 메일로 스스로 받는다 (idle 이면 턴이 열린다).
   // 교체 때는 손만 떼고(release) 새 core 가 이어 맡는다(adopt). 닫기에는 끈다
+  const terms = new Terms(); // 터미널 창 (ticket plugin-float-terminal) — 명령은 세션의 벤더 env·세션 폴더
   const bgs: Background = new Background({ dir: path.join(logFile.dir, BG_DIR), env, log, onEnd: (t) => take(newMail({ from: `bg:${t.id}`, to: sid, kind: 'exited', body: endText(t) })),
     onChange: () => { if (!closed) broadcast('session.bg', { id: sid, tasks: bgs.list() }); } }); // 화면의 background 표시
   // flow (ticket slcode-flow-core, 사용자 결정 2026-11-28) — 스크립트 노드는 이 core 가 벤더 env·세션 폴더로 실행한다. 도는 동안은 교체를 미루고 끝나면 다시 본다
@@ -1039,6 +1041,29 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       if (typeof p.command !== 'string') throw new CoreError(ERR.badRequest, 'command required');
       return bgs.run(p.command, typeof p.description === 'string' ? p.description : '', typeof p.cwd === 'string' && p.cwd ? path.resolve(cwd, p.cwd) : cwd);
     },
+    // 터미널 창 (terms.ts, ticket plugin-float-terminal) — 출력·끝남은 연 연결에만. 연 연결이 끊기면 끝낸다
+    'session.termOpen': (c, p) => {
+      mine(p?.id);
+      if (typeof p.command !== 'string' || !p.command.trim()) throw new CoreError(ERR.badRequest, 'command required');
+      return { term: terms.open({ command: p.command, cwd, env, cols: p.cols, rows: p.rows }, (t) => c.send({ event: 'session.term', params: { id: sid, ...t } }), goneSignal(c)) };
+    },
+    'session.termInput': (_c, p) => { mine(p?.id); if (typeof p.data !== 'string') throw new CoreError(ERR.badRequest, 'data required'); terms.input(String(p.term), p.data); return { ok: true }; },
+    'session.termResize': (_c, p) => { mine(p?.id); terms.resize(String(p.term), p.cols, p.rows); return { ok: true }; },
+    'session.termKeep': (_c, p) => { mine(p?.id); terms.keep(String(p.term)); return { ok: true }; },
+    'session.termClose': (_c, p) => { mine(p?.id); terms.close(String(p.term)); return { ok: true }; },
+    'session.loginInfo': async (_c, p) => {
+      mine(p?.id);
+      if (p.vendor !== 'claude' && p.vendor !== 'codex' && p.vendor !== 'antigravity') throw new CoreError(ERR.badRequest, 'vendor claude|codex|antigravity');
+      return { command: loginCommand(p.vendor), loggedIn: await loginStatus(p.vendor, env) };
+    },
+    'session.reopen': async (_c, p) => {
+      const s = mine(p?.id);
+      if (acp) throw new CoreError(ERR.badRequest, `${acp.vendor} sessions cannot be reopened`);
+      if ((s.state !== 'idle' && s.state !== 'starting') || switching) throw new CoreError(ERR.badRequest, 'reopen needs an idle session');
+      switching = true;
+      try { await reopenVendor(); } catch (e) { throw new CoreError(ERR.badRequest, (e as Error).message); } finally { switching = false; }
+      return { ok: true };
+    },
     'session.bgStop': (_c, p) => { mine(p?.id); return bgs.stop(String(p.task ?? ''), p.by === 'user' ? 'user' : 'agent'); },
     'session.bgList': (_c, p) => { mine(p?.id); return { tasks: bgs.list() }; },
     'session.bgTail': (_c, p) => { mine(p?.id); return bgs.tail(String(p.task ?? ''), Number(p.from) || 0, typeof p.before === 'number' ? p.before : undefined); },
@@ -1483,6 +1508,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     let deadline: NodeJS.Timeout | undefined;
     // 리더 닫힘 정리 (ticket slcode-team-worktree) — 팀원이 닫히기를 기다려 worktree 를 지우는 일은 벤더 닫기와 함께
     const cleaned = children.cleanWorktrees();
+    terms.closeAll();
     const stopped = Promise.all([bgs.closeAll(), flow.close()]); // background 작업·flow 의 스크립트는 끈다 (사용자 결정 2026-11-23)
     await Promise.race([session.close(reason), new Promise<void>((r) => { deadline = setTimeout(() => { log(`vendor did not close in ${CLOSE_DEADLINE_MS / 1000}s — leaving it`); r(); }, CLOSE_DEADLINE_MS); })]);
     clearTimeout(deadline);
@@ -1529,6 +1555,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     prefetching.abort();
     // background 작업은 지금 놓는다 — closed 뒤에 끝난 것은 take 가 버리는데 기록은 끝남으로 남아 새 core 도 알리지 않았다 (ticket slcode-flaky-tests). 놓으면 새 core 가 exit 파일로 알린다
     bgs.release();
+    terms.closeAll();
     disarmOwnerGrace();
     activity.handoff(); // 새 core 가 이어 적는다 — 세션 꺼짐이 아니다
     log(`replacing this core with ${pkg}`);

@@ -11,6 +11,7 @@ import { DEFAULTS, applySettings, closeOnBackdrop, ctxLevel, glyph, h, settingsD
 import { inspectDialog } from './inspect.js';
 import { rawView } from './raw.js';
 import { activityPanel } from './activity.js';
+import { openTerm, termEvent, termsGone } from './term.js';
 import { previewDialog } from './preview.js';
 import { bgTerm } from './bgterm.js';
 import { escGate, inputHistory } from './inputkeys.js';
@@ -1764,7 +1765,7 @@ export function mountAgentFront(root, transport, opts = {}) {
         // 실패한 턴은 빨간 오류 블록 — 벤더 문구, 인증 실패면 로그인 안내 한 줄. API 를 쓰지 못한 턴(통계 0)은 통계 줄을 뺀다 (ticket slcode-auth-error-shown-as-answer)
         const failed = !ev.ok && !ev.interrupted;
         if (failed) push(h('div', { class: 'errblock' }, h('div', { class: 'msg' }, h('b', {}, '오류'), ` · ${ev.error ?? ''}`),
-          ev.errorKind === 'auth' ? h('div', { class: 'hint' }, 'CLI 에서 로그인하세요.') : null));
+          ev.errorKind === 'auth' ? authHint() : null));
         const u = ev.usage;
         const parts = [];
         if (ev.interrupted) parts.push('중단됨');
@@ -2757,15 +2758,17 @@ export function mountAgentFront(root, transport, opts = {}) {
     else if (m.event === 'session.changed' && m.params.id === current) { info = m.params; setTitle(info.title); paintMark(); syncInspect(); renderMode(); renderSide(); paintVendor(); paintLock(); }
     else if (m.event === 'session.children' && m.params.id === current) paintKids(m.params.children);
     else if (m.event === 'session.bg' && m.params.id === current) paintBg(m.params.tasks);
+    else if (m.event === 'session.term' && m.params.id === current) termEvent(m.params);
     else if (m.event === 'session.flow' && m.params.id === current) paintFlow(m.params.view);
     else if (m.event === 'session.queue' && m.params.id === current) paintQueue(m.params.items);
     else if (m.event === 'session.restored' && m.params.id === current) restoreInput(m.params.text, m.params.attachments);
-    else if (m.event === 'core.replaced') { loadCommands(); void loadProfiles(); promptBusy = false; loadPlugins().then(() => { if (plugSaving) { plugSaving = false; renderSide(); } }); if (!switching) loadModels(); } // 새 벤더가 뜨지 못해 core 가 옛 벤더로 되돌렸을 때도 목록이 따라온다 // 옛 core 에서 받은 명령 목록을 새 core 의 것으로 — serve 가 다시 붙은 뒤에 알린다
+    else if (m.event === 'core.replaced') { termsGone(current); loadCommands(); void loadProfiles(); promptBusy = false; loadPlugins().then(() => { if (plugSaving) { plugSaving = false; renderSide(); } }); if (!switching) loadModels(); } // 새 벤더가 뜨지 못해 core 가 옛 벤더로 되돌렸을 때도 목록이 따라온다 // 옛 core 에서 받은 명령 목록을 새 core 의 것으로 — serve 가 다시 붙은 뒤에 알린다
     else if (m.event === 'session.closed' && m.params.id === current) paintQueue([]); // 큐는 메모리에만 있어 함께 사라진다. 나머지는 session.exit 이벤트가 이미 그렸다
     else if (m.event === 'settings.changed') setSettings(m.params);
   });
   transport.onStatus(async (s) => {
     connected = s.connected;
+    if (!s.connected) termsGone(current); // pty 는 연 연결과 함께 끝났다
     if (s.connected) {
       rpc('settings.get').then(setSettings, () => {}); // 옛 serve 엔 없다 — 기본값으로 그린다
       // 다시 붙은 serve 가 이 페이지를 낸 serve 와 다르면(serve 교체) 새 웹으로 다시 로드한다 — 초안은 core 가 들고 있다. 옛 serve 엔 serve.info 가 없다
@@ -2803,6 +2806,68 @@ export function mountAgentFront(root, transport, opts = {}) {
     let r; try { r = await rpc('session.models', { id: current }); } catch { modelBtn.style.display = 'none'; return; }
     models = r; renderModels(); paintMark();
   }
+  // ---- 로그인 (ticket plugin-float-terminal, 사용자 2026-12-13) — 그 벤더의 공식 로그인 명령(session.loginInfo, 주소·코드 꼴)을 떠 있는 터미널 창(term.js)에서 돌린다.
+  // 자리: 모델 메뉴의 벤더 칸(사용자 시안)과 인증 실패한 턴의 오류 블록. 코드 0 으로 끝나면 그 벤더가 이 세션의 벤더일 때 벤더를 같은 대화로 다시 띄워(session.reopen) 새 로그인을 읽게 한다.
+  // 벤더 칸: 로그인이 없을 때만 목록 자리에 한 줄 (사용자 2026-12-13 — 시안 B 의 '한 줄', Gemini 4 Neon 의 다듬기 조언을 반영)
+  const loginState = new Map(); // 벤더 → session.loginInfo 의 답 (Promise) — 로그인을 마치면 지운다
+  const loginInfo = (v) => { if (!loginState.has(v)) loginState.set(v, rpc('session.loginInfo', { id: current, vendor: v }).catch((e) => { loginState.delete(v); throw e; })); return loginState.get(v); };
+  const openUrl = (url) => (inCard ? hostPost({ type: 'slcode.open', target: url }) : window.open(url, '_blank', 'noopener'));
+  let loggingIn = false;
+  async function login(v) {
+    if (loggingIn) return;
+    loggingIn = true;
+    const sid = current, name = VENDOR_NAME[v];
+    try {
+      const { command } = await loginInfo(v);
+      await openTerm({ rpc, sid, command, title: `${name} 로그인`, openUrl, copy: copyText, at: el, onExit: (code) => {
+        loggingIn = false;
+        if (code === 0) loggedIn(v, sid);
+      } });
+    } catch (e) { loggingIn = false; push(h('div', { class: 'meta err' }, `${name} 로그인을 열지 못했습니다: ${e.message}`)); }
+  }
+  /** 로그인이 되었다 (로그인 창이 0 으로 끝남, 또는 다시 확인에서 로그인됨) — 상태 기억을 지우고, 이 세션의 벤더면(Claude·Codex, custom 아님) 같은 대화로 다시 띄워
+   *  새 로그인을 읽게 한 뒤 모델 목록을 다시 받는다. 다시 띄우지 못하는 agy 는 목록만 다시 받는다 */
+  function loggedIn(v, sid) {
+    const name = VENDOR_NAME[v];
+    loginState.delete(v); loginKnown.delete(v);
+    if (sid !== current) return;
+    const mine = v === (info?.vendor ?? ready?.vendor) && !models?.provider && v !== 'antigravity';
+    if (!mine) { push(h('div', { class: 'meta' }, `${name} 로그인을 마쳤습니다.`)); loadModels(); return; }
+    rpc('session.reopen', { id: sid }).then(() => push(h('div', { class: 'meta' }, `${name} 로그인을 마쳤습니다. 새 로그인으로 ${name} 를 다시 띄웠습니다.`)),
+      () => push(h('div', { class: 'meta' }, `${name} 로그인을 마쳤습니다.`))).finally(() => loadModels());
+  }
+  /** 다시 확인 — 로그인 창을 닫았거나 실패로 끝났거나 slcode 밖에서 로그인했을 때 (superlite 카드는 새로 고칠 수 없다, 사용자 2026-12-13). 로그인됐으면 loggedIn */
+  async function recheck(v, btn) {
+    btn.disabled = true; btn.classList.add('spin');
+    loginState.delete(v);
+    const sid = current;
+    try {
+      const r = await loginInfo(v);
+      if (r.loggedIn) { loggedIn(v, sid); return; }
+      loginKnown.set(v, r.loggedIn);
+    } catch {}
+    finally { btn.disabled = false; btn.classList.remove('spin'); }
+    renderModels();
+  }
+  /** 인증 실패한 턴의 안내 — 이 세션의 벤더로 로그인 */
+  function authHint() {
+    const v = info?.vendor ?? ready?.vendor ?? 'claude';
+    return h('div', { class: 'hint login' }, `${VENDOR_NAME[v]} 로그인이 필요합니다.`, h('button', { class: 'loginbtn', onclick: () => login(v) }, glyph('term'), `${VENDOR_NAME[v]} 로그인`));
+  }
+  /** 벤더 칸의 로그인 — 로그인이 없을 때만 목록 대신 (custom 칸에는 없다). 상태를 모르면(처음·못 물음) 목록 그대로 */
+  function loginRow(v) {
+    if (v === 'custom') return null;
+    if (!loginKnown.has(v)) { loginInfo(v).then((r) => { loginKnown.set(v, r.loggedIn); renderModels(); }, () => {}); return null; }
+    if (loginKnown.get(v) !== false) return null;
+    const go = () => { modelMenu.hidePopover(); login(v); }; // 메뉴(popover)는 맨 위 층이라 열어 두면 터미널 창을 가린다
+    // 줄 전체가 버튼, 아래에 실제로 돌릴 명령 (동봉된 claude 의 긴 경로는 claude 로 줄여 보인다)
+    const command = h('code', { class: 'lcmd' }); loginInfo(v).then((r) => { command.textContent = r.command.replace(/^'[^']*\/claude' /, 'claude '); }, () => {});
+    const again = h('button', { class: 'again', title: '로그인 상태 다시 확인', 'aria-label': '로그인 상태 다시 확인', onclick: (e) => { e.stopPropagation(); recheck(v, again); } }, glyph('refresh'));
+    return h('div', { class: 'loginrow' },
+      h('button', { class: 'row', onclick: go }, h('span', { class: 'mk' }, glyph('term')), h('span', { class: 'lt' }, '로그인 필요'), h('span', { class: 'lb' }, '로그인', glyph('next'))),
+      h('div', { class: 'foot' }, command, again));
+  }
+  const loginKnown = new Map(); // 벤더 → loggedIn (true | false | null). 로그인을 마치면 지운다
   function renderModels() {
     // 다른 벤더 칸을 보는 중 — 그 벤더의 기억해 둔 목록을 그리고, 고르면 그 벤더로 바꾼다 (showVendor)
     const peek = !switching && segTab && segTab !== 'custom' && segTab !== vendorNow() ? segTab : null;
@@ -2859,6 +2924,8 @@ export function mountAgentFront(root, transport, opts = {}) {
     if (modelMenu.querySelector('.more.open')) more.classList.add('open'); // 다시 그려도 펼친 채로
     paintVendor();
     if (tabNow() === 'custom') { modelMenu.replaceChildren(vendorSeg, ...customItems(r, cur, item), (r.provider && effortBox) || ''); return; } // 공식 세션에서 custom 칸을 볼 때는 지금 모델의 effort 를 감춘다
+    const lg = switching ? null : loginRow(tabNow());
+    if (lg) { modelMenu.replaceChildren(vendorSeg, lg); return; } // 로그인이 없으면 목록 자리에 로그인
     modelMenu.replaceChildren(vendorSeg, ...top.map(item), h('button', { class: 'item toggle', onclick: () => more.classList.toggle('open') }, '더 많은 모델'), more, effortBox ?? '',
       switching ? h('div', { class: 'note' }, `${switching.name} 시작 중…`) : '');
   }

@@ -451,6 +451,18 @@ export type Methods = {
   /** 출력 파일의 from(바이트) 뒤 — 많으면 끝 128KB 만(그때 start > from), 다음 from 은 end. before 를 주면 그 앞 128KB 안에서 줄 머리부터(end = before).
    *  화면의 출력 창이 열린 동안 부른다 (ticket slcode-sidebar-revamp, 사용자 2026-11-25) */
   'session.bgTail': { params: { id: string; task: string; from?: number; before?: number }; result: { start: number; end: number; text: string } };
+  /** 터미널 창 (terms.ts, ticket plugin-float-terminal, 사용자 2026-12-13) — 그 세션의 벤더 env·세션 폴더에서 pty 로 command 를 셸로 돌린다. 출력·끝남은 연 연결에만 session.term.
+   *  연 화면이 TERM_KEEP_MS 동안 termKeep 을 보내지 않거나 연결이 끊기면 core 가 끝낸다 (카드는 새로 고쳐도 중계 연결이 남는다) */
+  'session.termOpen': { params: { id: string; command: string; cols: number; rows: number }; result: { term: string } };
+  'session.termInput': { params: { id: string; term: string; data: string }; result: { ok: true } };
+  'session.termResize': { params: { id: string; term: string; cols: number; rows: number }; result: { ok: true } };
+  'session.termKeep': { params: { id: string; term: string }; result: { ok: true } };
+  /** 프로세스를 끝낸다 — exit 알림은 오지 않는다. 없는 터미널은 무동작 */
+  'session.termClose': { params: { id: string; term: string }; result: { ok: true } };
+  /** 그 벤더의 공식 로그인 명령(주소·코드 꼴)과 지금 로그인되어 있는가 (못 물으면 null) */
+  'session.loginInfo': { params: { id: string; vendor: Vendor }; result: { command: string; loggedIn: boolean | null } };
+  /** 벤더를 같은 대화로 다시 띄운다 — idle 일 때만, antigravity 는 거절. 로그인 뒤 새 로그인을 읽게 */
+  'session.reopen': { params: { id: string }; result: { ok: true } };
   // ---- flow (ticket slcode-flow-core, 사용자 결정 2026-11-28 — 형식은 잠정) — 세션 안의 `slcode flow` 가 자기 세션 소켓으로 부른다. 스크립트 노드는 이 core 가 실행한다.
   //      스택 (ticket slcode-flow-stack, 사용자 결정 2026-11-29): 맨 위가 메인 노드에서 기다릴 때의 start 는 그 위에 쌓고, next·tool·status·leave 는 맨 위에만.
   //      거절(맨 위가 메인 노드에서 기다리지 않는데 start, 같은 이름이 쌓였는데 start, 맨 위가 아닌 flow 의 선, waiting 이 아닌데 next·tool, 선·인자 틀림)은 flow_refused — 글에 칠 수 있는 명령을 넣는다
@@ -568,6 +580,8 @@ export type Broadcasts = {
   'session.children': { id: string; children: ChildView[] };
   /** 이 세션의 background 작업 전부 (session.bgList 와 같은 꼴) — 작업이 생기거나 끝날 때 (ticket slcode-background-run-tool) */
   'session.bg': { id: string; tasks: BgTask[] };
+  /** 터미널 창의 출력 또는 끝남 (session.termOpen) — 연 연결에만. exit 는 스스로 끝났을 때만(신호면 null), 화면이 끝낸 것엔 오지 않는다 */
+  'session.term': { id: string; term: string; data: string } | { id: string; term: string; exit: number | null };
   /** flow 상태가 바뀔 때마다 지금 view (ticket slcode-flow-status-line, 사용자 결정 2026-11-28) — 화면은 붙을 때 session.flowStatus 로 한 번 받고 그 뒤는 이것으로만 그린다 */
   'session.flow': { id: string; view: FlowView | null };
   /** 소유권을 빼앗긴 연결에만 — 새 소유자의 pid (protocol 3) */

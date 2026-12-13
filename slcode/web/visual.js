@@ -41,7 +41,8 @@ export function setVisualRequest(fn) { request = fn; }
 let nonce = '';
 export function setVisualNonce(v) { nonce = v ?? ''; }
 const libs = new Map();
-function lib(name) {
+/** web/vendor/<name>.min.js 를 싣는다 — 그림 라이브러리와 터미널 창(term.js 의 xterm)이 같이 쓴다 */
+export function vendorLib(name) {
   if (!libs.has(name)) libs.set(name, (async () => {
     if (!request) throw new Error('no connection');
     const { text } = await request('web.vendor', { name: `${name}.min.js` });
@@ -192,7 +193,7 @@ export function visualCard(v) {
 
 const DRAW = {
   async mermaid(src, body, fig, { n }) {
-    await lib('mermaid');
+    await vendorLib('mermaid');
     const mm = globalThis.mermaid;
     mm.initialize(mermaidConfig(themeColors(fig)));
     // render 는 문서 body 에 임시 요소(#d<id>)를 붙여 그린다. 실패하면 그 요소가 남아 대화 밖(문서 맨 아래)에 보인다 — 오류 그림은 끄고(suppressErrorRendering) 남은 것은 지운다
@@ -251,7 +252,7 @@ const DRAW = {
       const tb = el('tbody'); for (const r of rows) { const tr = el('tr'); for (const k of keys) tr.append(el('td', null, r[k] == null ? '' : String(r[k]))); tb.append(tr); }
       const th = el('thead'); th.append(hr); table.replaceChildren(th, tb);
     }
-    await lib('vega'); await lib('vega-lite'); await lib('vega-embed');
+    await vendorLib('vega'); await vendorLib('vega-lite'); await vendorLib('vega-embed');
     const chart = el('div', 'vis-chart');
     body.replaceChildren(chart);
     // ast: 식을 Function 으로 만들지 않고 해석기로 돈다

@@ -1,0 +1,15 @@
+import { spawn } from '@lydell/node-pty'
+import { Vendor } from './protocol'
+
+role: 터미널 창의 pty (ticket plugin-float-terminal, 사용자 결정 2026-12-13 — superlite api.floats.terminal 대신 slcode 가 직접: 창은 slcode 화면(web/term.js, xterm.js)이 그리고 pty 는 세션을 쥔 core 가 띄운다). 범용 터미널이고(사용자 2026-12-13 "범용 터미널로") 첫 용도는 claude·codex·agy 로그인이다. pty 는 @lydell/node-pty(node-pty 갈래 — 플랫폼별 prebuild 가 optional 패키지라 release zip 에 그 플랫폼 것만 든다, 사용자 2026-12-13). 수명은 연 화면을 따른다: 창을 닫거나(termClose) 화면이 사라지면(keep 이 TERM_KEEP_MS 동안 끊김·연 연결이 끊김) 끝낸다(사용자 2026-12-13 "함께 종료"). 세션 목록·기록에 남기지 않는다
+
+export val TERM_KEEP_MS
+export class Terms {
+  role: 세션 하나의 터미널들 — open({command, cwd, env, cols, rows}, send, signal) → term id(셸: unix sh -c, Windows ComSpec /c; 출력은 send({term, data}), 스스로 끝나면 send({term, exit}) — 신호로 끝났으면 exit null; signal 이 abort 되면 끝낸다)·input·resize·keep(시한을 TERM_KEEP_MS 뒤로)·close(끝내고 exit 를 보내지 않는다, 없는 id 는 무동작)·closeAll. 없는 term 의 input·resize·keep 은 bad_request(화면이 창을 닫는다)
+}
+export fn loginCommand(vendor, platform) -> string {
+  role: 그 벤더의 공식 로그인 명령 한 줄 — 원격·브라우저 없는 머신에서도 되는 주소·코드 꼴(사용자 2026-12-13): claude 는 Agent SDK 에 동봉된 claude(세션이 쓰는 바로 그 실행 파일 — @anthropic-ai/claude-agent-sdk-<platform>-<arch>[-musl]/claude, SDK 를 기준으로 찾는다)의 `auth login`(브라우저를 못 열면 주소를 보이고 코드를 받는다), codex 는 `codex login --device-auth`, antigravity 는 `agy login --no-browser`. 경로는 셸 따옴표로 감싼다(unix '…', Windows "…"). Google·agy 는 공식 명령만
+}
+export fn loginStatus(vendor, env) -> LoginState {
+  role: 로그인되어 있는가 — claude `auth status --json` 의 loggedIn, codex `login status`·agy `login --status` 의 종료 코드 0. 10초 안에 답이 없거나 실행 파일이 없으면 null
+}
