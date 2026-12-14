@@ -790,7 +790,7 @@ test('orchestrate new·merge: 규칙 파일이 없으면 team new --flow <역할
   const lead = l.out.trim();
   assert.equal(meta(dir, lead).worktree!.path, path.join(lane, 'dev-alpha'));
   assert.deepEqual((await vars(lead)).vars, { parent: lid, wt: 'true', standing: 'true' });
-  assert.deepEqual(meta(dir, lead).agent, { name: 'orchestrate', instructions: `Contents of ${work}.rules.md:\n\nlane rules: ask first` });
+  assert.deepEqual(meta(dir, lead).agent, { name: 'instructions', instructions: `Contents of ${work}.rules.md:\n\nlane rules: ask first` });
   // 이름이 꼴에 맞지 않으면 띄우지 않는다
   const n0 = EventLog.list(corePaths(dir).sessionsDir).length;
   const wip = await run(lid, ['new', 'worker', '-t', '--worktree', '-n', 'wip', '--', 'no-call']);
@@ -815,6 +815,52 @@ test('orchestrate new·merge: 규칙 파일이 없으면 team new --flow <역할
   const up = await run(lead, ['merge', 'leader', '--', 'lane work']);
   assert.equal(up.code, 1);
   assert.match(up.err, /--squash rewrites dev\/alpha, and branches started from it are still open \(feat\/b\)/);
+});
+
+// ---- team new 의 worktree 상위 폴더와 지침 파일 (ticket team-new-tier-options, 사용자 2026-12-14) — agent-toolkit 의 3단계 flow 가 orchestrate 대신 쓴다
+test('team new --worktree-root·--instructions-file: 새 worktree 를 준 폴더 아래에 만들고(없으면 만들고 .gitignore), 파일 글을 Contents of 머리와 함께 정의 본문 뒤 지침에 싣는다. 상대 경로는 명령을 친 폴더 기준, 이름을 준 worktree 는 겹치면 접미사 없이 거절', async (t) => {
+  const { dir, work, lid } = await start(t);
+  repo(work);
+  const base = path.basename(work), lane = path.join(path.dirname(work), `${base}.lane`), shared = `${work}.shared`;
+  t.after(() => { for (const d of [lane, shared]) fs.rmSync(d, { recursive: true, force: true }); });
+  fs.mkdirSync(path.join(work, '.slcode', 'agents'), { recursive: true });
+  fs.writeFileSync(path.join(work, '.slcode', 'agents', 'rev.md'), '---\ndescription: reviews\n---\nReview only.\n');
+  fs.writeFileSync(path.join(work, 'RULES.md'), 'lane rules\n');
+  fs.mkdirSync(shared);
+  fs.writeFileSync(path.join(shared, 'CLAUDE.md'), 'shared rules\n');
+  const run = (args: string[]) => cli(dir, lid, ['team', 'new', '-t', ...args, '--', 'no-call'], {}, undefined, work);
+
+  const noWt = await run(['--worktree-root', lane]);
+  assert.equal(noWt.code, 2);
+  assert.match(noWt.err, /--worktree-root needs --worktree/);
+  // 없는 지침 파일 — 팀원·worktree·세션 기록이 남지 않는다
+  const n0 = EventLog.list(corePaths(dir).sessionsDir).length;
+  const missing = await run(['--worktree', 'feat/m', '--instructions-file', 'NOPE.md']);
+  assert.equal(missing.code, 1);
+  assert.match(missing.err, new RegExp(`--instructions-file NOPE\\.md: no such file \\(${path.join(work, 'NOPE.md')}\\)`));
+  assert.equal(hasBranch(work, 'feat/m'), false);
+  assert.equal(EventLog.list(corePaths(dir).sessionsDir).length, n0);
+
+  // 상대 경로 — 없는 폴더를 만들고 .gitignore 를 넣는다. 지침은 정의 본문 뒤에 준 순서로
+  const r = await run(['--worktree', 'feat/r', '--worktree-root', `../${base}.lane`, '--agent', 'rev', '--instructions-file', 'RULES.md', '--instructions-file', path.join(shared, 'CLAUDE.md')]);
+  assert.equal(r.code, 0, r.err);
+  const rid = r.out.trim();
+  assert.equal(meta(dir, rid).worktree!.path, path.join(lane, 'feat-r'));
+  assert.equal(fs.readFileSync(path.join(lane, '.gitignore'), 'utf8'), '*\n');
+  assert.equal(git(work, 'config', 'branch.feat/r.slcodeparent'), 'main', '부모 브랜치 키는 slcodeparent 그대로');
+  assert.deepEqual(meta(dir, rid).agent, { name: 'rev', instructions: `Review only.\n\nContents of ${path.join(work, 'RULES.md')}:\n\nlane rules\n\nContents of ${path.join(shared, 'CLAUDE.md')}:\n\nshared rules` });
+  // 있는 폴더는 그대로 쓴다(.gitignore 를 넣지 않는다). 정의 없이 파일만이면 이름은 instructions
+  const s2 = await run(['--worktree', 'fix/s', '--worktree-root', shared, '--instructions-file', path.join(shared, 'CLAUDE.md')]);
+  assert.equal(s2.code, 0, s2.err);
+  assert.equal(meta(dir, s2.out.trim()).worktree!.path, path.join(shared, 'fix-s'));
+  assert.equal(fs.existsSync(path.join(shared, '.gitignore')), false);
+  assert.deepEqual(meta(dir, s2.out.trim()).agent, { name: 'instructions', instructions: `Contents of ${path.join(shared, 'CLAUDE.md')}:\n\nshared rules` });
+  // 이름을 준 worktree 는 브랜치가 있으면 -2 를 붙이지 않고 거절한다 (toolkit 이 검사한 이름 = 실제 브랜치 이름)
+  const again = await run(['--worktree', 'feat/r', '--worktree-root', shared]);
+  assert.equal(again.code, 1);
+  assert.match(again.err, /worktree feat\/r already exists/);
+  assert.equal(hasBranch(work, 'feat/r-2'), false);
+  assert.equal(fs.existsSync(path.join(shared, 'feat-r')), false);
 });
 
 const WORK_FLOW = `start: work

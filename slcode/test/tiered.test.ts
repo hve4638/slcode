@@ -87,7 +87,7 @@ test('planTeammate: 층 leader 는 자기 층 폴더에, 그 leader 의 worker �
   fs.writeFileSync(path.join(ws, 'app.alpha', 'CLAUDE.md'), 'alpha lane rules\n');
   // 층 leader — 이름 dev/alpha 에서 층 alpha 를 잡는다
   const lead = planTeammate('leader', app, 'dev/alpha')!;
-  assert.deepEqual(lead, { file, root: path.join(ws, 'app.alpha'), standing: true, instructions: `Contents of ${path.join(ws, 'COMMON.md')}:\n\ncommon rules\n\nContents of ${path.join(ws, 'app.alpha', 'CLAUDE.md')}:\n\nalpha lane rules` });
+  assert.deepEqual(lead, { file, root: path.join(ws, 'app.alpha'), standing: true, include: [path.join(ws, 'COMMON.md'), path.join(ws, 'app.alpha', 'CLAUDE.md')] });
   assert.throws(() => planTeammate('leader', app, 'feat/x'), new RegExp(`a leader's branch here must be named like dev/\\{lane\\} \\(${file}\\), not 'feat/x'`));
   const lane = createWorktree(app, 'dev/alpha', undefined, lead.root);
   assert.equal(lane.path, path.join(ws, 'app.alpha', 'dev-alpha'));
@@ -96,20 +96,20 @@ test('planTeammate: 층 leader 는 자기 층 폴더에, 그 leader 의 worker �
   const kid = planTeammate('worker', lane.path, 'feat/y')!;
   assert.equal(kid.root, path.join(ws, 'app.alpha'));
   assert.equal(kid.standing, false);
-  assert.match(kid.instructions, /alpha lane rules$/);
+  assert.equal(kid.include.at(-1), path.join(ws, 'app.alpha', 'CLAUDE.md'));
   const y = createWorktree(lane.path, 'feat/y', undefined, kid.root);
   assert.equal(y.path, path.join(ws, 'app.alpha', 'feat-y'));
   assert.equal(git(app, 'config', 'branch.feat/y.slcodeparent'), 'dev/alpha');
   assert.throws(() => planTeammate('worker', lane.path, 'wip'), /a worker's branch here must be named like feat\/\*, fix\/\* \(.*\), not 'wip'/);
   // 층 밖(main)의 worker — 기본 폴더, 층 이름이 든 지침은 붙이지 않는다
   const flat = planTeammate('worker', app, 'fix/z')!;
-  assert.deepEqual(flat, { file, standing: false, instructions: `Contents of ${path.join(ws, 'COMMON.md')}:\n\ncommon rules` });
+  assert.deepEqual(flat, { file, standing: false, include: [path.join(ws, 'COMMON.md')] });
   // worktree 가 아닌 팀원 — 층 checkout 에서 일하는 leader 는 층 leader 다. 폴더는 정하지 않는다
   assert.deepEqual([planTeammate('leader', lane.path)!.standing, planTeammate('leader', lane.path)!.root], [true, undefined]);
   assert.equal(planTeammate('leader', app)!.standing, false);
   // 새로 만드는 층 폴더에는 .gitignore 를 넣는다
   const beta = planTeammate('leader', app, 'dev/beta')!;
-  assert.equal(beta.instructions, `Contents of ${path.join(ws, 'COMMON.md')}:\n\ncommon rules`, '층 지침 파일이 없는 층에는 그 항목을 붙이지 않는다');
+  assert.deepEqual(beta.include, [path.join(ws, 'COMMON.md')], '층 지침 파일이 없는 층에는 그 항목을 붙이지 않는다');
   const fresh = createWorktree(app, 'dev/beta', undefined, beta.root);
   assert.equal(fs.readFileSync(path.join(ws, 'app.beta', '.gitignore'), 'utf8'), '*\n');
   assert.equal(fresh.path, path.join(ws, 'app.beta', 'dev-beta'));

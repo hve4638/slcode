@@ -35,7 +35,7 @@ import { isFlowPath } from './flowDef.js';
 import type { Worktree } from './worktree.js';
 import { CoreError, ERR, FILES, PERMISSION_MODES, TEAM_PRESETS, type ApprovalRequest, type BgTask, type LoggedEvent, type Methods, type SessionInfo, type Vendor } from './protocol.js';
 
-type Flags = { port?: string; host?: string; stdio?: boolean; vendor?: string; mode?: string; title?: string; model?: string; effort?: string; profile?: string; env?: string[]; param?: string[]; since?: string; tail?: string; turn?: string; dir?: string; raw?: boolean; 'no-inspect'?: boolean; all?: boolean; force?: boolean; json?: boolean; remember?: boolean; from?: string; unset?: string[]; re?: string; timeout?: string; answer?: string; 'no-web'?: boolean; web?: boolean; takeover?: boolean; version?: boolean; help?: boolean; 'from-start'?: boolean; to?: string[]; remove?: boolean; name?: string; options?: string; subagent?: boolean; teammate?: boolean; detached?: boolean; lazy?: boolean; wait?: boolean; agent?: string; cwd?: string; worktree?: string; flow?: string; var?: string[]; self?: boolean; key?: string; squash?: boolean; 'no-ff'?: boolean };
+type Flags = { port?: string; host?: string; stdio?: boolean; vendor?: string; mode?: string; title?: string; model?: string; effort?: string; profile?: string; env?: string[]; param?: string[]; since?: string; tail?: string; turn?: string; dir?: string; raw?: boolean; 'no-inspect'?: boolean; all?: boolean; force?: boolean; json?: boolean; remember?: boolean; from?: string; unset?: string[]; re?: string; timeout?: string; answer?: string; 'no-web'?: boolean; web?: boolean; takeover?: boolean; version?: boolean; help?: boolean; 'from-start'?: boolean; to?: string[]; remove?: boolean; name?: string; options?: string; subagent?: boolean; teammate?: boolean; detached?: boolean; lazy?: boolean; wait?: boolean; agent?: string; cwd?: string; worktree?: string; 'worktree-root'?: string; 'instructions-file'?: string[]; flow?: string; var?: string[]; self?: boolean; key?: string; squash?: boolean; 'no-ff'?: boolean };
 
 const HELP = `usage: slcode [옵션] | slcode <동사> ...   (<s>·<to> 는 세션 id 또는 유일한 제목. * 는 세션 안(SLCODE_SESSION_ID)에서만)
 
@@ -108,11 +108,15 @@ const HELP = `usage: slcode [옵션] | slcode <동사> ...   (<s>·<to> 는 세�
 * ask <to> <text> [--timeout S]  묻고 답장을 기다린다
 * reply <id> <text>              받은 메시지에 답장
 팀원 (세션 안의 에이전트가 친다 — 사람이 새 세션을 열 때는 new)
-* team new [--cwd <folder> | --worktree [name]] [--subagent|-s | --teammate|-t | --detached|-d] [--wait] [--agent A] [--flow F [--var <이름>=<값>]...] [-n name] [-m model] [-e effort] [--mode M] [--profile P] [-o '<JSON>'] [-- <지시>]
+* team new [--cwd <folder> | --worktree [name] [--worktree-root <folder>]] [--instructions-file <file>]... [--subagent|-s | --teammate|-t | --detached|-d] [--wait] [--agent A] [--flow F [--var <이름>=<값>]...] [-n name] [-m model] [-e effort] [--mode M] [--profile P] [-o '<JSON>'] [-- <지시>]
                                  이 세션(리더)이 팀원 세션을 띄우고 id 를 출력한다. 작업 폴더는 --cwd, 생략하면 지금 폴더. 지시는 -- 뒤나 stdin(heredoc).
                                  --worktree: 지금 폴더가 속한 git checkout 의 HEAD 에서 새 브랜치 <name>(feat/x 도 된다)을 만들어 <repo>.worktrees/<name 의 / 를 -> 에서 띄운다.
                                  name 을 빼면 -n 이름에서 짓는다. 가른 브랜치는 git config branch.<name>.slcodeparent 에 적는다.
                                  추적하지 않는 파일은 .worktreeinclude 에 적은 것만 복사한다. --cwd 와 함께 쓰지 않는다.
+                                 이름을 주었는데 그 브랜치나 폴더가 이미 있으면 거절한다 (-n 에서 지은 이름만 -2 를 붙인다).
+                                 --worktree-root: 새 worktree 를 <repo>.worktrees 대신 이 폴더 아래에 만든다. 없으면 만들고 .gitignore(*)를 넣는다. --worktree 와 함께만.
+                                 --instructions-file: 그 파일의 글을 'Contents of <절대 경로>:' 머리와 함께 팀원의 지침에 싣는다(여러 번, 준 순서로, --agent 본문 뒤).
+                                 첫 지시와 달리 대화가 압축돼도 남는다. 없는 파일이면 띄우지 않는다. 두 옵션의 상대 경로는 이 셸의 폴더 기준.
                                  --subagent(기본): 리더가 입력을 쥐고 답을 받는다, 답하면 닫히고 다시 시키면 다시 뜬다, 리더가 닫히면 같이 닫힌다, 질문 도구·팀원 만들기는 못 한다.
                                  --wait: 첫 지시의 답을 기다려 id 대신 그 답을 출력한다 (답을 받는 팀원만).
                                  --teammate: 첫 지시 뒤에는 메시지로만 주고받고 리더가 닫혀도 산다. --detached: 리더와 상관없는 세션.
@@ -249,6 +253,8 @@ try {
       name: { type: 'string', short: 'n' }, options: { type: 'string', short: 'o' }, subagent: { type: 'boolean', short: 's' }, teammate: { type: 'boolean', short: 't' }, detached: { type: 'boolean', short: 'd' }, lazy: { type: 'boolean' }, wait: { type: 'boolean' }, agent: { type: 'string' },
       // team new 의 작업 폴더·worktree (ticket slcode-team-worktree)
       cwd: { type: 'string' }, worktree: { type: 'string' },
+      // team new 의 worktree 상위 폴더·지침 파일 (ticket team-new-tier-options, 사용자 2026-12-14)
+      'worktree-root': { type: 'string' }, 'instructions-file': { type: 'string', multiple: true },
       // team new --flow (ticket slcode-team-new-flow), --var 그 flow 의 변수 처음 값 (ticket slcode-orchestrate-role-switch)
       flow: { type: 'string' }, var: { type: 'string', multiple: true },
       // team clean-worktree --self·--key (ticket slcode-team-worktree-self)
@@ -464,6 +470,7 @@ async function teamNew(args: string[], role?: Role): Promise<void> {
   if (role && (!flags.name || flags.flow !== undefined || flags.var?.length || flags.agent !== undefined || flags.wait)) usage('orchestrate new leader|worker -n <name> [--cwd <folder> | --worktree] -- <instructions> (the flow and its variables are set for you)');
   if (args.length) usage(`team new takes no folder argument: ${args.join(' ')} — use --cwd <folder> (put instructions after --)`);
   if (flags.cwd !== undefined && flags.worktree !== undefined) usage('team new takes --cwd or --worktree, not both (a worktree teammate works at the top of its worktree)');
+  if (flags['worktree-root'] !== undefined && flags.worktree === undefined) usage('team new --worktree-root needs --worktree (it is the folder the new worktree goes under)');
   const tpl = (['subagent', 'teammate', 'detached'] as const).filter((k) => flags[k]);
   if (tpl.length > 1) usage(`pick one of --subagent, --teammate, --detached (got ${tpl.map((k) => `--${k}`).join(' ')})`);
   let given: Record<string, unknown> = {};
@@ -486,15 +493,19 @@ async function teamNew(args: string[], role?: Role): Promise<void> {
   let client: RpcClient<Methods>;
   try { client = await connectSession(new EventLog(P.sessionsDir, pm).sockPath); } catch { err(`session ${me} is not live`); process.exit(1); }
   // --worktree — 지금 폴더가 속한 checkout 의 HEAD 에서 (ticket slcode-team-worktree). 띄우지 못하면 만든 것을 지운다
-  // role — `slcode orchestrate new` (ticket slcode-orchestrate-rules): 팀원은 그 역할의 flow 로 뜨고, .slcode/orchestrate/tiered.yaml 이 있으면 그 규칙이 worktree 폴더·브랜치 이름·붙일 지침을 정한다
-  let wt: Worktree | undefined, plan: TierPlan | null = null;
+  // --worktree-root·--instructions-file (ticket team-new-tier-options, 사용자 2026-12-14) — 상대 경로는 이 셸의 폴더 기준. 지침 파일은 worktree 를 만들기 전에 읽는다
+  // role — `slcode orchestrate new` (ticket slcode-orchestrate-rules): 팀원은 그 역할의 flow 로 뜨고, .slcode/orchestrate/tiered.yaml 이 있으면 그 규칙이 worktree 폴더·브랜치 이름·붙일 지침 파일을 정한다 (두 옵션과 같은 길)
+  let wt: Worktree | undefined, plan: TierPlan | null = null, texts: string[] = [];
   try {
     if (role) plan = planTeammate(role, cwd, flags.worktree !== undefined ? flags.worktree || nameFrom(flags.name) : undefined);
-    if (flags.worktree !== undefined) { wt = createWorktree(cwd, flags.worktree || undefined, flags.name, plan?.root); cwd = wt.path; }
+    texts = [...(plan?.include ?? []), ...(flags['instructions-file'] ?? [])].map(instructionsText);
+    const root = flags['worktree-root'] !== undefined ? path.resolve(flags['worktree-root']) : plan?.root;
+    if (flags.worktree !== undefined) { wt = createWorktree(cwd, flags.worktree || undefined, flags.name, root); cwd = wt.path; }
   } catch (e) { client.close(); err((e as Error).message); process.exit(1); }
   const flow = role ?? teamFlow;
   const vars = role ? { parent: me, ...(wt ? { wt: 'true' } : {}), ...(plan?.standing ? { standing: 'true' } : {}) } : teamVars;
-  const agent = plan?.instructions ? { name: 'orchestrate', instructions: plan.instructions } : def ? { name: def.name, instructions: def.instructions } : undefined;
+  // 지시문은 정의 본문 뒤에 지침 파일 글을 준 순서로. 정의 없이 파일만이면 이름은 instructions
+  const agent = def || texts.length ? { name: def?.name ?? 'instructions', instructions: [def?.instructions, ...texts].filter(Boolean).join('\n\n') } : undefined;
   let id: string;
   try {
     ({ id } = await client.request('session.spawnChild', {
@@ -528,6 +539,12 @@ async function teamNew(args: string[], role?: Role): Promise<void> {
   console.log(id);
   const how = team.outputToLeader ? 'its answers come back to this session as messages' : team.link ? `it messages you when it has something (slcode mail ${flags.name ?? id} <text> to reach it)` : 'it is an independent session';
   err(`teammate ${id} started in ${where} — ${how} (slcode close ${id} to stop it)`);
+}
+/** 팀원 지침에 실을 파일 하나의 글 — 'Contents of <절대 경로>:' 머리줄 (ticket team-new-tier-options, tiered include 와 --instructions-file 이 같이 쓴다). 상대 경로는 이 셸의 폴더 기준 */
+function instructionsText(file: string): string {
+  const abs = path.resolve(file);
+  if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) throw new Error(`--instructions-file ${file}: no such file (${abs})`);
+  return `Contents of ${abs}:\n\n${fs.readFileSync(abs, 'utf8').trim()}`;
 }
 /** `slcode team clean-worktree <팀원> | --self [--key K]` (ticket slcode-team-worktree·-self, 사용자 2026-11-11) — team new --worktree 로 띄운 팀원의 worktree 와 브랜치를 지운다.
  *  <팀원> 은 세션 밖에서도 된다(리더가 죽은 뒤 사람이 정리), 켜진 팀원은 먼저 닫는다. --self 는 이 세션(SLCODE_SESSION_ID)의 것을 닫지 않고 지운다.
@@ -1020,7 +1037,7 @@ try {
       if (rest[0] === 'clean-worktree') { await teamCleanWorktree(rest.slice(1)); break; }
       if (rest[0] === 'merge-worktree' || rest[0] === 'sync-worktree') { teamOwnWorktree(rest[0], rest.slice(1)); break; }
       if (rest[0] === 'list' && rest.length === 1) { await teamList(); break; }
-      if (rest[0] !== 'new') usage('team new [--cwd <folder> | --worktree [name]] [--subagent|--teammate|--detached] [--agent A] [--flow F] [-n name] [-m model] [-e effort] [--mode M] [-o JSON] [-- <instructions>] | team clean-worktree <teammate> | --self [--key K] | team merge-worktree --self --squash|--no-ff -- <message> | team sync-worktree --self | team list [--json]');
+      if (rest[0] !== 'new') usage('team new [--cwd <folder> | --worktree [name] [--worktree-root <folder>]] [--instructions-file <file>]... [--subagent|--teammate|--detached] [--agent A] [--flow F] [-n name] [-m model] [-e effort] [--mode M] [-o JSON] [-- <instructions>] | team clean-worktree <teammate> | --self [--key K] | team merge-worktree --self --squash|--no-ff -- <message> | team sync-worktree --self | team list [--json]');
       await checkNew();
       await teamNew(rest.slice(1));
       break;

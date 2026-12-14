@@ -88,6 +88,8 @@ ws/
 
 이 파일을 읽는 것은 flow 의 tool 이 부르는 두 명령뿐이다. `slcode team new` 와 `slcode team merge-worktree` 는 이 파일을 보지 않는다.
 
+`folder` 와 `include` 가 하는 일은 `slcode team new` 의 두 옵션으로도 할 수 있다. `--worktree-root <폴더>` 는 새 worktree 를 둘 폴더이고, `--instructions-file <파일>`(여러 번)은 파일 글을 `Contents of <절대 경로>:` 머리와 함께 팀원 지침에 싣는다. `include` 도 이 길로 실린다. 이 규칙 파일을 쓰지 않는 도구(agent-toolkit 의 flow 등)는 두 옵션을 쓴다.
+
 ```
 slcode orchestrate new leader|worker -t -n <이름> [--cwd <폴더> | --worktree] -- <지시>
 slcode orchestrate merge leader|worker -- <메시지>

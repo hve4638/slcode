@@ -66,7 +66,7 @@ export function createWorktree(cwd: string, name: string | undefined, hint: stri
   if (base.code !== 0) throw new Error(`${from} has no commit yet — a worktree starts from your HEAD, so commit once first`);
   const common = git(from, ['rev-parse', '--path-format=absolute', '--git-common-dir']).out;
   const repo = path.basename(common) === '.git' ? path.dirname(common) : from;
-  // into 는 내장 orchestrate 의 tiered 규칙이 준 층 폴더 (ticket slcode-orchestrate-rules) — 없으면 wtree 와 같은 <repo>.worktrees
+  // into 는 team new --worktree-root (ticket team-new-tier-options)·내장 orchestrate 의 tiered 규칙이 준 층 폴더 (ticket slcode-orchestrate-rules) — 없으면 wtree 와 같은 <repo>.worktrees
   const root = into ?? `${repo}.worktrees`;
   const taken = (n: string) => fs.existsSync(path.join(root, folderOf(n))) || git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${n}`]).code === 0;
   if (name !== undefined) {

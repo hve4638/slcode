@@ -12,8 +12,8 @@ export type Role = 'leader' | 'worker';
 type RepoRules = { leader?: { branch: string; folder: string }; worker?: { names: string[] }; mergeIn: [string, MergeMode][]; include: string[] };
 /** root 는 파일이 든 .slcode 의 부모 폴더 — 파일 안의 경로는 모두 이 폴더 기준. repos 의 키는 본 checkout 의 절대 경로 */
 export type Tiered = { file: string; root: string; repos: Record<string, RepoRules> };
-/** 팀원 하나를 띄울 때 규칙이 정한 것 — root 는 새 worktree 를 둘 폴더, standing 은 오래 사는 층 leader, instructions 는 붙일 지침 글 */
-export type TierPlan = { file: string; root?: string; standing: boolean; instructions: string };
+/** 팀원 하나를 띄울 때 규칙이 정한 것 — root 는 새 worktree 를 둘 폴더, standing 은 오래 사는 층 leader, include 는 붙일 지침 파일(절대 경로 — 글은 cli 의 --instructions-file 과 같은 길로 싣는다) */
+export type TierPlan = { file: string; root?: string; standing: boolean; include: string[] };
 type Slots = Record<string, string>;
 
 type Obj = Record<string, unknown>;
@@ -116,16 +116,16 @@ export function planTeammate(role: Role, from: string, branch?: string): TierPla
     if (rules.leader && on) lane = matchName(rules.leader.branch, on);
   }
   const folder = lane && rules.leader ? fill(rules.leader.folder, lane) : null;
-  const texts: string[] = [];
+  const include: string[] = [];
   for (const inc of rules.include) {
     const rel = fill(inc, lane ?? {});
     if (rel === null) continue; // 층 밖의 팀원 — 층 이름이 든 지침은 붙이지 않는다
     const file = path.resolve(tiered.root, rel);
     // {이름} 이 든 항목은 그 파일이 있는 층에만 붙는다 (지침 파일이 없는 층도 있다). 이름 없는 항목의 파일이 없으면 오타다
     if (!fs.existsSync(file)) { if (rel !== inc) continue; throw new Error(`${tiered.file}: include ${inc} points to ${file}, which does not exist`); }
-    texts.push(`Contents of ${file}:\n\n${fs.readFileSync(file, 'utf8').trim()}`);
+    include.push(file);
   }
-  return { file: tiered.file, ...(branch !== undefined && folder ? { root: path.resolve(tiered.root, folder) } : {}), standing: role === 'leader' && !!lane, instructions: texts.join('\n\n') };
+  return { file: tiered.file, ...(branch !== undefined && folder ? { root: path.resolve(tiered.root, folder) } : {}), standing: role === 'leader' && !!lane, include };
 }
 
 export function mergeMode(role: Role, wt: Worktree): MergeMode {

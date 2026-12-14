@@ -15,7 +15,7 @@ fn copyIncluded(from, to) {
   role: .worktreeinclude 의 패턴에 맞는 추적하지 않는 파일 중 gitignore 된 것만 같은 상대 경로로 복사한다(git ls-files --others --ignored --exclude-from, git check-ignore). 이미 있는 파일은 두고, 파일이 없으면 아무것도 하지 않는다
 }
 export fn createWorktree(cwd, name, hint, into?) -> Worktree {
-  role: cwd 가 속한 checkout 의 HEAD 에서 worktree 를 만들고 .worktreeinclude 파일을 복사한다. into 는 worktree 폴더를 둘 곳 — 주지 않으면 <원래 repo>.worktrees, 주면 그 폴더 아래(ticket slcode-orchestrate-rules: 내장 orchestrate 의 tiered 규칙이 층 폴더를 준다). 준 폴더는 이미 다른 것이 들어 있을 수 있으므로(층 공통 CLAUDE.md 등) 우리가 새로 만들었을 때만 .gitignore 를 넣는다. 실패 사유는 Error 의 메시지(사람이 읽는 문장)
+  role: cwd 가 속한 checkout 의 HEAD 에서 worktree 를 만들고 .worktreeinclude 파일을 복사한다. into 는 worktree 폴더를 둘 곳 — 주지 않으면 <원래 repo>.worktrees, 주면 그 폴더 아래(team new --worktree-root, ticket team-new-tier-options. 내장 orchestrate 의 tiered 규칙이 주는 층 폴더도 이 길, ticket slcode-orchestrate-rules). 준 폴더는 이미 다른 것이 들어 있을 수 있으므로(층 공통 CLAUDE.md 등) 우리가 새로 만들었을 때만 .gitignore 를 넣는다. 실패 사유는 Error 의 메시지(사람이 읽는 문장)
 }
 export fn parentBranch(wt) -> Text? {
   role: 가른 브랜치 — git config branch.<브랜치>.slcodeparent. 없으면 null
