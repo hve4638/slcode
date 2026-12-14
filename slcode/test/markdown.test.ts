@@ -83,3 +83,18 @@ test('markdown: 감싸지 않은 웹 주소·host:port·파일 경로도 링크 
 test('markdown: renderInline — 질문 카드의 한 줄 글도 같은 링크 규칙 (ticket auto-link-paths)', () => {
   assert.equal(renderInline('데모: http://127.0.0.1:8724/?pv=A\n**b**'), '데모: <a href="http://127.0.0.1:8724/?pv=A" data-open="http://127.0.0.1:8724/?pv=A" target="_blank" rel="noopener">http://127.0.0.1:8724/?pv=A</a><br><strong>b</strong>');
 });
+
+test('markdown: 굵게·기울임·링크 글 안의 인라인 코드 — 코드를 사이에 둔 짝도 맞춘다, 코드 안 글자는 그대로 (ticket bold-with-inline-code)', () => {
+  setFileToken('');
+  const a = (open: string, text: string, href = open) => `<a href="${href}" data-open="${open}" target="_blank" rel="noopener">${text}</a>`;
+  assert.equal(renderMarkdown('**1. `a`에 `b` 옵션?**'), '<p><strong>1. <code>a</code>에 <code>b</code> 옵션?</strong></p>', '보고된 꼴');
+  assert.equal(renderMarkdown('- **`a`란?** 사람이'), '<ul><li><strong><code>a</code>란?</strong> 사람이</li></ul>', '목록 안');
+  assert.equal(renderMarkdown('**문제:** 지금은'), '<p><strong>문제:</strong> 지금은</p>', '코드 없는 굵게');
+  assert.equal(renderMarkdown('*`a` 다음*'), '<p><em><code>a</code> 다음</em></p>', '기울임');
+  assert.equal(renderMarkdown('[`a.ts` 파일](https://e.com/x)'), `<p>${a('https://e.com/x', '<code>a.ts</code> 파일')}</p>`, '링크 글');
+  assert.equal(renderMarkdown('[`/w/a.ts`](/w/a.ts) `/w/b.ts`'), `<p>${a('/w/a.ts', '<code>/w/a.ts</code>', 'file?path=%2Fw%2Fa.ts')} ${a('/w/b.ts', '<code>/w/b.ts</code>', 'file?path=%2Fw%2Fb.ts')}</p>`, '링크 글 안 코드는 다시 링크로 감싸지 않는다');
+  assert.equal(renderMarkdown('**`a*b`** `**x**` `[l](https://e.com)`'), '<p><strong><code>a*b</code></strong> <code>**x**</code> <code>[l](https://e.com)</code></p>', '코드 안 * 와 [](…) 는 원문');
+  assert.equal(renderMarkdown('![`x` 그림](/b.png)'), '<p><a class="img" href="file?path=%2Fb.png" data-open="/b.png" target="_blank" rel="noopener"><img src="file?path=%2Fb.png" alt="x 그림"></a></p>', '이미지 alt 는 글자만');
+  assert.equal(renderMarkdown('[x](`/a`) [y](<`b`>)', '/w'), '<p>[x](<code>/a</code>) [y](&lt;<code>b</code>&gt;)</p>', '주소 자리의 코드는 링크로 풀지 않는다');
+  assert.equal(renderInline('**`a` 를 쓸까요?**'), '<strong><code>a</code> 를 쓸까요?</strong>', '질문 카드도 같은 inline');
+});

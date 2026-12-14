@@ -16,7 +16,8 @@ export function setNoFileUrls() { fileUrls = false; }
 /** 로컬 파일 절대 경로 → { href, open } — 화면이 직접 그리는 파일 링크 (background 작업의 출력 파일). 답변 속 링크와 같은 길(data-open 가로채기) */
 export function fileLink(p) { return { href: fileUrls ? `file?path=${encodeURIComponent(p)}${fileToken ? `&token=${encodeURIComponent(fileToken)}` : ''}` : '', open: p }; }
 // <…> 는 공백까지 받는다 (이스케이프된 꼴로 맞춘다). 꺾쇠 없는 주소는 공백·) 에서 끝난다 — 문장 속 괄호는 대개 공백이 있어 원문으로 남는다
-const URL_RE = String.raw`(?:&lt;(.*?)&gt;|([^)\s]+))`;
+// 인라인 코드 자리표시(\uFDD0, inline 참고)는 주소에 들지 않는다
+const URL_RE = String.raw`(?:&lt;([^\uFDD0]*?)&gt;|([^)\s\uFDD0]+))`;
 let cwd = '';
 // cwd 기준으로 풀고 . .. 를 정리한다. Windows cwd 면 \ 로 잇는다
 function resolve(rel) {
@@ -80,22 +81,20 @@ const autoLinks = (s) => s.replace(AUTO, (m, a, angled, raw) => {
   return l ? l + raw.slice(u.length) : m;
 });
 
+// 인라인 코드는 먼저 자리표시(\uFDD0 번호 \uFDD1 — 유니코드 비문자라 사용자 글에 나오지 않는다)로 바꿔 두고 굵게·기울임·이미지·링크를 한 번에 바꾼 뒤 되돌린다.
+// 조각마다 바꾸면 코드를 사이에 둔 ** 짝을 못 맞춘다 (ticket bold-with-inline-code). 링크 글 안의 코드는 다시 링크로 감싸지 않고, 이미지 alt 에는 글자만
+const SLOT = /\uFDD0(\d+)\uFDD1/g;
 function inline(s) {
-  let out = '';
-  const parts = s.split(/(`[^`]*`)/);
-  for (const part of parts) {
-    if (part.startsWith('`') && part.endsWith('`') && part.length >= 2) {
-      const c = `<code>${esc(part.slice(1, -1))}</code>`, e = esc(part.slice(1, -1));
-      out += (WHOLE.test(e) && autoLink(e, c)) || c;
-      continue;
-    }
-    out += autoLinks(esc(part)
-      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-      .replace(/(^|[^*\w])\*([^*\n]+)\*/g, '$1<em>$2</em>')
-      .replace(IMG, (m, alt, a, b) => { const t = target(a ?? b); if (!t) return m; return `<a class="img" href="${t.href}" data-open="${t.open}" target="_blank" rel="noopener"><img${t.href ? ` src="${t.href}"` : ''} alt="${alt}"></a>`; })
-      .replace(LINK, (m, s, a, b) => { const t = target(a ?? b); if (!t) return m; return `<a href="${t.href}" data-open="${t.open}" target="_blank" rel="noopener">${s}</a>`; }));
-  }
-  return out;
+  const codes = [];
+  const text = esc(s.replace(/`([^`]*)`/g, (_, c) => { codes.push(esc(c)); return `\uFDD0${codes.length - 1}\uFDD1`; }));
+  const put = (t, f) => t.replace(SLOT, (m, i) => (codes[i] === undefined ? m : f(codes[i])));
+  const code = (e) => `<code>${e}</code>`;
+  return put(autoLinks(text
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[^*\w])\*([^*\n]+)\*/g, '$1<em>$2</em>')
+    .replace(IMG, (m, alt, a, b) => { const t = target(a ?? b); if (!t) return m; return `<a class="img" href="${t.href}" data-open="${t.open}" target="_blank" rel="noopener"><img${t.href ? ` src="${t.href}"` : ''} alt="${put(alt, (e) => e)}"></a>`; })
+    .replace(LINK, (m, s, a, b) => { const t = target(a ?? b); if (!t) return m; return `<a href="${t.href}" data-open="${t.open}" target="_blank" rel="noopener">${put(s, code)}</a>`; })),
+  (e) => (WHOLE.test(e) && autoLink(e, code(e))) || code(e));
 }
 
 // 표 — `|` 로 시작하는 줄 바로 아래가 구분 줄(|---|:--:|)일 때만. ponytail: 셀 안의 `|` 는 \\| 로만 (인라인 코드 안의 | 도 칸을 나눈다)
