@@ -2074,6 +2074,16 @@ export function mountAgentFront(root, transport, opts = {}) {
     const lims = [lim(five, five && track('5h', five)), lim(week ?? mine[0], week && track('1w', week, (fable?.pct ?? 0) * FABLE_SHARE, ' week'), ...mine.map((s) => (isFable(s) ? track(s.name.slice(0, 1), s, s.pct, ' fable') : track(s.name.slice(0, 1), s))))].filter(Boolean);
     const limTip = h('span', { class: 'v rows' }, [['5h', five], ['1w', week], ...scoped.map((s) => [s.name, s])].filter(([, w]) => w).flatMap(([k, w]) => [h('span', { class: mine.includes(w) ? 'cur' : '' }, k), h('span', {}, pct(w)), h('span', {}, fmtReset(w.resetsAt))]));
     const ctx = status?.context;
+    // ctx 표시 (ticket ctx-percent-display, 사용자 2026-12-15) — 쓴 비율(ctx 38%)과 토큰 수(ctx 76k / 200k). 누르면 다른 쪽으로 바뀌고 이 입구의 설정 파일(context.show)에 남는다.
+    // 색 단계는 어느 표시든 쓴 비율로 정한다. 토큰 수는 k 단위 정수 — 내림이라 999.9k 가 1000k 로 보이지 않는다
+    const ctxTok = (n) => (n >= 1e6 ? fmtTok(n) : n >= 1000 ? `${Math.floor(n / 1000)}k` : String(n));
+    const ctxStat = (c) => {
+      const tokens = settings.context.show === 'tokens';
+      const text = tokens ? `${ctxTok(c.tokens)} / ${ctxTok(c.max)}` : `${Math.round(c.pct)}%`;
+      const tip = tokens ? `${Math.round(c.pct)}% · 누르면 비율로` : `${fmtTok(c.tokens)} / ${fmtTok(c.max)} · 누르면 토큰 수로`;
+      const flip = () => void rpc('settings.set', { settings: { context: { show: tokens ? 'used' : 'tokens' } } }).then(setSettings, () => {});
+      return h('button', { class: 'grp ctxshow', title: tip, onclick: flip }, icon('box'), h('span', {}, 'ctx ', h('b', { class: ctxLevel(c.pct, settings.context) }, text)));
+    };
     // 비용에 올리면 총 소모 토큰 — 리밋처럼 작은 툴팁 (사용자 2026-10-13). 입력 = 캐시 읽기 + 캐시 쓰기 + 그 외.
     // Codex 의 input 은 캐시 읽기를 이미 포함한다 (OpenAI 계열 usage), Claude 의 input 은 캐시를 뺀 나머지다
     const other = (info?.vendor ?? ready?.vendor) === 'codex' ? Math.max(0, usage.input - usage.cacheRead) : usage.input;
@@ -2085,7 +2095,7 @@ export function mountAgentFront(root, transport, opts = {}) {
       cwd && h('span', { class: 'grp where' }, icon('folder'), h('span', { class: 'name', title: cwd }, cwd.split('/').filter(Boolean).pop() ?? cwd), iconBtn('copy', '전체 경로 복사', copyOf(cwd))),
       status?.repo && h('span', { class: 'grp where' }, icon('branch'), h('span', { class: 'name' }, status.repo, status.branch ? h('span', { class: 'dim' }, ` (${status.branch})`) : '')),
       lims.length && h('span', { class: 'grp lims' }, ...lims, limTip),
-      ctx && grp('box', h('span', { title: `${fmtTok(ctx.tokens)} / ${fmtTok(ctx.max)}` }, 'ctx ', h('b', { class: ctxLevel(ctx.pct, settings.context) }, `${Math.round(ctx.pct)}%`))),
+      ctx && ctxStat(ctx),
       !models?.provider && h('span', { class: 'grp cost', onmouseenter: fit }, icon('coin'), h('span', {}, usage.turns && !costKnown ? '—' : usage.cost ? `$${usage.cost.toFixed(2)}` : '$0'), tok), // 턴이 있는데 비용을 모르면(가격표에 없는 Codex 모델) —
     ].filter(Boolean));
   }

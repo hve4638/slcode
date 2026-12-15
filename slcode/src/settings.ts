@@ -7,10 +7,10 @@ import path from 'node:path';
 import { stateFile } from './paths.js';
 import { FILES, type Settings, type SettingsKind, type SettingsPatch } from './protocol.js';
 
-/** 기본값 — 두 입구 같다. context 경계 30·50 은 사용자 결정 (2026-10-16), inspect 기본 끔은 2026-10-19, 팀원 기본 켜짐은 2026-11-07, tool 숨기기 기본 끔은 2026-12-04 */
-export const DEFAULT_SETTINGS: Settings = { theme: 'system', context: { warn: true, yellow: 30, red: 50 }, inspect: false, team: true, hideTools: false };
+/** 기본값 — 두 입구 같다. context 경계 30·50 은 사용자 결정 (2026-10-16), ctx 표시 기본 쓴 비율은 2026-12-15, inspect 기본 끔은 2026-10-19, 팀원 기본 켜짐은 2026-11-07, tool 숨기기 기본 끔은 2026-12-04 */
+export const DEFAULT_SETTINGS: Settings = { theme: 'system', context: { warn: true, yellow: 30, red: 50, show: 'used' }, inspect: false, team: true, hideTools: false };
 
-/** 꼴이 맞는 값만 남기고 나머지는 base 의 값 — 손으로 고친 파일·옛 버전 파일. 두 경계는 0~100 정수이고 yellow ≤ red */
+/** 꼴이 맞는 값만 남기고 나머지는 base 의 값 — 손으로 고친 파일·옛 버전 파일. 두 경계는 0~100 정수이고 yellow ≤ red, show 는 used·tokens */
 export function normalizeSettings(v: unknown, base: Settings = DEFAULT_SETTINGS): Settings {
   const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
   const c = (o.context && typeof o.context === 'object' ? o.context : {}) as Record<string, unknown>;
@@ -19,7 +19,7 @@ export function normalizeSettings(v: unknown, base: Settings = DEFAULT_SETTINGS)
   const yellow = pct(c.yellow, base.context.yellow), red = pct(c.red, base.context.red);
   return {
     theme: id(o.theme, base.theme),
-    context: { warn: typeof c.warn === 'boolean' ? c.warn : base.context.warn, yellow: Math.min(yellow, red), red: Math.max(yellow, red) },
+    context: { warn: typeof c.warn === 'boolean' ? c.warn : base.context.warn, yellow: Math.min(yellow, red), red: Math.max(yellow, red), show: c.show === 'used' || c.show === 'tokens' ? c.show : base.context.show },
     inspect: typeof o.inspect === 'boolean' ? o.inspect : base.inspect,
     team: typeof o.team === 'boolean' ? o.team : base.team,
     hideTools: typeof o.hideTools === 'boolean' ? o.hideTools : base.hideTools,

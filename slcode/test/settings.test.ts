@@ -18,12 +18,16 @@ test('설정 파일: 없으면 기본값, 꼴이 틀린 값은 버리고, 겹쳐
   assert.deepEqual(readSettings(dir, 'web'), DEFAULT_SETTINGS);
   fs.writeFileSync(path.join(dir, 'settings-web.json'), '{ broken');
   assert.deepEqual(readSettings(dir, 'web'), DEFAULT_SETTINGS, '읽을 수 없으면 기본값');
-  assert.deepEqual(normalizeSettings({ theme: 'x'.repeat(65), context: { warn: 'yes', yellow: 120.4, red: -3 } }),
-    { ...DEFAULT_SETTINGS, context: { warn: true, yellow: 0, red: 100 } }, '꼴이 틀리면 기본값, 범위 밖은 자르고 순서를 맞춘다');
+  assert.deepEqual(normalizeSettings({ theme: 'x'.repeat(65), context: { warn: 'yes', yellow: 120.4, red: -3, show: 'left' } }),
+    { ...DEFAULT_SETTINGS, context: { warn: true, yellow: 0, red: 100, show: 'used' } }, '꼴이 틀리면 기본값, 범위 밖은 자르고 순서를 맞춘다');
   const a = writeSettings(dir, 'web', { theme: 'dark', context: { yellow: 20 } });
-  assert.deepEqual(a, { ...DEFAULT_SETTINGS, theme: 'dark', context: { warn: true, yellow: 20, red: 50 } });
+  assert.deepEqual(a, { ...DEFAULT_SETTINGS, theme: 'dark', context: { warn: true, yellow: 20, red: 50, show: 'used' } });
   const b = writeSettings(dir, 'web', { context: { red: 60.4 } });
-  assert.deepEqual(b.context, { warn: true, yellow: 20, red: 60 }, 'context 의 다른 항목은 남는다');
+  assert.deepEqual(b.context, { warn: true, yellow: 20, red: 60, show: 'used' }, 'context 의 다른 항목은 남는다');
+  assert.equal(DEFAULT_SETTINGS.context.show, 'used', 'ctx 표시는 기본 쓴 비율 (사용자 2026-12-15)');
+  assert.deepEqual(writeSettings(dir, 'web', { context: { show: 'tokens' } }).context, { warn: true, yellow: 20, red: 60, show: 'tokens' });
+  assert.equal(writeSettings(dir, 'web', { context: { show: 'left' as 'used' } }).context.show, 'tokens', '모르는 표시는 지금 값');
+  writeSettings(dir, 'web', { context: { show: 'used' } });
   assert.equal(b.theme, 'dark');
   assert.deepEqual(writeSettings(dir, 'web', { theme: 7 as unknown as string }).theme, 'dark', '꼴이 틀린 patch 는 지금 값을 둔다');
   assert.equal(DEFAULT_SETTINGS.inspect, false, '새 세션 inspect 는 기본 끔 (사용자 2026-10-19)');
@@ -114,7 +118,7 @@ test('serve: settings.get·set 은 serve 가 답하고 입구마다 따로 — �
     assert.deepEqual((await a.call('settings.get')).result, DEFAULT_SETTINGS);
     // 브라우저 쪽
     const r = await a.call('settings.set', { settings: { theme: 'dark', context: { yellow: 20, red: 50 } } });
-    assert.deepEqual(r.result, { ...DEFAULT_SETTINGS, theme: 'dark', context: { warn: true, yellow: 20, red: 50 } });
+    assert.deepEqual(r.result, { ...DEFAULT_SETTINGS, theme: 'dark', context: { warn: true, yellow: 20, red: 50, show: 'used' } });
     assert.deepEqual((await b.changed(1))[0].params, r.result, '다른 세션의 브라우저 화면에 바로');
     assert.deepEqual((await a.changed(1))[0].params, r.result, '쓴 화면에도 같은 알림');
     assert.deepEqual((await s1.call('settings.get')).result, DEFAULT_SETTINGS, 'superlite 탭은 그대로');

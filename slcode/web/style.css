@@ -606,6 +606,8 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .composer .stat .tok .sub { padding-left: 10px; color: var(--acf-muted); }
 .acf .composer .stat b { font-weight: 500; color: var(--acf-fg); }
 /* context 경고 (ticket slcode-web-settings) — 설정의 두 경계로 초록·노랑·빨강, 끄면 색 없이 */
+.acf .composer .stat button.ctxshow { margin: -2px -5px; padding: 2px 5px; border: 0; border-radius: 5px; background: none; color: inherit; font: inherit; cursor: pointer; } /* 누르면 비율 ↔ 토큰 수 (ticket ctx-percent-display) */
+.acf .composer .stat button.ctxshow:hover { background: var(--acf-soft); }
 .acf .composer .stat b.ok { color: var(--acf-ok); } .acf .composer .stat b.warn { color: var(--acf-warn); } .acf .composer .stat b.err { color: var(--acf-err); }
 .acf .composer button.add { width: 34px; height: 34px; padding: 0; display: grid; place-items: center; }
 .acf .composer button.add svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }

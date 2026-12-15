@@ -15,7 +15,7 @@ export const THEMES = [
 ];
 const CATS = [['light', '라이트'], ['dark', '다크'], ['other', '기타']];
 /** serve 의 DEFAULT_SETTINGS 와 같다 — 옛 serve(settings.get 이 없다)에 붙었을 때 이것으로 그린다 */
-export const DEFAULTS = { theme: 'system', context: { warn: true, yellow: 30, red: 50 }, inspect: false, team: true, hideTools: false };
+export const DEFAULTS = { theme: 'system', context: { warn: true, yellow: 30, red: 50, show: 'used' }, inspect: false, team: true, hideTools: false };
 
 // 버튼 아이콘 — 닫기·뒤로·더하기·빼기·줄 표시를 글자(✕ ‹ › × +)로 쓰지 않는다. 글자는 글꼴마다 앉는 높이가 달라 Windows 에서 버튼·한글과 어긋났다 (ticket slcode-glyph-icons-to-svg, 사용자 2026-11-26).
 // Lucide(ISC) x·check·plus·minus·chevron-left·chevron-right·square·rotate-ccw, 고지는 app.js 의 ICONS 위. 대화 화면의 모듈이 여기서 가져간다. 시작 화면 모듈(start·profiles·prompt)은 따로 실려 제 안에 둔다

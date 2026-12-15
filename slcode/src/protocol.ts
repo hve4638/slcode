@@ -286,12 +286,14 @@ export type LoggedEvent = { seq: number; at: number; ev: CoreEvent };
 /** 화면 설정 — 상태 폴더에 입구마다 한 벌 (ticket slcode-web-settings, 사용자 확정 2026-10-16). 같은 입구의 화면끼리 같이 쓴다.
  *  theme 은 id 이고 목록은 웹(web/settings.js)이 정한다 — 모르는 id 는 웹이 'system' 으로 읽는다.
  *  context: warn 이면 ctx % 를 yellow 미만 초록, red 미만 노랑, 그 이상 빨강. 끄면 색 없이. 0 ≤ yellow ≤ red ≤ 100.
+ *  show 는 머리 줄 ctx 의 표시 — used 쓴 비율(ctx 38%), tokens 토큰 수(ctx 76k / 200k). 머리 줄의 ctx 를 누르면 바뀐다 (ticket ctx-percent-display).
  *  inspect: 이 입구에서 여는 새 Claude 세션이 inspect 로 시작한다 (ticket slcode-inspect-default-on, 기본 끔) — 떠 있는 세션은 사이드바 토글로 */
-export type Settings = { theme: string; context: { warn: boolean; yellow: number; red: number }; inspect: boolean; /** 새 세션이 팀원을 만들 수 있다 (ticket slcode-team-agent) — 끄고 연 세션은 meta.noTeam */ team: boolean;
+export type Settings = { theme: string; context: { warn: boolean; yellow: number; red: number; show: CtxShow }; inspect: boolean; /** 새 세션이 팀원을 만들 수 있다 (ticket slcode-team-agent) — 끄고 연 세션은 meta.noTeam */ team: boolean;
   /** tool 숨기기 — 대화에서 도구·생각 줄만 이어진 구간(도구 2개 이상)을 'Tools (N)' 한 줄로 접는다. 화면 표시만 바꾼다 (ticket slcode-tool-run-collapse) */ hideTools: boolean };
 /** 설정 묶음 — 화면이 들어온 입구로 serve 가 정한다. web 은 slcode 가 연 웹(브라우저), superlite 는 superlite 안의 slcode 탭
  *  (서비스 웹 SUPERLITE_SERVICE_WEB·stdio). 두 벌은 완전히 따로다 — 한쪽에서 바꿔도 다른 쪽은 그대로 (사용자 결정 2026-10-16) */
 export type SettingsKind = 'web' | 'superlite';
+export type CtxShow = 'used' | 'tokens';
 export type SettingsPatch = Partial<Omit<Settings, 'context'>> & { context?: Partial<Settings['context']> };
 
 /** MCP 서버 하나의 지금 상태 — status 는 connected·failed·needs-auth·pending·disabled, error 는 failed 의 사유 (ticket slcode-mcp-failed-path) */
