@@ -6,13 +6,14 @@
 // 짝은 입력창의 /side 가 serve.pair 로 만든다(meta.parent {id, kind 'pair'}, 사용자 2026-12-05). 닫기는 짝 칸 입력창의 /exit, 막힌 짝을 빈 새 짝으로 갈아 끼우기는 /new(serve.pair fresh), 닫은 뒤에만 메인 머리에 '짝 열기'.
 // 짝은 빈 새 채팅으로 시작한다 — 벤더·프로필·모델은 그 칸에서 고른다 (ticket dualchat-any-vendor, 사용자 2026-12-12).
 // 머리 줄 (Fable·Astra 합의안, 사용자 2026-12-05): 업데이트·설정은 두 칸 중 한 곳에만(어느 칸인지는 style.css), 짝 칸은 이름 없이 비운다(사용자 2026-12-13).
-// 아는 짝·열어 둔 짝·배치·폭은 브라우저에 기억하고, 집중은 기억하지 않는다.
+// 아는 짝·열어 둔 짝·배치·폭(비율)은 브라우저에 기억하고, 집중은 기억하지 않는다.
 // 카드에서 보이는 화면은 늘 그 카드의 세션이다(visible). 옆 칸 부품은 짝의 뜻을 모른 채 '메인 + 옆 화면' 만 다룬다.
 // host = { root, slots: Map<id, slot>, mount(id) → slot, visible() → slot, navigate(id), store: {get, set} }. slot = { el, front, info, state }
 
-const KEY = { pairs: 'slcode.dual.pairs', open: 'slcode.dual.open', layout: 'slcode.dual.layout', width: 'slcode.dual.width' };
+const KEY = { pairs: 'slcode.dual.pairs', open: 'slcode.dual.open', layout: 'slcode.dual.layout', ratio: 'slcode.dual.ratio' };
 const LAYOUTS = [['side', '나란히'], ['float', '겹친 창']];
 const MIN_W = 380; // 나란히 짝 칸의 가장 좁은 폭 — 더 줄면 머리 줄(업데이트·설정을 뺀)이 넘쳤다
+const MAX_R = 0.75; // 나란히 짝 칸의 가장 넓은 폭(전체 대비)
 const SLIM_W = 480; // 나란히 짝 칸이 이보다 좁으면 업데이트·설정을 메인 칸 머리로 ('restart required' 글자까지 들어가는 폭)
 const KEEP = 120; // 겹친 창을 화면 밖으로 치워도 좌우로 이만큼은 남긴다 — 다시 잡아 온다
 const SVG = {
@@ -44,7 +45,12 @@ export function dualLayout(host) {
   const show = (mid, pid) => { pairs.set(mid, pid); shownFor.add(mid); save(); };
   const hide = (mid) => { shownFor.delete(mid); save(); };
   let layout = LAYOUTS.some(([v]) => v === store.get(KEY.layout)) ? store.get(KEY.layout) : 'side';
-  let width = Number(store.get(KEY.width)) || 0; // 나란히에서 끌어 바꾼 짝 칸 폭(px), 0 이면 반
+  // 나란히에서 끌어 바꾼 짝 칸 폭 — 전체 대비 비율로 기억해 사이드바를 켜는 등 폭이 바뀌어도 나눈 비율을 지킨다 (ticket dual-split-ratio-resize). 0 이면 반.
+  // MIN_W·MAX_R 은 지금 폭에서 다시 잰다 — --dual-w 의 min·max 와 clampR 이 같은 식이다
+  let ratio = Number(store.get(KEY.ratio)) || 0;
+  const dualW = () => (ratio ? `min(${MAX_R * 100}%, max(${MIN_W}px, ${ratio * 100}%))` : '50%');
+  const clampR = (w, r) => Math.min(MAX_R, Math.max(MIN_W / w, r)); // 폭 w 에서 비율 r 을 MIN_W·MAX_R 안으로
+  const pairW = (w) => (ratio ? w * clampR(w, ratio) : w / 2); // 폭 w 에서 짝 칸의 px
   const checked = new Set(); // 이 화면에서 serve.pair 로 맞춘 메인 id (sync)
   let focus = null; // null | 'main' | 'pair'
   let mini = false; // 겹친 창을 숨겨 그 자리에 머리 줄만 남겼다 (사용자 2026-12-06) — 기억하지 않는다
@@ -87,7 +93,7 @@ export function dualLayout(host) {
     root.classList.toggle('dual-focus-pair', !!cur && focus === 'pair');
     const folded = !!cur && layout === 'float' && mini && !focus;
     root.classList.toggle('dual-mini', folded);
-    root.style.setProperty('--dual-w', width ? `${width}px` : '50%');
+    root.style.setProperty('--dual-w', dualW());
     if (cur) {
       main.el.classList.add('dual-main'); pair.el.classList.add('dual-pair');
       main.el.inert = focus === 'pair'; pair.el.inert = focus === 'main';
@@ -153,7 +159,7 @@ export function dualLayout(host) {
     const left = align === 'right' ? x - menu.offsetWidth : x;
     menu.style.left = `${Math.max(8, Math.min(innerWidth - menu.offsetWidth - 8, left))}px`; menu.style.top = `${Math.max(8, Math.min(innerHeight - menu.offsetHeight - 8, y))}px`;
   }
-  const setLayout = (v) => { if (v === 'side') { width = 0; store.set(KEY.width, '0'); } layout = v; mini = false; store.set(KEY.layout, v); sync(); }; // 나란히를 고르면 끌어 바꾼 폭을 버리고 반으로
+  const setLayout = (v) => { if (v === 'side') { ratio = 0; store.set(KEY.ratio, '0'); } layout = v; mini = false; store.set(KEY.layout, v); sync(); }; // 나란히를 고르면 끌어 바꾼 폭을 버리고 반으로
 
   let opening = false;
   async function openPair(slot) {
@@ -215,7 +221,7 @@ export function dualLayout(host) {
     to.front.quote(text, label);
   }
 
-  // 나란히의 경계선 — 누르면(4px 넘게 움직이지 않고 떼면) 배치 창(위 click), 끌면 짝 칸 폭(px 로 기억한다)
+  // 나란히의 경계선 — 누르면(4px 넘게 움직이지 않고 떼면) 배치 창(위 click), 끌면 짝 칸 폭(비율로 기억한다)
   function dragSplit(e) {
     if (!cur || e.button !== 0) return;
     e.preventDefault();
@@ -226,18 +232,18 @@ export function dualLayout(host) {
       if (!moved && Math.abs(ev.clientX - x0) < 4) return;
       moved = true;
       dragged = true;
-      width = Math.round(Math.min(r.width * 0.75, Math.max(MIN_W, r.right - ev.clientX))); root.style.setProperty('--dual-w', `${width}px`);
+      ratio = clampR(r.width, (r.right - ev.clientX) / r.width); root.style.setProperty('--dual-w', dualW());
       slim();
     };
     const up = () => {
       removeEventListener('pointermove', move); removeEventListener('pointerup', up);
-      if (moved) store.set(KEY.width, String(width));
+      if (moved) store.set(KEY.ratio, String(ratio));
     };
     addEventListener('pointermove', move); addEventListener('pointerup', up);
   }
   // 나란히 짝 칸이 좁으면 업데이트·설정을 메인 칸 머리로 (style.css .dual-slim) — 폭을 끌거나 브라우저 창 크기가 바뀔 때마다
   function slim() {
-    root.classList.toggle('dual-slim', !!cur && layout === 'side' && (width || root.clientWidth / 2) < SLIM_W);
+    root.classList.toggle('dual-slim', !!cur && layout === 'side' && pairW(root.clientWidth) < SLIM_W);
   }
   // 겹친 창을 (x, y) 에 — 화면 밖으로 치워 둘 수 있다 (사용자 2026-12-06). 다시 잡아 오도록 좌우는 KEEP px, 위아래는 머리 줄이 화면에 남는다.
   // 넘친 부분은 #root 가 잘라 스크롤바가 생기지 않는다
