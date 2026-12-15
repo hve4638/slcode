@@ -193,6 +193,21 @@ test('acp: initialize→session/new(지시·slcode MCP), 도구·승인·turn.en
   } finally { await h3.close('test'); }
 });
 
+test('acp: 명령 목록이 session/new 뒤에 늦게 오면 기다려 주고, 끝내 오지 않으면 제한 시간 뒤 빈 목록 (ticket agy-commands-late)', async () => {
+  for (const [cmds, want] of [['300', ['goal', 'compact']], ['none', []]] as const) {
+    const { dir, work } = setup();
+    process.env.FAKE_AGY_CMDS = cmds;
+    const h = await serveSession({ dir, cwd: work, vendor: 'antigravity', web: false, permissionMode: 'default' });
+    const c = await connectSession(h.sock);
+    try {
+      await c.request('session.attach', { id: h.session.id });
+      const t0 = Date.now();
+      assert.deepEqual((await c.request('session.commands', { id: h.session.id })).map((x: any) => x.name), want, `FAKE_AGY_CMDS=${cmds}`);
+      if (cmds === 'none') assert.ok(Date.now() - t0 < 10000, '오지 않아도 제한 시간 뒤 답한다');
+    } finally { delete process.env.FAKE_AGY_CMDS; c.close(); await h.close('test'); }
+  }
+});
+
 test('acp: 설치되지 않은 agy 로는 벤더를 바꾸지 않는다, antigravity 세션은 fork·세션 파일을 거절', async () => {
   const { dir, work } = setup();
   process.env.SLCODE_AGY_BIN = path.join(dir, 'no-such-agy');

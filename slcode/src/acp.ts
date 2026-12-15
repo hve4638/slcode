@@ -44,6 +44,9 @@ export function acpVendor(vendor: string | null | undefined): AcpVendor | null {
   return vendor === 'antigravity' ? ANTIGRAVITY : null;
 }
 
+/** 첫 명령 목록을 기다리는 한도 — 오지 않으면 있는 것(빈 목록)을 준다 */
+const CMDS_WAIT_MS = 2000;
+
 export type AcpMcpServer = { name: string; command: string; args: string[]; env: { name: string; value: string }[] };
 
 export type AcpOptions = {
@@ -223,6 +226,9 @@ export class AcpSession extends AgentSession {
   private hasModes = false;
   private config: ConfigOption[] = [];
   private cmds: Command[] = [];
+  /** 첫 available_commands_update(또는 프로세스 끝) — agy 는 session/new 응답 뒤에 따로 보낸다 */
+  private cmdsSeen: Promise<void>;
+  private cmdsGot: () => void = () => {};
   private ctx: { used: number; size: number } | null = null;
   private tools = new Set<string>(); // tool.start 를 낸 toolCallId
   private lim: { at: number; value: Limits } | null = null;
@@ -237,6 +243,7 @@ export class AcpSession extends AgentSession {
     this.v = opts.vendor;
     this.sessionId = opts.log.meta.vendorSessionId;
     this.mode = opts.permissionMode ?? opts.log.meta.permissionMode ?? null;
+    this.cmdsSeen = new Promise((r) => { this.cmdsGot = r; });
     this.ready = this.start();
   }
 
@@ -253,6 +260,7 @@ export class AcpSession extends AgentSession {
     readline.createInterface({ input: proc.stdout! }).on('line', (line) => this.onLine(line));
     const gone = (why: string) => {
       for (const w of this.waits.values()) w.rej(new RpcError(why, null)); this.waits.clear();
+      this.cmdsGot();
       if (!this.ended) { this.ended = true; this.emit({ kind: 'session.exit', reason: why }); this.emit({ kind: 'session.state', state: 'exited' }); }
     };
     proc.on('error', (e) => gone(`${this.v.bin} failed to start: ${e.message}`));
@@ -360,6 +368,7 @@ export class AcpSession extends AgentSession {
       case 'usage_update': if (typeof u.used === 'number' && typeof u.size === 'number') this.ctx = { used: u.used, size: u.size }; return;
       case 'available_commands_update':
         this.cmds = (u.availableCommands ?? []).map((c: any) => ({ name: String(c.name), description: String(c.description ?? ''), argumentHint: String(c.input?.hint ?? '') }));
+        this.cmdsGot();
         return;
       case 'config_option_update': this.applyConfig(u.configOptions); return;
       case 'current_mode_update': this.agentMode = u.currentModeId ?? this.agentMode; return;
@@ -502,7 +511,14 @@ export class AcpSession extends AgentSession {
   async setModel(model: string) { await this.ready; await this.setConfig('model', model); this.log.updateMeta({ model }); }
   async setEffort(effort: string) { await this.ready; await this.setConfig('thought_level', effort); this.log.updateMeta({ effort }); }
   async setMode(mode: string) { this.mode = mode; this.log.updateMeta({ permissionMode: mode }); await this.ready.catch(() => {}); await this.applyMode(); }
-  async commands(): Promise<Command[]> { await this.ready.catch(() => {}); return this.cmds; }
+  /** 화면은 붙을 때 한 번 묻는다 — 첫 목록을 CMDS_WAIT_MS 까지 기다린다 (ticket agy-commands-late A안, agy 1.5.30 은 session/new 응답 12ms 뒤) */
+  async commands(): Promise<Command[]> {
+    await this.ready.catch(() => {});
+    let t: NodeJS.Timeout | undefined;
+    await Promise.race([this.cmdsSeen, new Promise<void>((r) => { t = setTimeout(r, CMDS_WAIT_MS); })]);
+    clearTimeout(t);
+    return this.cmds;
+  }
   /** 플랜 한도 — 이 프로세스에서 10분에 한 번까지만 읽고 그사이엔 사본. 낡았으면 뒤에서 새로 받고 지금은 있는 것을 돌려준다 (/usage 는 약 6초) */
   async limits(): Promise<Limits> {
     if (this.v.usageArgs && !this.limFetch && (!this.lim || Date.now() - this.lim.at > LIMITS_TTL_MS)) {

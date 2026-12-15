@@ -1,6 +1,7 @@
 // 가짜 agy — `agy acp` 의 줄 단위 JSON-RPC 와 `agy -p /usage --output-format json` 을 흉내 낸다 (테스트용, 모델 호출 없음).
 // 응답 모양은 agy 1.5.16 실측(2026-11-29, ticket slcode-antigravity-vendor)을 따른다.
 // FAKE_AGY_LOG(또는 --log=)면 받은 요청(method·params)과, session/new·resume 에서 띄운 MCP 서버의 tools/list 결과를 그 파일에 한 줄씩 남긴다.
+// FAKE_AGY_CMDS=<ms> 면 명령 목록(available_commands_update)을 session/new·resume 응답 그만큼 뒤에, none 이면 보내지 않는다 (기본 5ms)
 // FAKE_AGY_NOAUTH=<1+지연 ms> 면 session/new 가 그만큼 뒤 -32000 로그인 필요로 실패한다 (로그인하지 않은 agy).
 // session/resume 은 sessionId 가 gone 이면 대화가 없다고 실패한다. 프롬프트 글로 턴을 고른다:
 //   (기본) run_command 도구 + 승인 요청(mode auto 면 묻지 않는다) → 'echo:<글>' 'decision=<optionId|cancelled|auto>'
@@ -57,10 +58,11 @@ function probeMcp(servers) {
 }
 
 const session = () => ({ sessionId: sid, modes: { currentModeId: state.mode, availableModes: ['default', 'accept-edits', 'auto', 'plan'].map((id) => ({ id, name: id })) }, configOptions: config(), _meta: { antigravity: { tier: { name: 'Fake Pro' } } } });
-const afterOpen = () => setTimeout(() => {
-  update({ sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'goal', description: 'Run until the goal is done.' }, { name: 'compact', description: 'Compact the conversation now.' }] });
-  update({ sessionUpdate: 'usage_update', used: 0, size: 1048576 });
-}, 5);
+const CMDS = process.env.FAKE_AGY_CMDS ?? '5';
+const afterOpen = () => {
+  if (CMDS !== 'none') setTimeout(() => update({ sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'goal', description: 'Run until the goal is done.' }, { name: 'compact', description: 'Compact the conversation now.' }] }), Number(CMDS));
+  setTimeout(() => update({ sessionUpdate: 'usage_update', used: 0, size: 1048576 }), 5);
+};
 
 async function turn(id, text) {
   if (GW) {

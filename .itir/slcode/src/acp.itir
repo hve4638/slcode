@@ -46,7 +46,7 @@ export class AcpSession {
     role: 에이전트 모드를 바꾸고(bypass 는 default) meta.permissionMode 에 남긴다
   }
   export fn commands() {
-    role: available_commands_update 로 받은 에이전트 슬래시 명령 — 화면은 / 목록에 agy 꼬리표를 달아 보이고 /fork 는 뺀다, 쳐서 보내면 글 그대로 session/prompt 로 가 에이전트가 처리한다 (사용자 2026-11-29 C안). 결과가 오지 않는 MCP 도구의 성공 카드는 화면이 결과 칸을 그리지 않는다 (B안)
+    role: available_commands_update 로 받은 에이전트 슬래시 명령. agy 는 session/new·resume 응답 뒤에 따로 보내고 화면은 붙을 때 한 번만 물어서, 열린 뒤 첫 목록을 2초까지 기다리고 오지 않으면 있는 것(빈 목록)을 준다 — 목록이 바뀌었다는 이벤트는 두지 않는다 (ticket agy-commands-late A안, 사용자 2026-12-15). 화면은 / 목록에 agy 꼬리표를 달아 보이고 /fork 는 뺀다, 쳐서 보내면 글 그대로 session/prompt 로 가 에이전트가 처리한다 (사용자 2026-11-29 C안). 결과가 오지 않는 MCP 도구의 성공 카드는 화면이 결과 칸을 그리지 않는다 (B안)
   }
   export fn systemPreview() -> AcpCapture {
     role: captureAcp 를 지금 모델마다 한 번 — 같은 모델이면 지난 것, 실패면 다음에 다시. core 의 session.promptPreview 가 labelSystem 으로 출처를 나눈다(Claude 와 같은 창)
