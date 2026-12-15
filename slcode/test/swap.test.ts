@@ -324,8 +324,8 @@ test('팀: 새 빌드로 serve 를 바꾸면 리더 core 에 이어 팀원 core 
   k.close(); b.close();
 });
 
-// ---- 벤더 전환 (ticket slcode-vendor-model-picker) — 첫 메시지 전에만, core 교체와 같은 길로 같은 세션 id 의 core 를 새 벤더로
-test('벤더 전환: 첫 메시지 전 claude → codex 는 같은 세션 id 로 core 를 바꾼다 — 화면 연결·초안은 그대로, effort 는 비우고, 첫 메시지 뒤엔 거절', async (t) => {
+// ---- 벤더 전환 (ticket slcode-vendor-model-picker) — 턴 사이에 core 교체와 같은 길로 같은 세션 id 의 core 를 새 벤더로
+test('벤더 전환: 첫 메시지 전 claude → codex 는 같은 세션 id 로 core 를 바꾼다 — 화면 연결·초안은 그대로, effort 는 비우고, 진행 중엔 거절', async (t) => {
   const dir = tmp('slcode-vendor-');
   const e = cli(dir, ['new', tmp('slcode-work-'), '--effort', 'high']);
   t.after(() => { if (alive(e.child)) e.child.kill('SIGKILL'); });
@@ -367,7 +367,7 @@ test('벤더 전환: 첫 메시지 전 claude → codex 는 같은 세션 id 로
 
   await a.call('session.send', { id, text: 'hello' });
   const r = await a.call('session.setVendor', { id, vendor: 'claude' });
-  assert.match(r.error?.message ?? '', /fixed after the first message/);
+  assert.match(r.error?.message ?? '', /진행 중인 작업/);
   assert.equal(await corePid(a), newCore);
   a.close();
   e.child.kill('SIGINT');
@@ -582,3 +582,82 @@ test('웹(진입 프로세스가 넘긴 연결): 다른 출처 페이지의 WS·
   e.child.kill('SIGTERM');
   await within(e.exit, 'e.exit');
 });
+
+for (const scenario of ['왕복', '원래 세션 삭제', '첨부로 재개 공간 부족', '기동 실패']) {
+  test('핸드오프 ' + scenario + ' 중에도 같은 화면과 원본 입력을 유지한다', async (t) => {
+    const dir = tmp('slcode-handoff-'), agy = path.resolve(import.meta.dirname, 'fixtures', 'fake-agy.mjs');
+    const e = cli(dir, ['new', tmp('slcode-work-'), '--vendor', 'codex'], 'ignore', undefined, {
+      SLCODE_AGY_BIN: process.execPath + ' ' + agy, FAKE_AGY_LOG: path.join(dir, 'agy'),
+      FAKE_CODEX_INPUT: path.join(dir, 'input'), FAKE_CODEX_CALLS: path.join(dir, 'calls'),
+      FAKE_AGY_NOAUTH: scenario === '기동 실패' ? '100' : undefined,
+      FAKE_CODEX_NEAR_FULL: scenario === '첨부로 재개 공간 부족' ? '1' : undefined,
+      FAKE_CODEX_LOST: scenario === '원래 세션 삭제' ? '1' : undefined,
+    });
+    t.after(() => { if (alive(e.child)) e.child.kill('SIGINT'); });
+    const a = await screen(await within(e.first, 'e.first'));
+    t.after(() => a.close());
+    const id = (await a.call('server.info')).result.session;
+    const log = () => EventLog.open(corePaths(dir).sessionsDir, id)!;
+    const read = (file: string) => fs.readFileSync(path.join(dir, file), 'utf8').trim().split('\n').map(s => JSON.parse(s));
+    const call = async (method: string, params = {}) => {
+      const r = await a.call('session.' + method, { id, ...params });
+      assert.ifError(r.error);
+      return r.result;
+    };
+    const turn = async (text: string) => {
+      const before = log().lastSeq;
+      const attachments = text === 'A2' && scenario === '첨부로 재개 공간 부족' ? [{ name: '새 그림', mediaType: 'image/png', data: 'eA==' }] : [];
+      await call('send', { text, attachments });
+      if (text === 'A2') {
+        const req = await a.until(m => m.params?.seq > before && m.params.ev?.kind === 'approval.requested');
+        await call('approve', { requestId: req.params.ev.requestId, decision: 'deny' });
+      }
+      await a.until(m => m.params?.seq > before && m.params.ev?.kind === 'turn.end' && m.params.ev.ok);
+    };
+    const change = async (vendor: string) => {
+      await call('setVendor', { vendor });
+      await call('models');
+      const { info } = await call('attach', { since: log().lastSeq });
+      assert.equal(info.vendor, vendor);
+      assert.ok(!('handoff' in info));
+    };
+    await call('attach');
+    await call('models');
+    await turn('no-call');
+    const original = log().meta.vendorSessionId;
+    assert.ok(original);
+    if (scenario === '기동 실패') {
+      await call('setDraft', { text: '초안' });
+      await call('setVendor', { vendor: 'antigravity' });
+      await waitFor(async () => log().meta.vendor === 'codex');
+      const r = await call('attach');
+      assert.equal(r.draft, '초안');
+      assert.equal(r.info.vendorSessionId, original);
+      assert.equal(log().meta.handoff, undefined);
+    } else {
+      await change('antigravity');
+      await turn('B1');
+      await change('codex');
+      await turn('A2');
+      assert.ok(read('calls').some(r => r.method === 'thread/resume'));
+      const sent = read('input')[1];
+      assert.match(sent, /User: B1[\s\S]*<\/slcode-handoff>\n\nA2$/);
+      assert.equal(sent.includes('User: no-call'), scenario !== '왕복');
+      assert.equal(read('input').length, 2);
+      if (scenario === '첨부로 재개 공간 부족') assert.ok(log().all.some(x => x.ev.kind === 'turn.start' && x.ev.attachments?.[0]?.name === '새 그림'));
+      await change('antigravity');
+      await turn('B2');
+      assert.ok(read('agy').some(r => r.method === 'session/resume' && r.params.sessionId === 'conv-1'));
+      const prompts = read('agy').filter(r => r.method === 'session/prompt').map(r => r.params.prompt[0].text);
+      assert.match(prompts[0], /User: no-call[\s\S]*B1$/);
+      assert.match(prompts[1], /User: A2[\s\S]*B2$/);
+      assert.doesNotMatch(prompts[1], /no-call|User: B1/);
+      for (const text of [...prompts, sent]) assert.equal(text.split('<slcode-handoff>').length, 2);
+      assert.deepEqual(log().all.flatMap(x => x.ev.kind === 'turn.start' ? [x.ev.text] : []), ['no-call', 'B1', 'A2', 'B2']);
+      assert.equal(log().meta.handoff?.pending, undefined);
+    }
+    a.close();
+    e.child.kill('SIGINT');
+    assert.equal(await within(e.exit, 'e.exit'), 0);
+  });
+}

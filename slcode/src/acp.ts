@@ -2,6 +2,7 @@
 // stdio 위 JSON-RPC 를 줄 단위로 주고받는다(codex.ts 와 같은 틀). initialize → session/new | session/resume → 턴마다 session/prompt.
 // 벤더마다 다른 것은 AcpVendor 설정 하나 — 첫 벤더는 antigravity(`agy acp`, agy 1.5.16 실측 2026-11-24·27·29, 조사 ws docs/report/slcode-gemini-antigravity-research.md).
 // 로그인은 사용자의 agy 로그인을 그대로 쓴다 — authenticate 로 로그인 흐름을 열지 않고, 로그인 필요(-32000)는 알리기만 한다 (사용자 결정 2026-11-24).
+import { missingSession } from './handoff.js';
 import { spawn, type ChildProcess } from 'node:child_process';
 import readline from 'node:readline';
 import { randomUUID } from 'node:crypto';
@@ -278,9 +279,11 @@ export class AcpSession extends AgentSession {
         catch (e) {
           if (isAuth(e)) throw e;
           // 대화를 찾지 못했다 — 새 대화로 (Codex 의 thread/resume not found 와 같은 대체). 지난 턴이 있던 세션만 알린다
-          if (this.log.since(0).some((x) => x.ev.kind === 'turn.end')) this.notice(`이전 ${this.v.label} 대화(${this.sessionId})를 이어 가지 못해 새 대화로 시작합니다 (${(e as Error).message}) — 위의 지난 턴은 모델이 기억하지 못합니다`);
+          if (!missingSession(this.log)) {
+            if (this.log.all.some((x) => x.ev.kind === 'turn.end')) this.notice(`이전 ${this.v.label} 대화(${this.sessionId})를 이어 가지 못해 새 대화로 시작합니다 (${(e as Error).message}) — 위의 지난 턴은 모델이 기억하지 못합니다`);
+            this.log.updateMeta({ vendorSessionId: null });
+          }
           this.sessionId = null;
-          this.log.updateMeta({ vendorSessionId: null });
         }
       }
       // slcode 고정 지시·팀 지시는 새 대화에만 — 에이전트 기본 프롬프트 뒤에 덧붙는다 (Codex 의 developerInstructions 와 같은 자리)
@@ -452,9 +455,10 @@ export class AcpSession extends AgentSession {
   }
 
   // ---- 턴
-  send(text: string, origin: string | null = null, attachments: Attachment[] = []) {
+  send(text: string, origin: string | null = null, attachments: Attachment[] = [], handoff = '') {
     const key = randomUUID();
     this.turnStart(key, text, origin, attachments); // 턴 중이면 큐에서 꺼낼 때
+    text = handoff + text;
     if (this.state === 'idle' && !this.turning) { this.emit({ kind: 'session.state', state: 'running' }); void this.startTurn(text, attachments); }
     else this.queue.push({ key, text, attachments }); // 기동 전·턴 중이면 턴 끝 뒤에
   }

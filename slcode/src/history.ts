@@ -3,6 +3,7 @@
 //   claude  Agent SDK getSessionMessages — 살아 있는 줄기(rewind 곁가지·sidechain·meta 제외), 마지막 compact 뒤만 (Claude Code 가 resume 때 싣는 범위)
 //   codex   app-server thread/read 의 turns (codex.ts readThread)
 // 벤더 기록은 공개 계약이 아니다 — 모르는 항목은 건너뛴다.
+import { originalInput } from './handoff.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { getSessionMessages } from '@anthropic-ai/claude-agent-sdk';
@@ -82,7 +83,7 @@ export function claudeEvents(msgs: ClaudeMsg[]): TimedEvent[] {
     if (m.origin?.kind === 'task-notification') continue;
     const cmd = tag(text, 'command-name'), bash = tag(text, 'bash-input');
     const prompt = cmd ? `${cmd.trim()} ${tag(text, 'command-args')?.trim() ?? ''}`.trim() : bash !== undefined ? `! ${bash.trim()}` : text;
-    push(at, { kind: 'turn.start', text: prompt, origin: null,
+    push(at, { kind: 'turn.start', text: originalInput(prompt), origin: null,
       ...(files.length ? { attachments: files.map((b, i) => ({ name: `${b.type} ${i + 1}`, mediaType: b.source?.media_type ?? b.type, size: Math.floor(((b.source?.data?.length ?? 0) * 3) / 4) })) } : {}) });
   }
   end();
@@ -101,7 +102,7 @@ export function codexEvents(turns: any[]): TimedEvent[] {
     if (um) {
       const parts: any[] = um.content ?? [];
       const images = parts.filter((p) => p.type === 'image' || p.type === 'localImage');
-      push({ kind: 'turn.start', text: parts.filter((p) => p.type === 'text').map((p) => p.text).join('\n'), origin: null,
+      push({ kind: 'turn.start', text: originalInput(parts.filter((p) => p.type === 'text').map((p) => p.text).join('\n')), origin: null,
         ...(images.length ? { attachments: images.map((p, i) => ({ name: p.path ? path.basename(p.path) : `image ${i + 1}`, mediaType: p.url?.match(/^data:([^;,]+)/)?.[1] ?? 'image', size: 0 })) } : {}) });
     }
     for (const it of items) {
@@ -145,6 +146,7 @@ export async function pullHistory(log: EventLog, from: string, mark: { vendorSes
     const evs = unrewound(log.all);
     let found = false, lost = false, next: number | null = null;
     for (let i = evs.length - 1; i >= 0 && !found; i--) {
+      if (evs[i].seq <= (log.meta.handoff?.boundary ?? 0)) break;
       const ev = evs[i].ev;
       if (ev.kind === 'turn.start') next = evs[i].seq;
       const id = ev.kind === 'turn.end' || ev.kind === 'session.imported' ? ev.uuid : null;

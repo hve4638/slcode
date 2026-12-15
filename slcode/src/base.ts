@@ -105,7 +105,8 @@ export abstract class AgentSession {
   extraInfo: () => Partial<SessionInfo> = () => ({});
 
   info(): SessionInfo {
-    return { ...this.log.meta, state: this.state, live: this.state !== 'exited', seq: this.seq, ...this.extraInfo() };
+    const { handoff, ...meta } = this.log.meta;
+    return { ...meta, state: this.state, live: this.state !== 'exited', seq: this.seq, ...this.extraInfo() };
   }
 
   onEvent(fn: (e: LoggedEvent) => void): () => void { this.listeners.add(fn); return () => this.listeners.delete(fn); }
@@ -114,6 +115,7 @@ export abstract class AgentSession {
 
   /** 벤더가 아니라 core 가 알리는 일 — 기록에 error 이벤트로 남는다 (inspect 를 껐다 등) */
   notice(message: string) { this.emit({ kind: 'error', message }); }
+  compacted() { this.emit({ kind: 'context.compacted', trigger: 'handoff', preTokens: null }); }
   /** core 가 이 세션을 열었다(기동마다) — 기록에 session.opened 로 남는다 */
   opened(source: 'startup' | 'resume') { this.emit({ kind: 'session.opened', source }); }
 
@@ -170,7 +172,7 @@ export abstract class AgentSession {
   /** 벤더에 넣었지만 아직 어느 턴도 받지 않은 입력 수 — idle 경계에서도 다음 턴이 줄 서 있을 수 있다 */
   abstract get queued(): number;
   abstract pendingApprovals(): ApprovalRequest[];
-  abstract send(text: string, origin?: string | null, attachments?: Attachment[]): void;
+  abstract send(text: string, origin?: string | null, attachments?: Attachment[], handoff?: string): void;
   abstract models(): Promise<ModelsResult>;
   abstract setModel(model: string): Promise<void>;
   abstract setEffort(effort: string): Promise<void>;

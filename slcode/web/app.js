@@ -172,7 +172,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   let modelName = '', modelKey = '', effortNow = null; // modelKey — 지금 모델의 이름·id 를 소문자로 이은 것, 모델별 한도 이름과 견준다
   const keyOf = (m, id) => [m?.displayName, m?.resolvedModel, m?.value, id].join(' ').toLowerCase();
   const paintModel = () => { modelLbl.textContent = effortNow ? `${modelName} · ${effortNow}` : modelName; };
-  // 벤더 토글 — 첫 메시지 전에만 바꾼다(session.setVendor: 같은 세션 id 로 core 를 새 벤더로 다시 띄운다). 그 뒤엔 지금 벤더만 칠한 채 흐리게 둔다
+  // 벤더 토글 — 턴 사이에도 같은 세션 id 로 core 를 새 벤더로 다시 띄운다.
   // custom (ticket slcode-custom-provider, 사용자 결정 2026-11-25) — 셋째 칸. 누르면 프로바이더별로 묶인 모델을 보이고, 모델을 고르면 그 프로바이더의 엔진으로 바꾼다.
   // claude·codex·antigravity 칸도 누르면 그 벤더의 기억해 둔 목록을 보이고, 모델을 고르면 공식 계정의 그 벤더로 바꾼다 — showVendor (antigravity 는 사용자가 로그인한 agy, ticket slcode-antigravity-vendor).
   // segTab 은 메뉴가 열린 동안 보고 있는 다른 칸 (닫으면 지금 세션의 칸으로)
@@ -191,22 +191,33 @@ export function mountAgentFront(root, transport, opts = {}) {
   const tabNow = () => segTab ?? vendorNow();
   const prvDlg = h('dialog', { class: 'settings prvdlg', onclose: () => { if (current) void loadModels(); } }); // 프로바이더 관리 창 — openProviders
   closeOnBackdrop(prvDlg);
+  const vendorLocked = () => busyNow || info?.locked || switching;
   function paintVendor() {
-    const cur = switching ? (switching.custom ? 'custom' : switching.vendor) : tabNow(), locked = turned || !!switching;
+    const cur = switching ? (switching.custom ? 'custom' : switching.vendor) : tabNow(), locked = !!vendorLocked();
     vendorSeg.classList.toggle('locked', locked);
-    vendorSeg.title = turned ? '첫 메시지 뒤에는 벤더를 바꿀 수 없습니다' : switching ? `${switching.name} 로 바꾸는 중…` : '';
+    vendorSeg.title = busyNow ? '진행 중인 작업이 끝나면 벤더를 바꿀 수 있습니다' : switching ? `${switching.name} 로 바꾸는 중…` : '';
     // 잠겼을 때는 칸의 이름 풍선을 빼서 토글 전체의 사유(vendorSeg.title)가 보이게 한다
     vendorSeg.replaceChildren(...Object.keys(VENDOR_NAME).map((v) => h('button', { class: `seg ${v}`, title: locked ? null : VENDOR_NAME[v], 'aria-label': VENDOR_NAME[v], 'aria-pressed': String(v === cur), 'aria-disabled': String(locked), onclick: () => (v === 'custom' ? showCustom() : showVendor(v)) },
       vendorIcon(v))));
   }
-  function showCustom() { if (turned || switching || !models) return; segTab = 'custom'; renderModels(); }
+  function showCustom() { if (vendorLocked() || !models) return; segTab = 'custom'; renderModels(); }
   // 벤더 칸은 보기만 한다 — 기억해 둔 그 벤더의 목록을 보이고, 모델을 고를 때 뒤에서 바꾼다 (ticket slcode-model-switch-wait, 사용자 결정 2026-11-29 안 1).
   // 기억해 둔 것이 없으면(Antigravity 처음 등) 목록을 받으려고 바로 바꾼다
   function showVendor(v) {
-    if (turned || switching || !models) return;
+    if (vendorLocked() || !models) return;
     if (v !== vendorNow() && !models.cached?.[v]?.length) {
       // 처음 쓰는 벤더 — 설치·로그인이 필요하면 바꾸지 않고 그 칸에 설치·로그인 줄을 보인다 (없는 벤더로 바꾸면 뜨지 못하고 되돌아간다)
-      loginInfo(v).then((r) => { loginKnown.set(v, r); if (needsLogin(r)) { segTab = v; renderModels(); } else switchVendor(v); }, () => switchVendor(v));
+      switching = { name: VENDOR_NAME[v], vendor: v };
+      paintVendor();
+      loginInfo(v).catch(() => null).then((r) => {
+        const pending = switching.send;
+        switching = null;
+        if (r) loginKnown.set(v, r);
+        if (r && needsLogin(r)) { segTab = v; renderModels(); return; }
+        switchVendor(v);
+        if (switching) switching.send = pending;
+        else paintVendor();
+      });
       return;
     }
     segTab = v === vendorNow() ? null : v; renderModels();
@@ -214,7 +225,9 @@ export function mountAgentFront(root, transport, opts = {}) {
   modelMenu.addEventListener('toggle', (e) => { if (e.newState === 'closed' && segTab) { segTab = null; if (models) renderModels(); } });
   /** prov 를 주면 그 프로바이더의 model 로 (엔진은 prov.vendor), 아니면 공식 계정의 v — pick 은 기억해 둔 목록에서 고른 모델(새 벤더가 뜬 뒤 넣는다) */
   function switchVendor(v, prov = null, model, pick = null) {
-    if (turned || switching || !current || (v === (info?.vendor ?? 'claude') && (prov?.id ?? null) === (models?.provider?.id ?? null))) return;
+    if (vendorLocked() || !current || (v === (info?.vendor ?? 'claude') && (prov?.id ?? null) === (models?.provider?.id ?? null))) return;
+    saveDraft(true);
+    let readyToSend = false;
     switching = { name: prov?.name ?? VENDOR_NAME[v], vendor: v, custom: !!prov, pick }; segTab = null;
     if (pick) { modelName = pick.displayName; modelKey = keyOf(pick); effortNow = null; paintModel(); renderSide(); } // effort 는 새 벤더 기본으로 돌아간다
     // 그 벤더의 마지막 목록(session.models 의 cached)이 있으면 곧바로 그려 고를 수 있게 한다 — 고른 모델은 새 벤더가 뜬 뒤 그 목록에 있을 때 넣는다
@@ -227,17 +240,27 @@ export function mountAgentFront(root, transport, opts = {}) {
       .then(async () => {
         loadStatus(); loadCommands(); loadMcp(); loadPlugins(); paintHero();
         const r = await rpc('session.models', { id: current }); // 새 벤더가 뜬 뒤에 온다 — 그때까지 고른 것을 넣는다
+        if (info?.vendor !== v || (r.provider?.id ?? null) !== (prov?.id ?? null) || !r.models.length) return;
         const pick = switching.pick;
-        if (!pick || !r.models.length) return; // 빈 목록 — 새 벤더가 뜨지 못했다. core 가 옛 벤더로 되돌린다
+        if (!pick) { readyToSend = true; return; }
         // 같은 모델의 value 가 때마다 다르다 — Claude 는 fable 이었다가 claude-fable-5-2[1m] 로 온다 (2026-11-29 실측). 이름·풀린 id 로도 찾는다
         const base = (x) => (x ?? '').replace(/\[.*\]$/, '');
         const hit = r.models.find((m) => m.value === pick.value) ?? r.models.find((m) => m.displayName === pick.displayName)
           ?? r.models.find((m) => m.value !== 'default' && pick.resolvedModel && base(m.resolvedModel) === base(pick.resolvedModel));
-        if (hit) await rpc('session.setModel', { id: current, model: hit.value });
+        if (hit) {
+          await rpc('session.setModel', { id: current, model: hit.value });
+          readyToSend = true;
+        }
         else push(h('div', { class: 'meta' }, `${pick.displayName} 모델은 지금 계정의 ${switching.name} 목록에 없어 기본 모델로 돕니다`));
       })
       .catch((e) => { push(h('div', { class: 'meta err' }, e.message)); })
-      .finally(async () => { switching = null; await loadModels(); paintVendor(); });
+      .finally(() => {
+        const pending = switching.send;
+        switching = null;
+        paintVendor();
+        void loadModels();
+        if (readyToSend && info?.vendor === v) pending?.();
+      });
   }
   // 시작 프로필 — 첫 메시지 전에 채팅창 가운데에서 고른다 (ticket slcode-session-profile, 사용자 2026-10-30). session.setProfile 은 setVendor 처럼 같은 세션 id 로
   // core 를 그 프로필로 다시 띄운다. 첫 메시지 뒤엔 가운데 고르기를 감추고 사이드바의 프로필 줄(ticket chat-profile-switch)이나 세션 구성 창의 세션 탭에서 고른다 — 턴이 끝난 뒤 같은 대화로 다시 뜬다
@@ -1684,6 +1707,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   function setState(state) {
     pill.className = `pill ${state}`; pill.textContent = STATE_LABEL[state] ?? state;
     busyNow = state === 'running' || state === 'requires_action';
+    paintVendor();
     if (popOpen === 'flow') paintWk(); // flow 목록의 메인 행 (ticket slcode-flow-status-line)
     showBusy(state === 'running');
     if (busyNow && picker.el.isConnected) showDock(); // 메시지 턴 등이 시작됐다 — session.rewind 는 idle 에서만 된다
@@ -2957,11 +2981,11 @@ export function mountAgentFront(root, transport, opts = {}) {
     modelMenu.replaceChildren(vendorSeg, ...top.map(item), h('button', { class: 'item toggle', onclick: () => more.classList.toggle('open') }, '더 많은 모델'), more, effortBox ?? '',
       switching ? h('div', { class: 'note' }, `${switching.name} 시작 중…`) : '');
   }
-  /** custom 칸 — 프로바이더마다 이름 줄 + 모델. 지금 프로바이더의 모델은 session.setModel(item), 다른 프로바이더의 모델은 그 엔진으로 바꾼다(첫 메시지 전만).
+  /** custom 칸 — 프로바이더마다 이름 줄 + 모델. 지금 프로바이더의 모델은 session.setModel(item), 다른 프로바이더의 모델은 그 엔진으로 바꾼다.
    *  맨 아래 "프로바이더 관리" 는 시작 화면과 같은 관리 창을 연다 */
   function customItems(r, cur, item) {
     const mine = r.provider?.id ?? null;
-    const groups = (r.providers ?? []).filter((p) => !turned || p.id === mine);
+    const groups = r.providers ?? [];
     const out = [];
     for (const p of groups) {
       out.push(h('div', { class: 'grp' }, h('span', {}, p.name), h('span', { class: 'eng' }, p.vendor)));
@@ -3012,6 +3036,16 @@ export function mountAgentFront(root, transport, opts = {}) {
     // 보내면 명령 메뉴를 닫는다 — Enter 든 전송 버튼이든 (ticket slcode-slash-menu-stays-open)
     if (slashMenu.matches(':popover-open')) slashMenu.hidePopover();
     const typed = resolveSlash(input.value.trim()), t = pendingQuotes.length ? withQuotes(typed) : typed; if ((!t && !pendingFiles.length) || !current) return;
+    // 전환 도중 Enter를 눌러도 고른 모델이 준비된 뒤에만 보낸다. 실패하거나 초안을 수정하면 그대로 둔다.
+    if (switching) {
+      const id = current, value = input.value, files = [...pendingFiles], quotes = [...pendingQuotes];
+      const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+      switching.send = () => {
+        if (current === id && input.value === value && same(files, pendingFiles) && same(quotes, pendingQuotes)) send();
+      };
+      saveDraft(true);
+      return;
+    }
     if (t === '/fork' && !pendingFiles.length) { input.value = ''; input.style.height = ''; paintInputHl(); canSend(); hist.reset(); saveDraft(true); void fork(null); return; }
     if (t === '/exit' && !pendingFiles.length && info?.parent?.kind === 'pair') { input.value = ''; input.style.height = ''; paintInputHl(); canSend(); hist.reset(); saveDraft(true); opts.dual.exit(current); return; }
     if (t === '/new' && !pendingFiles.length && info?.parent?.kind === 'pair') { input.value = ''; input.style.height = ''; paintInputHl(); canSend(); hist.reset(); saveDraft(true); void newPair(); return; }
@@ -3019,7 +3053,10 @@ export function mountAgentFront(root, transport, opts = {}) {
     const attachments = pendingFiles.splice(0).map(({ dataUrl, ...a }) => { if (a.mediaType.startsWith('image/')) sentFiles.set(a.name, dataUrl); return a; });
     chips.innerHTML = ''; pendingQuotes.length = 0; quoteRow.replaceChildren();
     input.value = ''; input.style.height = ''; paintInputHl(); canSend(); argRes = null; argSeq++; hist.reset();
-    const go = () => rpc('session.send', { id: current, text: t, ...(attachments.length ? { attachments } : {}) }).catch((e) => push(h('div', { class: 'meta err' }, e.message)));
+    const go = () => rpc('session.send', { id: current, text: t, ...(attachments.length ? { attachments } : {}) }).catch((e) => {
+      restoreInput(t, attachments);
+      push(h('div', { class: 'meta err' }, e.message));
+    });
     // 첫 메시지 전에 고른 프로필은 지금 core 에 넣는다 — 바꾼 뒤에 보낸다(serve 가 교체 중의 요청을 새 core 로 넘긴다). 바꾸지 못해도 메시지는 보낸다(사유는 sendProfile 이 알린다)
     if (!turned && profWant && !profPending) profPending = sendProfile().finally(() => { profPending = null; });
     if (profPending) void profPending.then(go); else void go();

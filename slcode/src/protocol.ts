@@ -345,8 +345,8 @@ export type Methods = {
   'session.setModel': { params: { id: string; model: string }; result: { ok: true } };
   /** 다음 턴부터 쓸 effort (low·medium·high·xhigh·max, 모델마다 efforts 로 가능한 값) — 세션 한정 설정층(SDK applyFlagSettings)이라 설정 파일엔 안 남고 meta 에 남아 --resume 뒤에도 유지 */
   'session.setEffort': { params: { id: string; effort: string }; result: { ok: true } };
-  /** 세션의 벤더를 바꾼다 — 첫 메시지(turn.start) 전에만, 아니면 bad_request. 같은 세션 id 로 core 를 새 벤더로 다시 띄운다(core.replaced 뒤 중계가 다시 붙는다).
-   *  모델·effort 는 새 벤더 기본으로 비운다. codex 실행 파일이 뜨지 않으면 바꾸지 않고 bad_request (ticket slcode-vendor-model-picker, 사용자 결정 2026-10-23).
+  /** 세션의 벤더를 바꾼다 — 첫 메시지 뒤에는 idle에서 다음 질문에 아직 전달하지 않은 대화를 붙인다. 같은 세션 id 로 core 를 새 벤더로 다시 띄운다(core.replaced 뒤 중계가 다시 붙는다).
+   *  복귀할 때는 해당 벤더의 이전 모델·effort를 복원한다. codex 실행 파일이 뜨지 않으면 바꾸지 않고 bad_request (ticket slcode-vendor-model-picker, 사용자 결정 2026-10-23).
    *  provider 를 주면 그 프로바이더의 model 로 (vendor 는 그 프로바이더의 엔진), 주지 않거나 null 이면 공식 계정 (ticket slcode-custom-provider) */
   'session.setVendor': { params: { id: string; vendor: Vendor; provider?: string | null; model?: string }; result: { ok: true } };
   /** 진행 턴 중단 — 대기 항목(session.queue)도 거둬 session.restored 로 화면 입력창에 돌려준다 (ticket slcode-queued-message-bubble) */

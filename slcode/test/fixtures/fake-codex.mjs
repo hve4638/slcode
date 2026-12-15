@@ -74,6 +74,9 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     case 'turn/start': {
       reply({ turn: { id: 't-1', status: 'inProgress' } });
       const text = m.params.input.find((i) => i.type === 'text')?.text ?? '';
+      if (process.env.FAKE_CODEX_NEAR_FULL) notify('thread/tokenUsage/updated', { threadId: thread.id, turnId: 't-1',
+        tokenUsage: { last: { totalTokens: 185000, inputTokens: 184900, outputTokens: 100 }, modelContextWindow: 250000 } });
+      if (process.env.FAKE_CODEX_INPUT) fs.appendFileSync(process.env.FAKE_CODEX_INPUT, JSON.stringify(text) + '\n');
       notify('turn/started', { threadId: thread.id, turn: { id: 't-1' } });
       if (text === 'auth-fail') { // 로그인 없는 codex 의 꼴 (codex-cli 0.159 실측 2026-10-15): 재시도 알림들 → 마지막 오류 → turn/completed failed
         const error = (message) => ({ message, codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 401 } }, additionalDetails: null });

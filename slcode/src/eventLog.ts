@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { HistorySummary, LoggedEvent, OutlineItem, PromptTurn, SessionInfo, TeamOptions, TeamAgent, Vendor } from './protocol.js';
+import type { Handoff } from './handoff.js';
 import type { Worktree } from './worktree.js';
 import type { PromptRef } from './promptLibrary.js';
 import { cwdSlug, sessionDir, sessionRoots } from './paths.js';
@@ -19,6 +20,8 @@ export type SessionMeta = {
   cwd: string;
   title: string | null;
   vendorSessionId: string | null;
+  /** 이전 벤더 세션과 다음 일반 입력에 보낼 범위. 프로세스를 교체해도 유지한다. */
+  handoff?: Handoff;
   createdAt: number;
   /** 마지막 턴이 끝난 시각 */
   updatedAt?: number;
@@ -276,6 +279,7 @@ export class EventLog {
 
   /** 저장만 된 세션의 SessionInfo (live=false, state=exited) */
   storedInfo(): SessionInfo {
-    return { ...this.meta, state: 'exited', live: false, seq: this.lastSeq };
+    const { handoff, ...meta } = this.meta;
+    return { ...meta, state: 'exited', live: false, seq: this.lastSeq };
   }
 }

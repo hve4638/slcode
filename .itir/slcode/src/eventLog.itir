@@ -30,7 +30,7 @@ export class EventLog {
     role: 메모리 + jsonl 한 줄 (동기 write — 순서 보장)
   }
   export fn updateMeta(patch) {
-    role: vendorSessionId·title·updatedAt·closedAt 등 갱신 (tmp 뒤 rename)
+    role: 벤더 전환의 복귀 지점과 미전달 범위(handoff)는 세션 폴더 안에만 보관한다. vendorSessionId·title·updatedAt·closedAt 등 갱신 (tmp 뒤 rename)
   }
   export fn storedInfo() -> SessionInfo {
     role: 저장만 된 세션의 SessionInfo — state exited·live false

@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { ClaudeSession } from './session.js';
 import { CodexSession, codexRunnable } from './codex.js';
@@ -51,7 +51,8 @@ import { latestVersion, promptNames, sessionPrompt, type PromptRef } from './pro
 import { claudeSessionExists } from './vendor.js';
 import { codexReads, extraFiles, type ExtraLoad } from './contextFiles.js';
 import { claudeConnection, claudeThinking, codexProviderArgs, codexProviderEnv, getProvider, modelLimits, providerOpenError, readProviders, type Provider } from './provider.js';
-import { cachedModels, prefetchModels, saveModels } from './modelCache.js';
+import { cachedModels, loginDir, prefetchModels, saveModels } from './modelCache.js';
+import { handoffInput, missingSession, rebuild, recoverHandoff, switchConversation } from './handoff.js';
 import { agentPaths, currentBuilds, loadSessionPlugins, reloadSessionPlugins, sessionCandidates, sessionLoads, SESSION_LINKS, unlinkSessionPlugins, type Loaded, type SessionPlugins } from 'slcode-plugin/agentPlugins';
 import { HookRunner, type LoadedCommand } from 'slcode-plugin/hookRunner';
 import { commandTable, completeInput, fullName, resolveCommand } from './pluginCommands.js';
@@ -113,8 +114,8 @@ export type CoreOptions = {
   profile?: string;
   /** 시작 화면에서 연 새 세션 — meta.fromStart 로 남긴다 */
   fromStart?: boolean;
-  /** 벤더 전환으로 뜬 core — 첫 메시지 전에 새 벤더가 뜨지 못하면 meta 를 이 옛 벤더 값으로 되돌려 다시 띄운다 (ticket slcode-model-switch-wait, 사용자 결정 2026-11-29) */
-  revert?: { vendor: Vendor; provider?: string; model?: string; effort?: string };
+  /** 벤더 전환으로 뜬 core — 전환 뒤 첫 입력 전에 새 벤더가 뜨지 못하면 meta 를 이 옛 벤더 값으로 되돌려 다시 띄운다 (ticket slcode-model-switch-wait, 사용자 결정 2026-11-29) */
+  revert?: Pick<SessionMeta, 'vendor' | 'provider' | 'model' | 'effort' | 'vendorSessionId' | 'handoff' | 'forkFrom' | 'forkAt' | 'inspect'>;
   /** 새 세션의 env (ticket slcode-new-session-env) — meta.env 로 남겨 띄울 때마다 벤더 env 에 넣는다. 이어받는 세션에 주면 bad_request */
   env?: Record<string, string>;
   /** 새 세션의 세션 인자 (ticket slcode-agent-plugin-part-when) — meta.params 로 남겨 띄울 때마다 SLCODE_PARAM_<이름> env·에이전트 플러그인 part 조건·js/ts 훅에 준다. 이어받는 세션에 주면 bad_request */
@@ -175,6 +176,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     // 메뉴에서 뺀 옛 모드(acceptEdits·plan)는 auto 로 고쳐 쓴다 — core 교체도 이 길이라 업데이트 뒤 첫 기동에서 바뀐다 (ticket slcode-permission-modes-three)
     if (found.meta.permissionMode && !isMode(found.meta.permissionMode)) found.updateMeta({ permissionMode: 'auto' });
     logFile = found;
+    recoverHandoff(logFile);
   } else {
     if (!isDir(opts.cwd)) throw new CoreError(ERR.badRequest, `not a folder: ${opts.cwd}`);
     if (opts.profile !== undefined && !getProfile(opts.profile, P.dir)) throw new CoreError(ERR.badRequest, `no profile ${opts.profile} (slcode profile list)`);
@@ -422,8 +424,10 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   // claude 가 오래된 기록을 지우기도 한다. --resume 하면 "No conversation found" 로 세션이 닫힌다. 지난 턴이 있던 세션이면 세션이 생긴 뒤 알린다
   let lostVendor: string | null = null;
   if (claude && logFile.meta.vendorSessionId && !claudeSessionExists(logFile.meta.vendorSessionId, { ...env, ...agent?.env, ...load?.env })) {
-    if (logFile.since(0).some((e) => e.ev.kind === 'turn.end')) lostVendor = logFile.meta.vendorSessionId;
-    logFile.updateMeta({ vendorSessionId: null });
+    if (!missingSession(logFile)) {
+      if (logFile.all.some((e) => e.ev.kind === 'turn.end')) lostVendor = logFile.meta.vendorSessionId;
+      logFile.updateMeta({ vendorSessionId: null });
+    }
   }
   // 세션을 열 때(core 기동마다) SessionStart 를 돌린다 — message 는 바로 화면에, context 는 첫 프롬프트에 (ticket slcode-session-open-notice, 사용자 2026-11-01)
   const openSource = logFile.meta.vendorSessionId ? 'resume' : 'startup';
@@ -596,9 +600,42 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   const mine = (id: unknown) => { if (id !== sid) throw new CoreError(ERR.badRequest, `this process serves session ${sid} only`); return session; };
   const webs = () => [...conns].flatMap((c) => (c.web ? [c.web] : []));
   type Handler<K extends MethodName> = (conn: Conn, params: Methods[K]['params']) => Promise<Methods[K]['result']> | Methods[K]['result'];
-  /** 첫 메시지 전·쉬는 중에만 바꾸는 것(벤더·시작 프로필) — 바꾸면 core 를 다시 띄우므로 그 교체를 따라올 소유자여야 한다 */
-  function beforeFirst(s: AgentSession, what: string) {
-    if (s.log.all.some((e) => e.ev.kind === 'turn.start')) throw new CoreError(ERR.badRequest, `the ${what} is fixed after the first message`);
+  const openedAt = logFile.lastSeq;
+  const scope = (v: Vendor, p: Provider | null) => createHash('sha256')
+    .update(JSON.stringify([v, p?.id, p?.baseUrl, loginDir(v, env)])).digest('hex');
+  // 벤더가 실제로 재개됐는지 확인한 뒤에만 차이를 넣는다. 메일과 로컬 명령은 준비해 둔 범위를 소모하지 않는다.
+  async function sendInput(text: string, origin: string | null, attachments: Attachment[], relay = false) {
+    if (logFile.meta.handoff?.pending && session.state === 'starting') await session.models();
+    const h = logFile.meta.handoff;
+    if (!h?.pending || h.pending.started || origin === 'mail' || (!attachments.length && text.trim() === '/compact')) {
+      session.send(text, origin, attachments);
+      return;
+    }
+    const usage = await session.context().catch(() => null);
+    if (closed || session.state !== 'idle') throw new CoreError(ERR.badRequest, '벤더가 준비되지 않아 입력을 보내지 않았습니다');
+    const max = provider && modelLimits(limited(), logFile.meta.model).context;
+    const context = max ? { max, tokens: usage?.tokens ?? 0 } : usage;
+    const prefix = handoffInput(logFile, context, text, attachments);
+    // 메뉴에서 다른 크기의 모델을 골랐거나 입력·첨부를 더해 복귀 세션에 맞지 않는 경우.
+    // 아직 보내지 않은 이 요청만 기존 교체 중계가 새 core에 한 번 넘긴다.
+    if (!prefix.fits && h.pending.expected && h.pending.expected === session.vendorSessionId &&
+        relay && !waiting.length && !pending.length && !asks.size && !bg.size && !flow.running) {
+      logFile.updateMeta({ vendorSessionId: null, handoff: rebuild(h.pending.through, h.saved) });
+      void replace(PKG, true);
+      throw new CoreError(ERR.retiring, 'rebuilding the conversation in a fresh session');
+    }
+    if (prefix.turns && !prefix.text) throw new CoreError(ERR.badRequest, '이전 대화를 넣을 공간이 부족합니다. 입력이나 첨부를 줄여 주세요');
+    if (!prefix.fits) session.compacted();
+    logFile.updateMeta({ handoff: { ...h, pending: { ...h.pending, started: logFile.lastSeq + 1 } } });
+    try { session.send(text, origin, attachments, prefix.text); }
+    catch (e) { logFile.updateMeta({ handoff: h }); throw e; }
+  }
+  /** core 교체를 따라올 소유자여야 한다. 첫 턴 뒤에는 진행 중인 작업도 확인한다. */
+  function checkSwitch(s: AgentSession, what: string) {
+    if (s.log.all.some((e) => e.ev.kind === 'turn.start')) {
+      if (what !== 'vendor') throw new CoreError(ERR.badRequest, `the ${what} is fixed after the first message`);
+      if (!calm() || s.queued || s.unread().length) throw new CoreError(ERR.badRequest, '진행 중인 작업이 끝난 뒤 벤더를 바꿀 수 있습니다');
+    }
     if (closed || retire || switching || (s.state !== 'idle' && s.state !== 'starting') || s.pendingApprovals().length || pending.length || asks.size || waiting.length || draining) throw new CoreError(ERR.badRequest, `the ${what} can be switched only while the session is idle`);
     if (owner && !owner.follows) throw new CoreError(ERR.badRequest, 'the session owner cannot follow a core replacement (an older slcode started it)');
   }
@@ -687,9 +724,18 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       // 기다리는 명령 뒤에, 턴 중이면 idle 까지 core 가 쥐고 있다가 하나씩 한 턴으로 (ticket slcode-queued-message-bubble, 사용자 결정 2026-11-08)
       const ref = typeof p.ref === 'string' ? p.ref : undefined;
       if (!mail && (waiting.length || draining || busy())) { waiting.push({ id: randomUUID(), text: p.text, att, ref, origin }); queueChanged(); if (!origin) activity.sent(); return { ok: true, state: s.state }; }
-      if (!mail) await freshLimits();
-      nextRef = ref ?? null;
-      s.send(p.text, origin, att);
+      if (!mail && logFile.meta.handoff?.pending) {
+        draining = true;
+        try {
+          await freshLimits();
+          nextRef = ref ?? null;
+          await sendInput(p.text, origin, att, true);
+        } finally { draining = false; drainWaiting(); flushMail(); }
+      } else {
+        if (!mail) await freshLimits();
+        nextRef = ref ?? null;
+        s.send(p.text, origin, att);
+      }
       if (!origin) activity.sent(); // 사람이 보낸 것만
       return { ok: true, state: s.state };
     },
@@ -731,16 +777,21 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
         if (model && model !== logFile.meta.model) await s.setModel(model);
         return { ok: true };
       }
-      const check = () => beforeFirst(s, 'vendor');
+      const check = () => checkSwitch(s, 'vendor');
       check();
       // 설치돼 있지 않은 codex 로 바꾸면 새 core 의 벤더 기동이 실패해 세션이 닫힌다 — 띄워 보고 못 뜨면 그대로 둔다
       if (p.vendor === 'codex') { const why = await codexRunnable(env); if (why) throw new CoreError(ERR.badRequest, `codex is not available: ${why}`); }
       const nextAcp = acpVendor(p.vendor);
       if (nextAcp) { const why = await acpRunnable(nextAcp, env); if (why) throw new CoreError(ERR.badRequest, `${nextAcp.bin} is not available: ${why}`); }
+      const active = logFile.all.some(e => e.ev.kind === 'turn.start');
+      const context = active ? await s.context().catch(() => null) : null;
       check(); // 띄워 보는 사이 턴이 들어왔을 수 있다
-      const back = { vendor: logFile.meta.vendor ?? 'claude', provider: logFile.meta.provider, model: logFile.meta.model ?? undefined, effort: logFile.meta.effort ?? undefined };
-      // 벤더 세션·모델·effort 는 옛 벤더의 것이다 — 새 벤더 기본으로 (undefined 는 meta 파일에서 빠진다)
-      logFile.updateMeta({ vendor: p.vendor, provider: prov?.id, vendorSessionId: null, model, effort: undefined });
+      const m = logFile.meta;
+      const back = { vendor: m.vendor, provider: m.provider, model: m.model, effort: m.effort,
+        vendorSessionId: m.vendorSessionId, forkAt: m.forkAt, forkFrom: m.forkFrom, handoff: m.handoff, inspect: m.inspect };
+      const next = switchConversation(logFile, scope(m.vendor, provider), scope(p.vendor, prov), context);
+      logFile.updateMeta({ ...next, vendor: p.vendor, provider: prov?.id, forkFrom: undefined, forkAt: undefined,
+        model: model ?? next.model, effort: next.effort });
       log(`vendor switched to ${p.vendor} — replacing this core`);
       void replace(PKG, true, back); // retiring 을 바로 세운다. 이 응답은 연결이 끝나기 전에 나간다
       return { ok: true };
@@ -763,7 +814,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       if (p.profile === now.name && !now.missing) return { ok: true };
       const meta = { profile: p.profile === DEFAULT_PROFILE ? undefined : p.profile, prompt: promptRefOf(next.prompt, P.dir) };
       if (!s.log.all.some((e) => e.ev.kind === 'turn.start')) {
-        beforeFirst(s, 'profile');
+        checkSwitch(s, 'profile');
         // 벤더 세션은 옛 프로필의 로드 설정으로 열린 것이다 — 첫 메시지 전이라 버려도 잃는 것이 없고, 옛 벤더가 내려가기를 기다리지 않는다(fresh)
         logFile.updateMeta({ ...meta, vendorSessionId: null });
         log(`profile switched to ${p.profile} — replacing this core`);
@@ -1289,8 +1340,13 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     if (parentId && e.ev.kind === 'turn.start') { turnRef = nextRef; nextRef = null; }
     if (parentId && e.ev.kind === 'turn.end') answered = true;
     if (e.ev.kind === 'session.state' && e.ev.state === 'idle') { maybeEndWithAnswer(); maybeEndDecided(); }
-    // 벤더 전환으로 뜬 core 가 첫 메시지 전에 새 벤더를 띄우지 못했다(로그인 없음 등) — 닫지 않고 옛 벤더로 되돌린다. 기동 중(close 전)이면 끝에서
-    if (e.ev.kind === 'session.exit' && opts.revert && !logFile.all.some((x) => x.ev.kind === 'turn.start')) { revertPending = true; if (closeFn) revertVendor(); }
+    if (e.ev.kind === 'turn.end' && logFile.meta.handoff?.pending?.started) {
+      const h = logFile.meta.handoff;
+      const rejected = !e.ev.ok && !e.ev.interrupted && (!e.ev.uuid || e.ev.errorKind === 'auth');
+      logFile.updateMeta({ handoff: { ...h, pending: rejected ? { ...h.pending!, started: undefined } : undefined } });
+    }
+    // 전환 뒤 첫 입력 전에 기동이 실패하면 옛 벤더로 되돌린다.
+    if (e.ev.kind === 'session.exit' && opts.revert && !logFile.since(openedAt).some((x) => x.ev.kind === 'turn.start')) { revertPending = true; if (closeFn) revertVendor(); }
     else if (e.ev.kind === 'session.exit') { broadcast('session.closed', { id: sid, reason: e.ev.reason }); const r = `session exited: ${e.ev.reason}`; if (closeFn) void closeFn(r); else earlyExit = r; }
     if (e.ev.kind === 'task') { if (e.ev.phase === 'ended') bg.delete(e.ev.taskId); else if (e.ev.background) bg.add(e.ev.taskId); }
     if (retire) setImmediate(maybeRetire); // idle 에서 밀린 메시지가 턴으로 들어갔는지 본 뒤에
@@ -1460,15 +1516,19 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
           const w = waiting.shift()!;
           queueChanged();
           if ('cmd' in w) await hooks!.runCommand(w.cmd.plugin, w.cmd.name, w.args, { cwd });
-          else { nextRef = w.ref ?? null; session.send(w.text, w.origin, w.att); }
+          else {
+            nextRef = w.ref ?? null;
+            try { await sendInput(w.text, w.origin, w.att); }
+            catch (e) { giveBack([w]); session.notice((e as Error).message); }
+          }
         }
-      } finally { draining = false; }
+      } finally { draining = false; flushMail(); }
     })();
   }
   const mailCalm = () => session.state === 'idle' || session.state === 'starting';
   // 밀린 것(lazy): idle(첫 프롬프트 전 starting 포함)이고 벤더에 줄 선 턴이 없으면 즉시, 아니면 다음 idle 에. 여러 통은 한 턴으로 (사용자 결정 2026-09-27)
   function flushMail() {
-    if (closed || !pending.length || busy()) return;
+    if (closed || !pending.length || busy() || (draining && logFile.meta.handoff?.pending)) return;
     deliverMail(pending.splice(0));
   }
   function deliverMail(batch: Mail[]) {
@@ -1546,7 +1606,8 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     const r = opts.revert!, name = (v: Vendor, prov?: string) => (prov ? getProvider(P.dir, prov)?.name ?? prov : VENDOR_LABEL[v]);
     session.notice(`${name(logFile.meta.vendor ?? 'claude', logFile.meta.provider)} 를 띄우지 못해 ${name(r.vendor, r.provider)} 로 되돌렸습니다`);
     log(`vendor ${logFile.meta.vendor} did not start — back to ${r.vendor}`);
-    logFile.updateMeta({ vendor: r.vendor, provider: r.provider, vendorSessionId: null, model: r.model, effort: r.effort });
+    logFile.updateMeta({ vendor: r.vendor, provider: r.provider, vendorSessionId: r.vendorSessionId, model: r.model,
+      effort: r.effort, forkFrom: r.forkFrom, forkAt: r.forkAt, handoff: r.handoff, inspect: r.inspect });
     void replace(PKG, true); // 되돌린 벤더도 못 뜨면 그때는 닫는다 — revert 를 넘기지 않는다
   }
   /** fresh — 새 core 가 옛 벤더 대화를 이어받지 않는다(벤더 전환). 옛 벤더가 내려가기를 기다리지 않고 새 core 를 띄운다. revert — 새 core 가 새 벤더를 못 띄우면 돌아갈 값 */
@@ -1580,7 +1641,14 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     store?.close();
     try {
       // 권한 모드·모델·inspect 는 meta 를 따른다 — 기동 때의 opts.permissionMode 를 넘기면 그 뒤 바꾼 모드가 되돌아간다
-      const next = await spawnCore({ dir: P.dir, cwd, resume: sid, raw: opts.raw, ...(revert ? { revert } : {}) }, pkg);
+      const start = { dir: P.dir, cwd, resume: sid, raw: opts.raw };
+      const next = await spawnCore({ ...start, revert }, pkg).catch((e) => {
+        if (!revert) throw e;
+        // 세션 소켓을 열기 전에 새 core가 실패했다. 기존 대화와 초안으로 복귀한다.
+        log(`vendor startup failed: ${(e as Error).message}`);
+        logFile.updateMeta(revert);
+        return spawnCore(start, pkg);
+      });
       log(`replaced by core ${next.pid}`);
       broadcast('core.replaced', { pid: next.pid ?? 0, version: next.version ?? '' });
     } catch (e) {

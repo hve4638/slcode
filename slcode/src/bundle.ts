@@ -2,6 +2,7 @@
 // 개발 서버를 다른 머신·다른 폴더로 옮길 때 세션 하나를 화면 기록(slcode)과 모델 기억(벤더 transcript)까지 파일 하나로 옮긴다 — `slcode export <s> <파일>`·`slcode import <파일> [폴더]`.
 // 파일은 gzip 한 JSON 하나. 담은 기록의 내용(transcript 의 cwd 칸·본문의 경로)은 고치지 않는다 — 과거 실행 위치의 기록이고, 실행 위치는 들여온 폴더(meta.cwd)다.
 // 들여오기는 늘 새 세션 id·새 벤더 세션이다: 원본 transcript 를 벤더 설정 폴더의 제자리에 놓고 `import --from` 처럼 복제한다.
+import { rebuild } from './handoff.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -34,7 +35,7 @@ export function exportBundle(log: EventLog, stateDir: string, file: string): Exp
   const m = log.meta;
   if (m.vendor === 'antigravity') throw new Error('session files are not supported for antigravity sessions');
   let vendor: Bundle['vendor'] = null;
-  if (m.vendorSessionId) {
+  if (m.vendorSessionId && !m.handoff?.pending) {
     const found = findVendorSession(m.vendorSessionId, m.vendor);
     if (!found) throw new Error(`${m.vendor} session ${m.vendorSessionId} is not on this machine — cannot export the conversation`);
     // Claude: <id>.jsonl 과 같은 이름의 폴더(서브에이전트 기록·긴 도구 출력). Codex: rollout 하나
@@ -49,7 +50,9 @@ export function exportBundle(log: EventLog, stateDir: string, file: string): Exp
     try { const d = JSON.parse(fs.readFileSync(path.join(dir, 'prompt.json'), 'utf8')).description; if (typeof d === 'string') description = d; } catch {}
     try { prompt = { ...m.prompt, data: fs.readFileSync(path.join(dir, `v${m.prompt.version}.json`), 'utf8'), description }; } catch {}
   }
-  const b: Bundle = { format: FORMAT, version: VERSION, exportedAt: Date.now(), meta: m, events: [...log.all], prompt, vendor };
+  const meta = m.handoff ? { ...m, vendorSessionId: vendor?.sessionId ?? null,
+    handoff: m.handoff.pending ? rebuild(m.handoff.pending.through) : { saved: {}, boundary: m.handoff.boundary } } : m;
+  const b: Bundle = { format: FORMAT, version: VERSION, exportedAt: Date.now(), meta, events: [...log.all], prompt, vendor };
   const out = zlib.gzipSync(JSON.stringify(b));
   fs.writeFileSync(file, out, { flag: 'wx', mode: 0o600 });
   return { bytes: out.length, vendorFiles: vendor?.files.length ?? 0 };
@@ -116,6 +119,7 @@ export async function importBundle(file: string, sessionsDir: string, stateDir: 
     createdAt: m.createdAt, updatedAt: m.updatedAt, closedAt: Date.now(), permissionMode: opts.mode ?? m.permissionMode, raw: m.raw,
     model: m.model, effort: m.effort, inspect: m.inspect, agentPlugins: m.agentPlugins, provider: m.provider, profile: m.profile, prompt: m.prompt, env: m.env, params: m.params, noTeam: m.noTeam,
     ...(!claude && b.vendor ? { forkFrom: b.vendor.sessionId } : {}),
+    handoff: m.handoff && (b.vendor ? { saved: {}, boundary: m.handoff.boundary } : rebuild(m.handoff.boundary)),
     movedFrom: { id: m.id, cwd: m.cwd, exportedAt: b.exportedAt },
   });
   for (const e of events) log.append(e);

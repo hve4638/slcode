@@ -2,6 +2,7 @@
 // stdio 위 JSON-RPC 를 줄 단위(개행)로 주고받는다. initialize → initialized → thread/start | thread/resume → 턴마다 turn/start.
 // 알림을 protocol.ts 의 벤더 중립 이벤트로 정규화하고, 서버→클라이언트 요청(승인·질문)을 approval.requested 로 낸다.
 // 권한 모드는 Codex 의 approvalPolicy·sandboxPolicy 로 턴마다 넘긴다 (t3code 선례 안: on-request/workspace-write 가 기본).
+import { missingSession } from './handoff.js';
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -253,8 +254,10 @@ export class CodexSession extends AgentSession {
         // 지난 턴이 있던 세션만 알린다 — 턴 없는 thread 는 rollout 이 없어 늘 여기로 온다(0.5.8 까지 thread/start 의 id 를 바로 남겼다). 죽은 id 는 지운다 (ticket slcode-resume-empty-claude)
         catch (e) {
           if (!/not found|no rollout/i.test((e as Error).message)) throw e;
-          if (this.log.since(0).some((x) => x.ev.kind === 'turn.end')) this.notice(`이전 Codex 대화(thread ${this.threadId})를 찾지 못해 새 대화로 시작합니다 — 위의 지난 턴은 모델이 기억하지 못합니다`);
-          this.log.updateMeta({ vendorSessionId: null });
+          if (!missingSession(this.log)) {
+            if (this.log.all.some((x) => x.ev.kind === 'turn.end')) this.notice(`이전 Codex 대화(thread ${this.threadId})를 찾지 못해 새 대화로 시작합니다 — 위의 지난 턴은 모델이 기억하지 못합니다`);
+            this.log.updateMeta({ vendorSessionId: null });
+          }
         }
       }
       // slcode import --fork — 원본은 두고 갈라 낸 새 thread 로 (원본이 없으면 새 thread 로 대체하지 않고 실패)
@@ -441,9 +444,10 @@ export class CodexSession extends AgentSession {
   }
 
   // ---- 턴
-  send(text: string, origin: string | null = null, attachments: Attachment[] = []) {
+  send(text: string, origin: string | null = null, attachments: Attachment[] = [], handoff = '') {
     const key = randomUUID();
     this.turnStart(key, text, origin, attachments); // 턴 중이면 큐에서 꺼낼 때
+    text = handoff + text;
     if (this.state === 'idle') { this.emit({ kind: 'session.state', state: 'running' }); void this.startTurn(text, attachments); }
     else this.queue.push({ key, text, attachments }); // 진행 중이면 turn/completed 뒤에
   }

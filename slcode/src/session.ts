@@ -1,6 +1,7 @@
 // Claude 어댑터 — 세션 하나 = SDK query() 하나 (streaming input, 상시 프로세스, t3code ClaudeAdapter 와 같은 꼴).
 // SDK 메시지를 protocol.ts 의 벤더 중립 이벤트로 정규화해 EventLog 에 남기고 구독자에게 낸다.
 // 승인(canUseTool)은 Deferred 로 무기한 기다린다 — interrupt·close·프로세스 종료만 cancelled 로 푼다 (사용자 결정 2026-09-26).
+import { rebuild } from './handoff.js';
 import { query, type Options, type Query, type SDKMessage, type SDKSystemMessage, type SDKUserMessage, type PermissionResult, type PermissionUpdate } from '@anthropic-ai/claude-agent-sdk';
 import { captureOriginal, captureSystem, type Capture, type SystemCapture } from './promptCapture.js';
 import { randomUUID } from 'node:crypto';
@@ -166,12 +167,12 @@ export class ClaudeSession extends AgentSession {
   }
 
   /** 턴 넣기 — 한 호출. 큐에 넣으면 CLI 가 집어간다. running 이면 SDK 가 다음 도구 결과와 함께 같은 턴에 넣는다 (도구 호출이 더 없으면 그 턴 뒤 새 턴 — SDK 0.3.282 실측 2026-11-07) */
-  send(text: string, origin: string | null = null, attachments: Attachment[] = []) {
+  send(text: string, origin: string | null = null, attachments: Attachment[] = [], handoff = '') {
     const uuid = randomUUID();
     this.turnStart(uuid, text, origin, attachments); // 턴 중이면 CLI 가 꺼낼 때(command_lifecycle started)
     if (this.state === 'idle') this.emit({ kind: 'session.state', state: 'running' });
     this.turnUuids.push(uuid);
-    this.input.push({ type: 'user', uuid, message: { role: 'user', content: buildContent(text, attachments) as any }, parent_tool_use_id: null } as unknown as SDKUserMessage);
+    this.input.push({ type: 'user', uuid, message: { role: 'user', content: buildContent(handoff + text, attachments) as any }, parent_tool_use_id: null } as unknown as SDKUserMessage);
   }
 
   /** 벤더 모델 목록 — SDK 가 init 뒤에 답한다 */
@@ -312,11 +313,16 @@ export class ClaudeSession extends AgentSession {
     const i = evs.findIndex((e) => e.seq === seq && e.ev.kind === 'turn.start');
     if (i < 0) throw new Error(`no turn at seq ${seq}`);
     // 유지 지점: 앞 턴의 끝, 또는 가져온 표지(slcode import) — 표지는 가져온 턴들 뒤에 서고 uuid 는 그때 벤더 쪽 마지막 항목이다. 대상보다 앞의 것만 본다
-    const prev = evs.slice(0, i).reverse().find((e) => e.ev.kind === 'turn.end' || e.ev.kind === 'session.imported')?.ev as Extract<CoreEvent, { kind: 'turn.end' | 'session.imported' }> | undefined;
+    const before = evs.slice(0, i).reverse();
+    const boundary = this.log.meta.handoff?.boundary ?? 0;
+    const prev = before.filter(e => e.seq > boundary).find((e) => e.ev.kind === 'turn.end' || e.ev.kind === 'session.imported')?.ev as Extract<CoreEvent, { kind: 'turn.end' | 'session.imported' }> | undefined;
     // 표지에 uuid 가 없으면 새 벤더 세션으로 갈 수밖에 없다 — 가져온 대화가 사라진다
-    if (prev?.kind === 'session.imported' && !prev.uuid) throw new Error('cannot rewind before the imported conversation');
+    if (!boundary && prev?.kind === 'session.imported' && !prev.uuid) throw new Error('cannot rewind before the imported conversation');
     this.resumeAt = prev?.uuid ?? null;
-    if (!this.resumeAt) this.log.updateMeta({ vendorSessionId: null });
+    if (!this.resumeAt) {
+      const through = before.find(e => e.ev.kind === 'turn.end')?.seq;
+      this.log.updateMeta({ vendorSessionId: null, handoff: boundary && through ? rebuild(through) : undefined });
+    }
     this.lastUuid = this.resumeAt; // 벤더 쪽 마지막 항목은 이제 유지 지점 — 다음 turn.end 가 옛 uuid 를 물지 않게
     // 재기동은 기다리지 않는다 (ticket slcode-rewind-latency) — 옛 claude 는 stdin 을 닫고 0.5초쯤 뒤에 내려가 기다리면 화면이 그만큼 늦다.
     // 큐를 먼저 바꾼다 — 옛 생성기의 대기자가 큐에 남아 새 프롬프트를 삼킨다 (2026-09-27 실측). 그사이 보낸 프롬프트는 새 큐에 쌓여 새 프로세스가 받는다.

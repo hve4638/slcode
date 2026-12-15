@@ -3,6 +3,7 @@
 // Claude 는 지금 SDK forkSession(upToMessageId)으로 가르고, Codex 는 복제본의 첫 기동이 thread/fork(lastTurnId)로 가른다(meta.forkFrom·forkAt).
 // 화면 기록은 벤더 기록에서 옮겨 쓴다(pullHistory, slcode import 와 같다) — 되돌리기가 쓰는 uuid 가 복제본 벤더 세션의 것이어야 한다.
 // `slcode fork`(cli.ts)와 화면의 /fork·응답 아래 복제 버튼(serve.fork)이 같이 쓴다
+import { rebuild } from './handoff.js';
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { EventLog, unrewound } from './eventLog.js';
@@ -19,22 +20,34 @@ export async function forkSession(sessionsDir: string, id: string, opts: { seq?:
   if (m.vendor === 'antigravity') throw new CoreError(ERR.badRequest, 'fork is not supported for antigravity sessions');
   // 복제 지점 — 턴 끝(turn.end)이나 가져온 표지(session.imported) 중 벤더 지점(uuid)이 있는 것. 되돌려 버린 턴은 벤더 쪽에도 없다
   const evs = unrewound(src.all);
-  const marks = evs.filter((e) => (e.ev.kind === 'turn.end' || e.ev.kind === 'session.imported') && e.ev.uuid);
+  const marks = evs.filter((e) => m.handoff ? e.ev.kind === 'turn.end' : (e.ev.kind === 'turn.end' || e.ev.kind === 'session.imported') && e.ev.uuid);
   const at = opts.seq === undefined ? marks.at(-1) : marks.find((e) => e.seq === opts.seq);
-  if (!at || !m.vendorSessionId) throw new CoreError(ERR.badRequest, opts.seq === undefined ? `session ${m.id} has no finished turn to fork yet` : `no finished turn at seq ${opts.seq} in session ${m.id}`);
+  if (!at || (!m.handoff && !m.vendorSessionId)) throw new CoreError(ERR.badRequest, opts.seq === undefined ? `session ${m.id} has no finished turn to fork yet` : `no finished turn at seq ${opts.seq} in session ${m.id}`);
   if (!fs.existsSync(m.cwd)) throw new CoreError(ERR.badRequest, `session folder is gone: ${m.cwd}`);
   const point = (at.ev as { uuid: string }).uuid;
   const claude = m.vendor === 'claude';
-  const vsid = claude ? await forkClaude(m.vendorSessionId, m.cwd, point) : null;
+  const vsid = claude && !m.handoff ? await forkClaude(m.vendorSessionId!, m.cwd, point) : null;
   const n = EventLog.list(sessionsDir).filter((x) => x.parent?.kind === 'fork' && x.parent.id === m.id).length + 1;
   const log = EventLog.create(sessionsDir, {
     id: randomUUID().slice(0, 8), vendor: m.vendor, cwd: m.cwd, title: opts.title ?? `${m.title ?? m.id} (forked${n > 1 ? ` ${n}` : ''})`, vendorSessionId: vsid, createdAt: Date.now(),
     permissionMode: m.permissionMode, raw: m.raw, model: m.model, effort: m.effort, profile: m.profile, prompt: m.prompt, env: m.env, params: m.params, agentPlugins: m.agentPlugins, inspect: m.inspect,
-    ...(claude ? {} : { forkFrom: m.vendorSessionId, forkAt: point }),
+    provider: m.provider,
+    ...(m.handoff ? { handoff: rebuild(at.seq) } : claude ? {} : { forkFrom: m.vendorSessionId!, forkAt: point }),
     parent: { id: m.id, kind: 'fork', seq: at.seq },
   });
+  // 벤더마다 기록의 일부만 안다. 분기 지점까지 slcode에 남은 원문으로 새 대화를 시작한다.
+  if (m.handoff) {
+    for (const e of evs) {
+      if (e.seq > at.seq) break;
+      log.append(e);
+    }
+    log.append({ seq: at.seq + 1, at: Date.now(), ev: { kind: 'session.imported', vendor: m.vendor,
+      vendorSessionId: m.vendorSessionId ?? '', uuid: null, fork: true } });
+    log.close();
+    return log;
+  }
   // Claude 복제본은 이미 지점까지만 있고 uuid 가 새로 매겨졌다. Codex 는 원본 thread 를 지점까지 읽는다(turn id 는 thread/fork 뒤에도 같다)
-  try { await pullHistory(log, vsid ?? m.vendorSessionId, { vendorSessionId: m.vendorSessionId, fork: true }, claude ? undefined : point); }
+  try { await pullHistory(log, vsid ?? m.vendorSessionId!, { vendorSessionId: m.vendorSessionId!, fork: true }, claude ? undefined : point); }
   catch (e) { log.close(); EventLog.remove(sessionsDir, log.meta.id); throw new CoreError(ERR.badRequest, `could not read ${m.vendor} session ${m.vendorSessionId}: ${(e as Error).message}`); }
   log.close();
   const tip = evs.filter((e) => e.ev.kind === 'turn.end' && e.seq <= at.seq).at(-1); // 지점이 가져온 표지면 그 앞의 턴

@@ -1,0 +1,35 @@
+import { LoggedEvent, Attachment } from './protocol'
+import { unrewound, EventLog, SessionMeta } from './eventLog'
+
+role: 벤더 사이에 전달할 대화 (ticket slcode-vendor-handoff). slcode의 원문에서 되감은 턴을 빼고 대상이 떠나 있던 범위만 뽑는다. 모델에 보낼 때만 인용문으로 감싼다. 새 질문과 과거 기록은 섞어 저장하지 않는다.
+
+export fn handoffHistory(events, after, through, limit) -> Record {
+  role: after 다음부터 through까지, 사용자 글·답변·도구 결과와 빠진 첨부 수를 구한다. 되감기로 기준점이 없어진 경우 전체 범위로 계산하고 재개 불가를 표시한다. 압축 명령·생각·하위 작업·원시 응답은 제외한다. 인용문 안의 태그 문자를 이스케이프한다. 답변이 그대로 인용한 전송문은 반복하지 않는다. 한도는 전송할 인용문의 UTF-8 바이트 수다. 넘치면 첫 요청과 최근 원문을 선별한다.
+}
+export fn handoffBudget(context, text, attachments) -> Int {
+  role: 대상의 문맥에서 이미 사용한 양, 새 질문과 첨부, 작업 여유를 제외한다. 텍스트는 UTF-8 바이트 수를 토큰의 보수적 추정값으로 쓴다. 사용량이 알려지지 않은 경우도 여유를 제한한다.
+}
+fn withoutEcho(text)
+
+export type Handoff
+export fn switchConversation(log, from, to, context) -> Record {
+  role: 이번 구간을 마친 벤더의 ID와 위치를 보관한다. 대상은 유효한 복귀 지점이 있고 문맥에 맞으면 재개하고, 나머지는 새 세션으로 시작한다. 재구성할 때도 모델과 effort는 보존한다. 질문 없이 되돌리면 이전 위치를 보존한다.
+}
+export fn handoffInput(log, context, text, attachments) -> Record {
+  role: 실제로 열린 벤더 ID를 확인해 다음 질문 앞에 붙일 글을 고른다. 원본 질문과 파일은 줄이지 않는다.
+}
+export fn recoverHandoff(log) {
+  role: 첫 전송 중 재시작할 때 종료된 턴은 확정하고, 불분명한 턴은 자동으로 다시 보내지 않는다.
+}
+fn excerpt(turns, limit)
+fn cut(text, limit, tail)
+
+export fn originalInput(text) -> Text {
+  role: 가져온 벤더 기록에서 생성한 인용문만 뺀다.
+}
+export fn rebuild(through, saved) -> Handoff {
+  role: 주어진 위치까지 원본 대화로 재구성할 준비를 한다.
+}
+export fn missingSession(log) -> Bool {
+  role: 사라진 벤더 대화를 새 세션으로 대체한다. 핸드오프를 쓴 세션만 복구한다.
+}
