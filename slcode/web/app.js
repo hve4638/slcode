@@ -1135,18 +1135,27 @@ export function mountAgentFront(root, transport, opts = {}) {
   // 카드·탭 아이콘(플러그인 icons/*.svg, views/session.js applyIcon)도 같은 모양·규칙이다 — 바꾸면 같이
   const BADGE = { sub: 'M14.6 14.5h7.8c1 0 1.5 1.1 1 1.9l-3.9 6.2c-.5.8-1.5.8-2 0l-3.9-6.2c-.5-.8 0-1.9 1-1.9z', team: 'M15.1 14.5h6.8a1.6 1.6 0 0 1 0 3.2h-6.8a1.6 1.6 0 0 1 0-3.2zM15.1 20.3h6.8a1.6 1.6 0 0 1 0 3.2h-6.8a1.6 1.6 0 0 1 0-3.2z' };
   const REL_NAME = { sub: '서브에이전트', team: '팀원' };
-  const markId = `vm${Math.random().toString(36).slice(2, 10)}`;
-  function paintMark() {
+  const markId = () => `vm${Math.random().toString(36).slice(2, 10)}`;
+  const relOf = () => (info.parent?.kind === 'child' ? (info.team?.inputControl ? 'sub' : 'team') : null);
+  /** 하네스 아이콘 svg — 머리 줄(mark)과 사이드챗 집중 전환 단추(화면 틀의 vendorMark)가 같은 모양을 쓴다. mask id 는 그릴 때마다 새로 */
+  function markSvg() {
     const v = info?.vendor;
-    mark.hidden = !v;
-    if (!v) return;
-    const custom = !!info.provider, rel = info.parent?.kind === 'child' ? (info.team?.inputControl ? 'sub' : 'team') : null;
+    if (!v) return null;
+    const custom = !!info.provider, rel = relOf(), id = markId();
     const body = custom ? `<path transform="scale(1.5)" d="${VENDOR_ICON.custom}"/>` : `<path${v === 'codex' ? ' fill-rule="evenodd"' : ''} d="${LOGOS[v] ?? LOGOS.claude}"/>`;
     const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', custom ? 'custom' : v);
-    s.innerHTML = rel ? `<mask id="${markId}"><rect width="24" height="24" fill="#fff"/><path d="${BADGE[rel]}" stroke="#000" stroke-width="3.6" stroke-linejoin="round"/></mask><g mask="url(#${markId})">${body}</g><path class="bd" d="${BADGE[rel]}"/>` : body;
+    s.innerHTML = rel ? `<mask id="${id}"><rect width="24" height="24" fill="#fff"/><path d="${BADGE[rel]}" stroke="#000" stroke-width="3.6" stroke-linejoin="round"/></mask><g mask="url(#${id})">${body}</g><path class="bd" d="${BADGE[rel]}"/>` : body;
+    return s;
+  }
+  function paintMark() {
+    const s = markSvg();
+    mark.hidden = !s;
+    opts.onMark?.(); // 화면 틀이 전환 단추의 아이콘을 다시 그린다
+    if (!s) return;
     mark.replaceChildren(s);
+    const v = info.vendor, rel = relOf();
     const leader = rel && family?.sessions.find((x) => x.id === info.parent.id);
-    mark.title = [custom ? models?.provider?.name ?? info.provider : VENDOR_NAME[v], rel ? `${REL_NAME[rel]} · 리더: ${leader ? famName(leader) : info.parent.id}` : null].filter(Boolean).join(' · ');
+    mark.title = [info.provider ? models?.provider?.name ?? info.provider : VENDOR_NAME[v], rel ? `${REL_NAME[rel]} · 리더: ${leader ? famName(leader) : info.parent.id}` : null].filter(Boolean).join(' · ');
   }
   const icon = (name) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.innerHTML = ICONS[name]; return s; };
   inspBtn.prepend(icon('inspect'));
@@ -3213,6 +3222,8 @@ export function mountAgentFront(root, transport, opts = {}) {
     rpc, get sessionId() { return current; }, get info() { return info; },
     /** side chat (ticket slcode-dual-chat) — 머리의 자리(화면 틀이 채운다), 인용 카드 넣기, 짝 세션 열기(serve.pair) */
     dualSlots: { left: dualLeft, right: dualRight },
+    /** 머리 줄과 같은 하네스 아이콘 (사이드챗 집중 전환 단추, ticket side-focus-icon-tabs) — 아직 붙지 않았으면 null */
+    vendorMark: markSvg,
     quote: addQuote,
     /** id(기본 이 세션)의 짝 — fresh 면 빈 새 짝 (serve.pair) */
     pair: (id = current, fresh = false) => rpc('serve.pair', { id, fresh }).then((r) => r.id),

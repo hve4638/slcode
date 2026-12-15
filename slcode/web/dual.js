@@ -2,7 +2,7 @@
 // 배치는 나란히(side)와 겹친 창(float) 둘 중 하나다 — 나란히는 가운데 경계선을 눌러, 겹친 창은 그 창 머리의 배치 단추로 배치 창을 연다.
 // 나란히의 짝 칸 폭은 경계선을 끌어 정한다(좁게 배치는 끌기와 겹쳐 뺐다, 사용자 2026-12-06).
 // 겹친 창은 숨기면 그 자리에 머리 줄만 남는다. 화면 밖으로 치워 둘 수도 있다.
-// 배치와 별개로 한 칸에 집중(focus)하면 다른 칸을 숨기고 이름 자리의 [메인 | 짝] 탭으로 오간다.
+// 배치와 별개로 한 칸에 집중(focus)하면 다른 칸을 숨기고 머리 줄 왼쪽 끝의 전환 단추(두 칸의 하네스 아이콘을 사선으로 나눈 것, ticket side-focus-icon-tabs)로 오간다.
 // 짝은 입력창의 /side 가 serve.pair 로 만든다(meta.parent {id, kind 'pair'}, 사용자 2026-12-05). 닫기는 짝 칸 입력창의 /exit, 막힌 짝을 빈 새 짝으로 갈아 끼우기는 /new(serve.pair fresh), 닫은 뒤에만 메인 머리에 '짝 열기'.
 // 짝은 빈 새 채팅으로 시작한다 — 벤더·프로필·모델은 그 칸에서 고른다 (ticket dualchat-any-vendor, 사용자 2026-12-12).
 // 머리 줄 (Fable·Astra 합의안, 사용자 2026-12-05): 업데이트·설정은 두 칸 중 한 곳에만(어느 칸인지는 style.css), 짝 칸은 이름 없이 비운다(사용자 2026-12-13).
@@ -104,7 +104,7 @@ export function dualLayout(host) {
     for (const s of new Set([...host.slots.values(), main])) if (s) paint(s); // 주소 / 로 연 첫 화면은 붙기 전까지 목록에 없다
   }
 
-  /** 머리 자리를 채운다. 왼쪽(이름 자리): 짝은 비우고, 집중 중이면 [메인 | 짝] 탭(가려진 칸이 일하거나 응답을 기다리면 점).
+  /** 머리 자리를 채운다. 왼쪽: 집중 중이면 하네스 아이콘 자리에 [메인 / 짝] 전환 단추(가려진 칸이 일하거나 응답을 기다리면 점), 아니면 비운다.
    *  오른쪽: 두 칸 모두 집중, 단 겹친 창이면 메인은 집중 대신 아무것도 없고 짝은 배치·숨기기를 더한다(사용자 2026-12-06). 닫기 단추는 없다 — 짝 칸에서 /exit.
    *  혼자 열린 짝은 '메인과 함께', 짝을 닫아 둔 메인은 '사이드챗 열기' */
   function paint(slot) {
@@ -112,11 +112,7 @@ export function dualLayout(host) {
     if (!slots) return;
     const left = [], right = [];
     const role = cur?.main === slot ? 'main' : cur?.pair === slot ? 'pair' : null;
-    if (role && focus) left.push(h('span', { class: 'dual-tabs' }, ...['main', 'pair'].map((r) => {
-      const s = r === 'main' ? cur.main : cur.pair, busy = focus !== r && (s.state === 'running' || s.state === 'requires_action');
-      return h('button', { class: focus === r ? 'cur' : '', title: busy ? (s.state === 'running' ? '실행 중' : '응답 필요') : null, onclick: () => { focus = r; keys = r; sync(); s.front.shown?.(); } },
-        r === 'main' ? '메인' : '사이드챗', busy ? h('i', { class: `dot ${s.state}` }) : null);
-    })));
+    if (role && focus) left.push(h('span', { class: 'dual-sw' }, swBtn('main'), h('i', { class: 'sl' }), swBtn('pair')));
     if (role === 'pair') {
       if (layout === 'float' && !focus) right.push(layoutBtn(), mini ? btn('restore', '펼치기', unfold) : btn('mini', '숨기기', fold));
       right.push(focusBtn('pair'));
@@ -129,6 +125,13 @@ export function dualLayout(host) {
     }
     slots.left.replaceChildren(...left);
     slots.right.replaceChildren(...right);
+  }
+  /** 집중 전환 단추의 한쪽 — 그 칸의 하네스 아이콘. 보이는 칸은 원래 색, 가려진 칸은 흐리게 누르면 그 칸으로, 일하거나 응답을 기다리면 점 */
+  function swBtn(r) {
+    const s = cur[r], name = r === 'main' ? '메인' : '사이드챗', busy = focus !== r && (s.state === 'running' || s.state === 'requires_action');
+    const label = busy ? `${name} · ${s.state === 'running' ? '실행 중' : '응답 필요'}` : name;
+    return h('button', { class: focus === r ? 'cur' : '', title: label, 'aria-label': label, 'aria-pressed': String(focus === r), onclick: () => { if (focus === r) return; focus = r; keys = r; sync(); s.front.shown?.(); } },
+      s.front.vendorMark?.() ?? h('i', { class: 'ph' }), busy ? h('i', { class: `dot ${s.state}` }) : null);
   }
   // 숨기기 — 창이 있던 자리에 머리 줄만 남긴다 (사용자 2026-12-06). 오른쪽 아래에 붙은 처음 자리면 머리 줄이 아래로 내려가지 않게 지금 위치를 왼쪽 위 기준으로 박아 둔다
   function fold() {

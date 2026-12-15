@@ -35,7 +35,7 @@ export function mountCard(root, port, ui, opts) {
     slot.front = mountAgentFront(el, transport, {
       store, ...frontOpts, sessionId: id ?? undefined,
       dual: { quote: (from, text) => void dual.quote(from, text), open: (x) => dual.open(x), exit: (x) => dual.exit(x), renew: (x) => dual.renew(x) }, ownsKeys: () => dual.ownsKeys(slot),
-      onState: (state) => { slot.state = state; dual.sync(); },
+      onState: (state) => { slot.state = state; dual.sync(); }, onMark: () => dual.sync(),
       onAttach: (sid, info) => { slot.info = info; slots.set(sid, slot); dual.sync(); },
     });
     if (id) transport.onEvent((m) => { if (m.event === 'session.closed' && m.params.id === id && slot === sideSlot) { dual.exit(id); dropSide(); } });

@@ -50,7 +50,7 @@ function mount(id) {
   slot.front = mountAgentFront(el, transport, {
     sessionId: id ?? undefined, navigate, preload,
     dual: { quote: (from, text) => void dual.quote(from, text), open: (id) => dual.open(id), exit: (id) => dual.exit(id), renew: (id) => dual.renew(id) }, ownsKeys: () => dual.ownsKeys(slot),
-    onState: (state) => { slot.state = state; dual.sync(); }, // 집중 중 가려진 칸의 탭 점
+    onState: (state) => { slot.state = state; dual.sync(); }, onMark: () => dual.sync(), // 집중 중 가려진 칸의 점, 전환 단추의 아이콘
     onAttach: (sid, info) => {
       slot.info = info;
       dual.sync();

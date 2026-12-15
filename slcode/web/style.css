@@ -116,9 +116,9 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .hdr .name-row { position: relative; display: flex; align-items: center; max-width: 100%; min-width: 0; }
 .acf .hdr .vmark { flex: none; width: 16px; height: 16px; display: grid; place-items: center; } /* 세션 이름 앞 하네스 아이콘 + 관계 배지 (app.js paintMark) */
 .acf .hdr .vmark[hidden] { display: none; }
-.acf .hdr .vmark svg { width: 16px; height: 16px; overflow: visible; fill: var(--acf-muted); }
-.acf .hdr .vmark svg.claude { fill: #D97757; }
-.acf .hdr .vmark svg .bd { fill: var(--acf-accent); }
+.acf .hdr :is(.vmark, .dual-sw) svg { width: 16px; height: 16px; overflow: visible; fill: var(--acf-muted); }
+.acf .hdr :is(.vmark, .dual-sw) svg.claude { fill: #D97757; }
+.acf .hdr :is(.vmark, .dual-sw) svg .bd { fill: var(--acf-accent); }
 .acf .hdr .title { cursor: text; }
 .acf .hdr .name-row button.ico { width: 22px; height: 22px; flex: none; padding: 0; border: 0; background: transparent; color: var(--acf-muted); border-radius: 6px; display: grid; place-items: center; cursor: pointer; }
 /* 연필은 이름 줄에 올렸을 때만 (사용자 2026-10-07) — 키보드 포커스로도 보인다.
@@ -2341,17 +2341,25 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .dual-root.dual-focus-pair > .dual-pair { inset: 0 !important; width: auto !important; height: auto !important; border: 0; border-radius: 0; box-shadow: none; resize: none; }
 .acf .hdr .dual-left, .acf .hdr .dual-right { display: contents; }
 /* 두 칸의 머리 (Fable·Astra 합의안, 사용자 2026-12-05) — 업데이트·설정은 한 번만: 나란히면 짝 칸(창 오른쪽 위), 짝 칸이 좁거나(dual.js SLIM_W) 겹친 창이면 메인 칸, 집중 중이면 보이는 칸.
-   짝 칸은 이름 없이(사용자 2026-12-13), 집중 중에는 탭이 이름 자리. 두 칸일 때 오른쪽 순서는 [집중] [사이드바] | [업데이트] [설정] */
+   짝 칸은 이름 없이(사용자 2026-12-13), 집중 중에는 보이는 칸의 이름과 그 앞 전환 단추. 두 칸일 때 오른쪽 순서는 [집중] [사이드바] | [업데이트] [설정] */
 .dual-root.dual-split:not(.dual-slim):not(.dual-focus-main) > .dual-main .hdr :is(.upd, .gear), .dual-root:is(.dual-float, .dual-slim):not(.dual-focus-pair) > .dual-pair .hdr :is(.upd, .gear) { display: none; }
-.dual-root.dual > .dual-pair .hdr .name-row, .dual-root.dual-focus-main > .dual-main .hdr .name-row { display: none; }
+.dual-root.dual:not(.dual-focus-pair) > .dual-pair .hdr .name-row { display: none; } /* 짝 칸은 이름 없이, 집중하면 이름을 보인다 (ticket side-focus-icon-tabs) */
+.dual-root.dual-focus-main > .dual-main .hdr .vmark, .dual-root.dual-focus-pair > .dual-pair .hdr .vmark { display: none; } /* 집중 중에는 전환 단추가 하네스 아이콘 자리 */
 .dual-root.dual > .session-slot .hdr .side-tg { order: 2; }
 .dual-root.dual > .session-slot .hdr .upd { order: 4; margin-left: 8px; }
 .dual-root.dual > .session-slot .hdr .gear { order: 5; }
-.acf .hdr .dual-tabs { display: inline-flex; gap: 2px; flex: none; }
-.acf .hdr .dual-tabs button { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border: 1px solid var(--acf-line); border-radius: 7px; background: transparent; color: var(--acf-muted); font: 12.5px var(--acf-sans); cursor: pointer; white-space: nowrap; }
-.acf .hdr .dual-tabs button.cur { color: var(--acf-fg); background: var(--acf-soft); font-weight: 600; }
-.acf .hdr .dual-tabs .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--acf-accent); }
-.acf .hdr .dual-tabs .dot.requires_action { background: var(--acf-warn); }
+/* 집중 전환 단추 (ticket side-focus-icon-tabs, 사용자 2026-12-15 시안 F) — 머리 줄 하네스 아이콘 자리에 상자 하나를 사선으로 나눠 [메인 / 짝] 두 아이콘. 아이콘은 머리 줄 그대로,
+   보이는 칸은 원래 색, 가려진 칸은 제 색을 옅게(올리면 진하게). 상자는 늘 보인다 */
+.acf .hdr .dual-sw { order: -1; flex: none; display: inline-flex; align-items: stretch; height: 30px; margin-left: -6px; border: .5px solid color-mix(in srgb, var(--acf-line) 60%, transparent); border-radius: 8px; overflow: hidden; } /* 안은 채우지 않고 테두리는 흐리고 얇게 (사용자 2026-12-15). .5px 는 고밀도 화면에서 얇아지고 1배 화면에서는 1px 로 그린다 */
+.acf .hdr .dual-sw button { position: relative; display: grid; place-items: center; width: 32px; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.acf .hdr .dual-sw button.cur { cursor: default; }
+.acf .hdr .dual-sw svg { width: 17px; height: 17px; } /* 모양·색은 위의 하네스 아이콘(.vmark)과 같다 */
+.acf .hdr .dual-sw .ph { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--acf-muted); } /* 아직 붙지 않은 칸 */
+.acf .hdr .dual-sw button:not(.cur) > :is(svg, .ph) { opacity: .4; }
+.acf .hdr .dual-sw button:not(.cur):hover > :is(svg, .ph) { opacity: .85; }
+.acf .hdr .dual-sw .sl { width: .5px; background: color-mix(in srgb, var(--acf-line) 60%, transparent); transform: skewX(-25deg); } /* 사선은 세로에서 25° (사용자 2026-12-15) */
+.acf .hdr .dual-sw .dot { position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--acf-accent); }
+.acf .hdr .dual-sw .dot.requires_action { background: var(--acf-warn); }
 .acf .hdr button.dual-open { flex: none; height: 26px; padding: 0 10px; border: 1px solid var(--acf-line); border-radius: 7px; background: transparent; color: var(--acf-muted); font: 12px var(--acf-sans); white-space: nowrap; cursor: pointer; }
 .acf .hdr button.dual-open:hover { color: var(--acf-accent); border-color: color-mix(in srgb, var(--acf-accent) 45%, var(--acf-line)); }
 .acf .hdr .dual-right > button.ico { width: 30px; height: 30px; flex: none; padding: 0; border: 0; background: transparent; color: var(--acf-muted); border-radius: 8px; display: grid; place-items: center; cursor: pointer; }
