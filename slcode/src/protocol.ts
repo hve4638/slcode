@@ -341,6 +341,8 @@ export type Methods = {
   /** provider·providers (ticket slcode-custom-provider) — provider 는 custom 세션의 지금 프로바이더, providers 는 모델 메뉴의 custom 칸에 보일 프로바이더들.
    *  custom 세션의 models 는 프로바이더에 저장한 모델이고, 기능 표시에 effort 가 없으면 efforts 가 비어 있다 */
   'session.models': { params: { id: string }; result: { current: string | null; effort: string | null; models: { value: string; resolvedModel?: string; displayName: string; description: string; efforts?: string[] }[]; provider?: { id: string; name: string } | null; providers?: { id: string; name: string; vendor: Vendor; models: string[] }[]; cached?: Partial<Record<Vendor, { value: string; resolvedModel?: string; displayName: string; description: string; efforts?: string[] }[]>> } };
+  /** 다른 공식 벤더(Claude·Codex)의 목록을 기한(1시간)과 상관없이 곧바로 다시 받아 cached 를 덮어쓴 뒤 session.models 와 같은 답 — 모델 메뉴의 ↻ (ticket model-cache-stale) */
+  'session.refreshModels': { params: { id: string }; result: Methods['session.models']['result'] };
   /** 다음 턴부터 쓸 모델 — meta 에 남아 --resume 뒤에도 유지 */
   'session.setModel': { params: { id: string; model: string }; result: { ok: true } };
   /** 다음 턴부터 쓸 effort (low·medium·high·xhigh·max, 모델마다 efforts 로 가능한 값) — 세션 한정 설정층(SDK applyFlagSettings)이라 설정 파일엔 안 남고 meta 에 남아 --resume 뒤에도 유지 */

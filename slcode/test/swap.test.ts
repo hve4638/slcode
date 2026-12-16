@@ -466,14 +466,48 @@ test('벤더 전환: 되돌리는 교체가 곧바로 이어져도(codex → 못
   assert.equal(await within(e.exit, 'e.exit'), 0);
 });
 
-test('모델 목록 미리 받기: 첫 메시지 전의 새 세션은 기억해 둔 것이 없는 다른 벤더(codex)의 목록을 뒤에서 받아 둔다 (ticket slcode-model-switch-wait)', async (t) => {
+/** 모델 목록 시험의 env — HOME 을 격리하고 Claude 는 가짜 키(목록은 네트워크 없이 온다, 닿을 곳 없는 주소), codex 는 가짜 서버 (ENV) */
+function modelEnv(dir: string, models: Record<string, Record<string, { at: number; models: { value: string; displayName: string; description: string }[] }>>) {
+  const home = tmp('slcode-mhome-');
+  fs.writeFileSync(path.join(dir, 'models.json'), JSON.stringify(models).replaceAll('$HOME', home));
+  return { HOME: home, ANTHROPIC_API_KEY: 'sk-ant-api03-FAKEKEYFAKEKEY', ANTHROPIC_BASE_URL: 'http://127.0.0.1:9', CLAUDE_CONFIG_DIR: undefined, CODEX_HOME: undefined };
+}
+const old = (value: string) => ({ value, displayName: value, description: 'old' });
+
+test('모델 목록 미리 받기: 새 세션은 기한(1시간)이 지난 다른 벤더(codex)의 목록을 뒤에서 다시 받고, ↻(session.refreshModels)는 기한 안의 것도 곧바로 덮어쓴다 (ticket model-cache-stale)', async (t) => {
   const dir = tmp('slcode-vendor-');
-  const e = cli(dir, ['new', tmp('slcode-work-')], 'ignore', undefined, { SLCODE_MODEL_PREFETCH: '1' });
+  const env = modelEnv(dir, { codex: { '$HOME/.codex': { at: Date.now() - 2 * 3600_000, models: [old('gpt-5.5')] } } });
+  const e = cli(dir, ['new', tmp('slcode-work-')], 'ignore', undefined, { ...env, SLCODE_MODEL_PREFETCH: '1' });
   t.after(() => { if (alive(e.child)) e.child.kill('SIGKILL'); });
   const a = await screen(await within(e.first, 'e.first'));
   const id = (await a.call('server.info')).result.session;
-  const cached = await waitFor(async () => (await a.call('session.models', { id })).result?.cached?.codex, 20000);
-  assert.deepEqual(cached.map((m: any) => [m.value, m.efforts]), [['fake-model', ['low', 'high']]], '가짜 codex 의 목록');
+  const fresh = await waitFor(async () => { const c = (await a.call('session.models', { id })).result?.cached?.codex; return c?.[0]?.value === 'fake-model' && c; }, 20000);
+  assert.deepEqual(fresh.map((m: any) => [m.value, m.efforts]), [['fake-model', ['low', 'high']]], '낡은 목록이 가짜 codex 의 목록으로 바뀐다');
+  // 기한 안의 낡은 목록 — 그대로 보이다가 ↻ 로 바뀐다
+  const file = path.join(dir, 'models.json'), c = JSON.parse(fs.readFileSync(file, 'utf8'));
+  c.codex[path.join(env.HOME, '.codex')] = { at: Date.now(), models: [old('gpt-5.5')] };
+  fs.writeFileSync(file, JSON.stringify(c));
+  assert.deepEqual((await a.call('session.models', { id })).result.cached.codex.map((m: any) => m.value), ['gpt-5.5'], '기한 안이면 기억한 목록');
+  const r = await a.call('session.refreshModels', { id });
+  assert.deepEqual(r.result?.cached?.codex?.map((m: any) => m.value), ['fake-model'], `↻ 는 곧바로 다시 받는다: ${JSON.stringify(r)}`);
+  assert.ok(r.result.models.length && r.result.cached.claude === undefined, '지금 벤더(claude)의 목록은 세션이 준 것, cached 에는 없다');
+  a.close();
+  e.child.kill('SIGINT');
+  assert.equal(await within(e.exit, 'e.exit'), 0);
+});
+
+test('모델 목록 ↻: Codex 세션에서 기억한 Claude 목록을 Claude Code 의 목록으로 덮어쓴다 (ticket model-cache-stale)', async (t) => {
+  const dir = tmp('slcode-vendor-');
+  const env = modelEnv(dir, { claude: { '$HOME/.claude': { at: Date.now(), models: [old('opus-old')] } } });
+  const e = cli(dir, ['new', tmp('slcode-work-'), '--vendor', 'codex'], 'ignore', undefined, env);
+  t.after(() => { if (alive(e.child)) e.child.kill('SIGKILL'); });
+  const a = await screen(await within(e.first, 'e.first'));
+  const id = (await a.call('server.info')).result.session;
+  assert.deepEqual((await a.call('session.models', { id })).result.cached.claude.map((m: any) => m.value), ['opus-old']);
+  const r = await a.call('session.refreshModels', { id });
+  const claude = r.result?.cached?.claude?.map((m: any) => m.value) ?? [];
+  assert.ok(claude.includes('opus') && !claude.includes('opus-old'), `Claude Code 의 목록으로 바뀐다: ${JSON.stringify(r)}`);
+  assert.deepEqual(r.result.models.map((m: any) => m.value), ['fake-model'], '지금 벤더(codex)의 목록');
   a.close();
   e.child.kill('SIGINT');
   assert.equal(await within(e.exit, 'e.exit'), 0);

@@ -599,6 +599,26 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   };
   const mine = (id: unknown) => { if (id !== sid) throw new CoreError(ERR.badRequest, `this process serves session ${sid} only`); return session; };
   const webs = () => [...conns].flatMap((c) => (c.web ? [c.web] : []));
+  /** 모델 목록을 미리 받을 때 뺄 벤더 — 공식 벤더 세션이면 지금 벤더(그 목록은 session.models 가 남긴다), custom 세션이면 없음 */
+  const otherThan = (): Vendor | null => (provider ? null : logFile.meta.vendor ?? 'claude');
+  /** session.models 의 답 — custom provider (ticket slcode-custom-provider): 모델 메뉴의 custom 칸에 보일 프로바이더들을 늘 함께. custom 세션의 목록은 그 프로바이더에 저장한 모델(지금 값)이다 */
+  async function modelsView(s: AgentSession): Promise<Methods['session.models']['result']> {
+    const providers = readProviders(P.dir).map((x) => ({ id: x.id, name: x.name, vendor: x.vendor, models: x.models }));
+    // 다른 벤더의 마지막 목록 — 벤더 토글이 새 벤더가 뜨기 전에 그린다 (modelCache.ts, ticket slcode-model-switch-wait). custom 세션엔 공식 벤더 모두
+    const vendor = logFile.meta.vendor ?? 'claude';
+    if (!provider) {
+      const r = await s.models();
+      saveModels(P.dir, vendor, env, r.models);
+      return { ...r, provider: null, providers, cached: cachedModels(P.dir, env, vendor) };
+    }
+    const now = getProvider(P.dir, provider.id) ?? provider;
+    const efforts = now.features.effort ? (codex ? ['low', 'medium', 'high'] : CLAUDE_EFFORTS) : [];
+    const cur = logFile.meta.model ?? now.models[0] ?? null;
+    return {
+      current: cur, effort: now.features.effort ? logFile.meta.effort ?? null : null, provider: { id: now.id, name: now.name }, providers, cached: cachedModels(P.dir, env, null),
+      models: [...new Set([...now.models, ...(cur ? [cur] : [])])].map((m) => ({ value: m, resolvedModel: m, displayName: m, description: now.name, efforts })),
+    };
+  }
   type Handler<K extends MethodName> = (conn: Conn, params: Methods[K]['params']) => Promise<Methods[K]['result']> | Methods[K]['result'];
   const openedAt = logFile.lastSeq;
   const scope = (v: Vendor, p: Provider | null) => createHash('sha256')
@@ -739,24 +759,12 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       if (!origin) activity.sent(); // 사람이 보낸 것만
       return { ok: true, state: s.state };
     },
-    // custom provider (ticket slcode-custom-provider) — 모델 메뉴의 custom 칸에 보일 프로바이더들을 늘 함께. custom 세션의 목록은 그 프로바이더에 저장한 모델(지금 값)이다
-    'session.models': async (_c, p) => {
+    'session.models': (_c, p) => modelsView(mine(p?.id)),
+    // ↻ — 다른 벤더(Claude·Codex)의 목록을 기한과 상관없이 곧바로 다시 받아 덮어쓴 뒤 session.models 와 같은 답 (ticket model-cache-stale, 사용자 2026-12-16)
+    'session.refreshModels': async (_c, p) => {
       const s = mine(p?.id);
-      const providers = readProviders(P.dir).map((x) => ({ id: x.id, name: x.name, vendor: x.vendor, models: x.models }));
-      // 다른 벤더의 마지막 목록 — 벤더 토글이 새 벤더가 뜨기 전에 그린다 (modelCache.ts, ticket slcode-model-switch-wait). custom 세션엔 공식 벤더 모두
-      const vendor = logFile.meta.vendor ?? 'claude';
-      if (!provider) {
-        const r = await s.models();
-        saveModels(P.dir, vendor, env, r.models);
-        return { ...r, provider: null, providers, cached: cachedModels(P.dir, env, vendor) };
-      }
-      const now = getProvider(P.dir, provider.id) ?? provider;
-      const efforts = now.features.effort ? (codex ? ['low', 'medium', 'high'] : CLAUDE_EFFORTS) : [];
-      const cur = logFile.meta.model ?? now.models[0] ?? null;
-      return {
-        current: cur, effort: now.features.effort ? logFile.meta.effort ?? null : null, provider: { id: now.id, name: now.name }, providers, cached: cachedModels(P.dir, env, null),
-        models: [...new Set([...now.models, ...(cur ? [cur] : [])])].map((m) => ({ value: m, resolvedModel: m, displayName: m, description: now.name, efforts })),
-      };
+      await prefetchModels(P.dir, env, cwd, otherThan(), prefetching.signal, true);
+      return modelsView(s);
     },
     'session.setModel': async (_c, p) => { if (typeof p?.model !== 'string' || !p.model) throw new CoreError(ERR.badRequest, 'model required'); await mine(p.id).setModel(p.model); return { ok: true }; },
     'session.setEffort': async (_c, p) => {
@@ -1675,9 +1683,10 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     const r = await flow.enter(entering, undefined, opts.flowVars), intro = enterText(r.view.flow, flowText(r, sid));
     session.send(opts.prompt?.trim() ? `${intro}\n\n${opts.prompt}` : intro, firstOrigin);
   }
-  // 벤더는 첫 메시지 전에만 바꾼다 — 그때 다른 벤더의 목록을 기억해 둔 것이 없으면 뒤에서 받아 둔다 (modelCache.prefetchModels). 기동·첫 턴과 겹치지 않게 조금 뒤, 팀원은 하지 않는다
+  // 새 세션(첫 메시지 전)은 다른 벤더의 목록이 없거나 기한(1시간)이 지났으면 뒤에서 받아 둔다 (modelCache.prefetchModels, ticket model-cache-stale). 기동·첫 턴과 겹치지 않게 조금 뒤,
+  // 팀원은 하지 않는다. 이어 연 세션은 하지 않는다 — slcode 를 업데이트하면 열린 core 가 한꺼번에 다시 떠 벤더 프로세스가 세션 수만큼 같이 뜬다. 기다릴 수 없으면 메뉴의 ↻
   if (!parentId && !logFile.all.some((x) => x.ev.kind === 'turn.start') && process.env.SLCODE_MODEL_PREFETCH !== '0') {
-    setTimeout(() => void prefetchModels(P.dir, env, cwd, provider ? null : logFile.meta.vendor ?? 'claude', prefetching.signal), PREFETCH_DELAY_MS).unref();
+    setTimeout(() => void prefetchModels(P.dir, env, cwd, otherThan(), prefetching.signal), PREFETCH_DELAY_MS).unref();
   }
   return { sock: sockPath, session: session.info(), close, done };
 }
