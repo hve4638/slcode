@@ -1,0 +1,50 @@
+import { walk, ExternalFile, Manifest } from './agentFormat'
+
+role: 외부 파일 (ticket plugin-external-files, 사용자 2026-12-15) — manifest parts.<part>.files 의 파일을 설치(add·update) 때 받아 sha256 으로 검증하고, 압축이면 to 에 적은 경로만 꺼낸다. 목적: youtube-lm 같은 플러그인이 수백 MB 바이너리(yt-dlp·deno·ffmpeg)를 git 에 넣지 않고 원래 출처의 Release 주소에서 받게(사용자 (나)안 — 재배포 의무가 없다). 버린 안: 설치 때 빌드(남의 저장소의 임의 명령을 돌린다), 플랫폼별 포함(git 용량이 줄지 않는다), git LFS(할당량·GitHub 설치 경로). 설치 때 플러그인의 명령은 돌리지 않는다 — 받기·검증·꺼내기만. 캐시는 상태 폴더 agent-plugins/files/ 하나(agentPaths.files): <sha256> 은 받은 파일(검증한 뒤 rename — 있으면 검증된 것), <sha256>.d/<압축 안 경로> 는 꺼낸 파일(여러 플러그인이 꺼낸 것의 합). 같은 sha256 은 한 번만 받는다. 빌드는 동기라 받지 않고 캐시를 하드링크한다(cachedLinks·linkFile) — 세션마다 빌드가 따로 있어도 디스크를 한 번만 쓴다. 캐시 파일과 꺼낸 파일은 모두 실행 비트를 준다(받은 파일 대부분이 실행 파일이고 압축의 모드는 zip 이 남기지 않을 때가 있다 — 한 규칙으로). 압축 형식은 앞 바이트로 안다: zip 은 직접 읽고(store·deflate, zip64 는 받지 않는다), 그 밖(tar·gz·xz·bz2)은 시스템 tar 로 — xz·bz2 를 node 가 풀지 못하고 의존성을 넣지 않는다. tar 는 캐시 안 새 임시 폴더에만 풀고(이름 목록은 -T 파일로, --no-same-owner), 꺼낸 것이 일반 파일인지 lstat 으로 본 뒤 옮긴다 — 링크·.. ·절대 경로·- 로 시작하는 이름은 쓰지 않는다. 그래서 플러그인 폴더와 캐시 밖에 쓰지 않는다. 상수 — IDLE_MS 60초: 받는 동안 데이터가 이만큼 오지 않으면 끊는다(큰 파일이라 전체 시간 제한은 두지 않는다).
+
+val IDLE_MS
+export fn forHere(f) -> Bool {
+  role: 이 머신(process.platform·process.arch)이 받는 항목인가 — os·arch 가 없으면 참
+}
+export fn platformOf(f) -> Text {
+  role: "<os>-<arch>", 빠진 칸은 any — inspect 가 보인다
+}
+fn safeName(n) -> Bool
+fn globRe(g) -> Text
+export fn resolveKey(key, dest, names) {
+  role: to 의 한 줄을 압축 안 이름들에 맞춘다 — * 는 한 마디 안. 파일 키는 정확히 하나, / 로 끝나는 폴더 키는 정확히 한 폴더에 맞아야 하고(그 아래 전부를 dest 아래로) 아니면 error(맞은 수와 앞의 몇 개). 설치(압축 목록)와 빌드(<sha256>.d 의 파일)가 같은 규칙을 쓴다
+}
+export fn cachedLinks(dir, files) {
+  role: 빌드가 놓을 것 — 플러그인 안 경로 → 캐시 파일·캐시 식별자(<sha256> 또는 <sha256>.d/<압축 안 경로>). 캐시에 없거나 맞는 것이 없는 항목은 missing 에 그 to. 받지 않는다
+}
+export fn linkFile(from, to) {
+  role: 하드링크 — 안 되면(다른 디스크·하드링크를 못 거는 파일 시스템) 복사하고 실행 비트
+}
+export fn wantedFiles(m) -> ExternalFile[] {
+  role: 모든 part 의 이 머신 것 — part 켜고 끄기(set)는 동기 빌드라 꺼진 part 의 것도 설치 때 받는다
+}
+export fn fetchFiles(m, dir, log) {
+  role: 받기·검증·꺼내기 — 캐시에 있으면 건너뛰고, 압축은 적은 것을 다 꺼내 두었으면 다시 읽지 않는다. 실패하면 사유를 던진다: could not download <url>: <HTTP 상태|오류 코드>, <url>: sha256 is <실제>, the manifest says <적은 값>, <url>: no <키> in the archive / <키> matches N files, … is not a regular file. log 는 받기 시작 줄
+}
+fn download(url, sha, dir) {
+  role: 캐시 안 임시 파일에 받으며 sha256 을 세고, 맞으면 실행 비트를 주고 <sha256> 으로 rename. 틀리거나 실패하면 임시 파일을 지우고 던진다
+}
+fn unpack(f, to, dir) {
+  role: 압축 목록에서 to 의 키를 맞춰(resolveKey — 하나에 맞지 않으면 던진다) 아직 꺼내지 않은 것만 임시 폴더에 꺼내 일반 파일인지 본 뒤 <sha256>.d/ 로 옮긴다
+}
+fn isZip(file) -> Bool
+fn zipEntries(buf) {
+  role: zip 중앙 디렉터리의 파일 항목(폴더 빼고, ./ 는 뗀다)과 읽기 — 유닉스 링크 항목은 link 로 표시해 꺼낼 때 거부한다
+}
+fn tar(args) -> Text {
+  role: 시스템 tar — 없으면 'tar is not installed', 실패면 stderr 의 마지막 줄로 던진다
+}
+fn tarNames(file) {
+  role: tar -tf 의 파일 이름(./ 를 뗀 것, 폴더 항목은 뺀다) → tar 에 다시 넘길 원래 이름
+}
+fn tarExtract(file, into, members) {
+  role: 적은 이름만 into 에 — 이름 목록은 into 옆 파일(-T), --no-same-owner
+}
+export fn gcFiles(dir, keep, graceMs) -> String[] {
+  role: keep(쓰는 sha256) 밖의 캐시(받은 파일·꺼낸 폴더·남은 임시 파일)를 지운다 — graceMs 안에 바뀐 것은 남긴다: add 는 잠금 밖에서 받으므로 막 받아 아직 설치하지 않은 것을 다른 정리가 지우지 않게
+}

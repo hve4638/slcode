@@ -1,5 +1,6 @@
 import { buildId, compat, HARNESSES, MANIFEST, parseAssignment, readManifest, resolveValues, sourceFiles, sourceHash, valuesString, userValues, walk, whenText, Harness, Manifest, Values } from './agentFormat'
-import { BUILD_FILES, ensureBuild, Report } from './agentBuild'
+import { BUILD_FILES, ensureBuild, incomplete, Report } from './agentBuild'
+import { fetchFiles, gcFiles } from './externalFiles'
 import { acquireLock, releaseLock } from './lock'
 import { defaultStateDir } from './paths'
 import { ensureLauncher, PLUGIN_VERSION } from './launcher'
@@ -45,13 +46,15 @@ type SessionPlugins
 type SessionValues
 type SessionParams
 type Later
-export fn agentPaths(stateDir) -> AgentPaths
+export fn agentPaths(stateDir) -> AgentPaths {
+  role: 상태 폴더 agent-plugins/ 아래 자리 — files 는 외부 파일 캐시(ticket plugin-external-files, 사용자 2026-12-15: 상태 폴더 안, esbuild 캐시 tools/ 옆 — $SLCODE_DIR 격리를 따르고 빌드와 같은 디스크라 하드링크가 된다. 버린 안 ~/.cache/slcode/files)
+}
 export fn locked, writeConfig
 export fn readConfig(ap) -> AgentConfig {
   role: 없거나 깨졌으면 빈 목록. plugins 의 키 순서가 설치 순서 — 지시문을 이 순서로 잇는다
 }
 export fn addPlugin(src, stateDir, env, expect, check) -> AddResult {
-  role: src 는 폴더 경로나 GitHub 저장소 주소(githubSource) — 폴더가 없으면 던진다(옮기거나 지운 원본의 update). 주소면 agent-plugins/fetch/<임의> 에 받아(fetchGithub, 잠금 밖) 그 폴더를 설치하고 받은 폴더는 지운다. config 의 source 에는 폴더의 절대 경로나 받은 주소를 그대로 적는다 — updatePlugin 이 읽는다. 내용이 같아 아무것도 하지 않을 때도 source 가 다르면 source 만 고쳐 적는다(마지막 add 의 출처를 따른다). expect 가 있으면 manifest 이름이 다를 때 던진다(update 가 다른 플러그인을 설치하지 않게). 애드온(manifest 의 addon)은 addons/<이름> 과 config 의 addons 칸에 넣고 베이스를 다시 빌드한다 — 베이스가 없거나 판 조건이 맞지 않거나 이름이 겹치면 던진다. 베이스를 갱신해 맞지 않게 된 애드온은 빌드에서만 빠지고 leftOut 에 사유가 남는다. manifest 를 읽고(없거나 깨지면 던진다 — 설치 거부) 내용 해시가 같고 설치본이 있으면 아무것도 하지 않는다(changed false). 아니면 sourceFiles 를 installed/<이름> 에 통째로 바꿔 넣고(manifest 의 part 폴더는 비어 있어도 만든다 — 막 만든 빈 템플릿의 설치본이 원본과 같은 꼴이게, ticket plugin-editor), 옛 판의 기본 설정 중 이 판에 맞는 값만 남겨 기본 설정으로 세션 하네스(Claude·Codex)마다 빌드해 builds 에 적는다(결과의 build 는 Claude 빌드). export 한 하네스가 있으면 export 를 새 빌드로(refreshExport — 실패는 결과 exports 의 notes), export 목록은 새 판에도 이어진다. check 가 있으면 설치할 폴더(주소면 받은 폴더)를 잠금 전에 넘기고, 던지면 아무것도 설치하지 않는다 — cli 의 --strict 가 검사(agentInspect)를 넣는다(agentInspect 가 이 모듈에 기대므로 함수로 받는다, ticket plugin-editor)
+  role: src 는 폴더 경로나 GitHub 저장소 주소(githubSource) — 폴더가 없으면 던진다(옮기거나 지운 원본의 update). 주소면 agent-plugins/fetch/<임의> 에 받아(fetchGithub, 잠금 밖) 그 폴더를 설치하고 받은 폴더는 지운다. config 의 source 에는 폴더의 절대 경로나 받은 주소를 그대로 적는다 — updatePlugin 이 읽는다. 내용이 같아 아무것도 하지 않을 때도 source 가 다르면 source 만 고쳐 적는다(마지막 add 의 출처를 따른다). expect 가 있으면 manifest 이름이 다를 때 던진다(update 가 다른 플러그인을 설치하지 않게). 애드온(manifest 의 addon)은 addons/<이름> 과 config 의 addons 칸에 넣고 베이스를 다시 빌드한다 — 베이스가 없거나 판 조건이 맞지 않거나 이름이 겹치면 던진다. 베이스를 갱신해 맞지 않게 된 애드온은 빌드에서만 빠지고 leftOut 에 사유가 남는다. manifest 를 읽고(없거나 깨지면 던진다 — 설치 거부), 잠금 밖에서 외부 파일을 받는다(externalFiles.fetchFiles — 캐시에 있으면 건너뛰고, 받지 못하거나 sha256 이 다르면 던진다 — 설치 거부. 터미널이면 받기 시작을 stderr 에 한 줄). 내용 해시가 같고 설치본이 있고 마지막 Claude 빌드에 받지 못한 것(agentBuild.incomplete)이 없으면 아무것도 하지 않는다(changed false). 아니면 sourceFiles 를 installed/<이름> 에 통째로 바꿔 넣고(manifest 의 part 폴더는 비어 있어도 만든다 — 막 만든 빈 템플릿의 설치본이 원본과 같은 꼴이게, ticket plugin-editor), 옛 판의 기본 설정 중 이 판에 맞는 값만 남겨 기본 설정으로 세션 하네스(Claude·Codex)마다 빌드해 builds 에 적는다(결과의 build 는 Claude 빌드). export 한 하네스가 있으면 export 를 새 빌드로(refreshExport — 실패는 결과 exports 의 notes), export 목록은 새 판에도 이어진다. check 가 있으면 설치할 폴더(주소면 받은 폴더)를 잠금 전에 넘기고, 던지면 아무것도 설치하지 않는다 — cli 의 --strict 가 검사(agentInspect)를 넣는다(agentInspect 가 이 모듈에 기대므로 함수로 받는다, ticket plugin-editor)
 }
 export fn updatePlugin(name, stateDir, env, check) -> AddResult {
   role: slcode plugin update (ticket slcode-plugin-manager-add) — 플러그인·애드온의 기록된 source 로 addPlugin(expect=name) 을 다시 한다. 주소면 다시 받고 폴더면 다시 복사한다. 내용이 같으면 changed false. 설치하지 않은 이름이면 던진다. check 는 addPlugin 과 같다
@@ -96,7 +99,10 @@ export fn unlinkSessionPlugins(sessionDir) {
   role: 세션이 닫힐 때 링크를 떼어 그 빌드를 정리 대상으로
 }
 export fn gcBuilds(stateDir, graceMs, removed) -> String[] {
-  role: 지운 빌드 식별자. removed(방금 지운 플러그인 이름)면 그 플러그인의 빌드는 유예 없이 — 새 세션이 더는 그것을 빌드하지 않는다(세션·export 링크가 가리키면 남긴다). 남기는 것 — config 의 하네스별 마지막 빌드, 모든 세션 폴더의 링크, export/ 아래 링크가 가리키는 빌드, graceMs 안에 만들거나 다시 쓴 빌드. add·remove·set 뒤에 부른다
+  role: 지운 빌드 식별자. removed(방금 지운 플러그인 이름)면 그 플러그인의 빌드는 유예 없이 — 새 세션이 더는 그것을 빌드하지 않는다(세션·export 링크가 가리키면 남긴다). 남기는 것 — config 의 하네스별 마지막 빌드, 모든 세션 폴더의 링크, export/ 아래 링크가 가리키는 빌드, graceMs 안에 만들거나 다시 쓴 빌드. add·remove·set 뒤에 부른다. 이어서 외부 파일 캐시도 정리한다(gcFiles — usedFiles 밖, graceMs 를 지난 것)
+}
+fn usedFiles(ap) -> Set {
+  role: 설치한 플러그인·애드온의 manifest 가 가리키는 외부 파일 sha256(모든 플랫폼). 지운 빌드가 쓰던 캐시 파일은 지워도 된다 — 세션의 빌드는 하드링크로 갖고 있다
 }
 fn gradeOf(ap, name, e, addons) {
   role: 애드온까지 합친 manifest 로 compat — add 결과의 grade·lost (ticket plugin-compat-grade: config.json 에 저장하지 않는다)
@@ -108,7 +114,7 @@ fn prune(v, m) -> Values {
   role: 옛 판의 설정 중 이 판에 있는 키, 꼴이 맞는 값만 (필수 part 값은 버린다)
 }
 fn plan(ap, name, e, link, layers, env, harness) {
-  role: 플러그인 하나의 지금 빌드와 세션에 넘길 값 — Codex 면 codex(root·skills·bin·bin 내용 해시·args)와 데이터 폴더
+  role: 플러그인 하나의 지금 빌드와 세션에 넘길 값 — Codex 면 codex(root·skills·bin·bin 내용 해시·args)와 데이터 폴더. bin 내용 해시에서 외부 파일은 내용 대신 캐시 식별자(report.external.placed)를 넣는다 — 수백 MB 를 세션마다 읽지 않게
 }
 fn relink(link, target) {
   role: 옆에 만든 링크를 rename — 바꾸는 사이 링크가 없는 순간이 없다

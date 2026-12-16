@@ -33,6 +33,22 @@ part 에 `when` 을 적으면 조건이 맞는 세션에서만 그 part 가 켜�
 "parts": { "main": { "required": true }, "orchestration": { "when": { "part": { "main": true }, "param": { "ORCH_ROLE": true }, "env": { "SOME_FLAG": "1" } } } }
 ```
 
+part 의 `files` 에 외부 파일을 적으면 add·update 때 받아 sha256 으로 확인하고 빌드의 플러그인 폴더에 놓는다. 큰 실행 파일을 git 에 넣지 않고 원래 출처의 Release 주소에서 받게 하려는 것이다.
+
+```json
+"parts": { "main": { "required": true, "files": [
+  { "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.11.23/yt-dlp_linux", "sha256": "…", "os": "linux", "arch": "x64", "to": "bin/yt-dlp" },
+  { "url": "https://github.com/denoland/deno/releases/download/v2.9.8/deno-x86_64-unknown-linux-gnu.zip", "sha256": "…", "os": "linux", "arch": "x64", "to": { "deno": "bin/deno" } },
+  { "url": "https://…/ffmpeg-…-linux64-gpl.tar.xz", "sha256": "…", "os": "linux", "arch": "x64", "to": { "*/bin/ffmpeg": "bin/ffmpeg", "*/LICENSE.txt": "bin/ffmpeg.LICENSE.txt" } }
+] } }
+```
+
+- `os` 는 `linux`·`darwin`·`win32`, `arch` 는 `x64`·`arm64` 이다. 빼면 모든 플랫폼에서 받는다. 지금 머신에 맞는 항목만 받는다.
+- `to` 가 문자열이면 받은 파일을 그 경로에 둔다. 객체면 받은 파일을 압축(zip·tar·tar.gz·tar.xz·tar.bz2)으로 보고 적은 경로만 꺼낸다. 키는 압축 안 경로이고 `*` 는 경로 한 마디에 맞는다. 키와 값이 `/` 로 끝나면 그 폴더 아래를 통째로 꺼낸다. 키 하나가 파일(폴더) 하나에 맞지 않으면 설치하지 않는다. 놓는 경로가 `.` 으로 시작하는 폴더·파일(`.claude-plugin/`·`.mcp.json` 등)이나 `hooks/`·`slcode-hooks/` 아래면 manifest 오류다. slcode 가 직접 쓰는 자리라서다.
+- sha256 이 다르거나 받지 못하면 사유를 보이고 설치하지 않는다. 설치 때 플러그인의 명령은 돌리지 않는다. zip 은 직접 읽고 그 밖의 압축은 시스템 `tar` 로 푼다. 링크와 플러그인 폴더 밖을 가리키는 이름은 꺼내지 않는다.
+- 받은 파일은 상태 폴더의 `agent-plugins/files/<sha256>` 에 한 번만 두고(압축에서 꺼낸 것은 `<sha256>.d/`), 빌드와 export 는 그것을 하드링크한다. 놓인 파일은 모두 실행 비트가 있다. 설치한 플러그인이 가리키지 않게 된 캐시는 빌드 정리 때 지운다.
+- part 를 꺼도 설치 때는 받아 둔다. 캐시가 지워졌으면 그 빌드는 파일 없이 만들어지고, `update` 가 다시 받아 빌드를 고친다. `inspect` 가 항목마다 `ready`·`missing`·`other platform` 을 보인다.
+
 part 의 `commands/<이름>/COMMAND.ts`(또는 `.js`) 하나가 명령 하나다. slcode 의 Claude 세션에서 사용자가 입력창에 `/<이름> <인자>` 를 치면 턴 없이 `run` 이 돈다. 모델이 답하는 중이면 그 답이 끝난 뒤에 돈다. 다른 플러그인의 명령·skill 과 짧은 이름이 겹치면 `/<플러그인>:<이름>` 으로 부른다. `cmd.state` 는 훅과 같은 상태이고 run 이 성공했을 때만 저장된다. `cmd.context()` 로 낸 글은 보관했다가 다음 턴에 UserPromptSubmit 훅 컨텍스트로 한 번 붙는다. 같은 명령을 다시 치면 앞의 보관분을 바꾼다. `complete` 는 칠 때마다 커서가 있는 낱말(`c.index` 번째, 앞부분 `c.value`)의 후보를 낸다. 따로 도는 worker 에서 저장된 상태의 읽기 전용 사본을 보므로 가볍게 쓴다. 이름은 소문자·숫자·`-` 이고, 같은 플러그인의 skill 이나 다른 part 의 명령과 이름이 같거나 `slcode.command()` 를 정확히 한 번 부르지 않으면 add 가 거부한다. Claude 내장 명령(`clear`·`compact`·`model` 등과 그 별칭)과 같은 이름도 add 가 거부한다. 목록에 없던 내장 명령과 겹치면 세션을 열 때 그 명령만 끄고 알린다. Codex 세션과 export 판에는 실리지 않는다.
 
 ```ts

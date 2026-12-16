@@ -15,6 +15,7 @@ import { assemble } from './agentAddons.js';
 import { BUILD_FILES, buildCodex, type Report } from './agentBuild.js';
 import { codexGaps, exportHookEntries, readScripts, type ScriptEntry } from './agentHooks.js';
 import { ensureLauncher } from './launcher.js';
+import { linkFile } from './externalFiles.js';
 import { EXPORT_SCRIPTS_DIR } from './hookBroker.js';
 import type { AgentPaths, PluginEntry } from './agentPlugins.js';
 
@@ -115,7 +116,9 @@ export function exportBuild(ap: AgentPaths, name: string, e: PluginEntry, h: Exp
   fs.mkdirSync(tmp, { recursive: true });
   try {
     if (h === 'claude') {
-      fs.cpSync(path.join(bdir, 'claude', name), plugin, { recursive: true });
+      // 외부 파일은 복사하지 않고 빌드의 것을 하드링크한다 (ticket plugin-external-files)
+      const from = path.join(bdir, 'claude', name), ext = new Set(Object.keys(base.external?.placed ?? {}).map((rel) => path.join(from, rel)));
+      fs.cpSync(from, plugin, { recursive: true, filter: (src, dest) => (ext.has(src) ? (linkFile(src, dest), false) : true) });
       instructions = (fs.readFileSync(path.join(bdir, BUILD_FILES.instructions), 'utf8'))
         .replaceAll('${CLAUDE_PLUGIN_ROOT}', exportLink(ap, h, name)).replaceAll('${CLAUDE_PLUGIN_DATA}', claudeExportData(name, env));
       hooks = readJson(path.join(plugin, 'hooks/hooks.json'))?.hooks ?? {};
@@ -123,7 +126,7 @@ export function exportBuild(ap: AgentPaths, name: string, e: PluginEntry, h: Exp
       addScriptHooks(ap, bdir, plugin, h, hooks);
     } else {
       // 경로 변수를 export 링크·data/<이름> 으로 바꿔 다시 빌드한다 — 세션 빌드의 것은 빌드 폴더를 가리킨다
-      buildCodex(inst, m, resolveValues(m, [s.values]), id, tmp, exportLink(ap, h, name), path.join(ap.data, name));
+      buildCodex(inst, m, resolveValues(m, [s.values]), id, tmp, exportLink(ap, h, name), path.join(ap.data, name), ap.files);
       fs.mkdirSync(path.join(ap.data, name), { recursive: true, mode: 0o700 });
       fs.renameSync(path.join(tmp, 'codex'), plugin);
       instructions = fs.readFileSync(path.join(tmp, BUILD_FILES.instructions), 'utf8');

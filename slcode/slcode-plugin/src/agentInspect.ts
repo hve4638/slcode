@@ -12,6 +12,7 @@ import { agentPaths, builtinPlugins, readConfig } from './agentPlugins.js';
 import { addonDir, assemble, type AddonState } from './agentAddons.js';
 import { checkScripts } from './scriptCheck.js';
 import { defaultStateDir } from './paths.js';
+import { cachedLinks, forHere, platformOf } from './externalFiles.js';
 
 export type ItemKind = 'skill' | 'instruction' | 'hook' | 'command' | 'mcp' | 'flow' | 'agent' | 'bin' | 'raw' | 'file';
 /** 든 것 하나 — file 은 part 의 root 기준 "<part>/<경로>". only 는 그 하네스만 받는 raw/ 의 것. text 는 글 파일의 내용(훅 command 항목·MCP 서버는 그 JSON).
@@ -23,7 +24,10 @@ export type InspectVariant = { file: string; text?: string; truncated?: true };
 /** file 은 "<part>/<경로>"(part 의 root 기준)이거나 manifest 파일 이름, 가리킬 곳이 없으면 null */
 export type InspectProblem = { level: 'error' | 'warning'; file: string | null; message: string };
 /** root 는 그 part 폴더가 있는 폴더 — 애드온을 합친 플러그인은 part 마다 다르다 */
-export type InspectPart = { name: string; required: boolean; default: boolean; when: string | null; addon: string | null; root: string; items: InspectItem[] };
+export type InspectPart = { name: string; required: boolean; default: boolean; when: string | null; addon: string | null; root: string; items: InspectItem[]; files: InspectFile[] };
+/** 외부 파일 하나 (ticket plugin-external-files) — to 는 manifest 그대로, platform 은 "<os>-<arch>"(빠진 칸은 any).
+ *  state: ready 는 받아 sha256 을 확인한 것이 캐시에 있다(압축이면 적은 경로를 다 꺼냈다), missing 은 이 머신이 받을 것인데 아직 없다(설치하지 않은 폴더는 add 때 받는다), other platform 은 이 머신이 받지 않는다 */
+export type InspectFile = { url: string; sha256: string; platform: string; to: string | Record<string, string>; state: 'ready' | 'missing' | 'other platform' };
 export type InspectResult = {
   name: string;
   /** manifest 를 읽지 못하면 null */
@@ -98,7 +102,7 @@ async function inspectDir(root: string, load: () => Loaded, meta: Meta, stateDir
   try {
     // 모든 part 를 켠다 — when 은 세션마다 보는 것이라 여기서는 무시하고, 옵션은 기본값
     const all: Resolved = { parts: Object.fromEntries(partNames.map((p) => [p, true])), options: Object.fromEntries(Object.entries(m.options).map(([k, o]) => [k, o.default])) };
-    const report = buildClaude(root, m, all, 'inspect', tmp, path.join(ap.dir, 'tools'));
+    const report = buildClaude(root, m, all, 'inspect', tmp, path.join(ap.dir, 'tools'), path.join(ap.dir, 'files'));
     problems.push(...reportProblems(report, (p) => partRoot(root, m, p)));
     const scripts = readScripts(path.join(tmp, BUILD_FILES.scripts)), commands = readCommands(path.join(tmp, BUILD_FILES.commands));
     problems.push(...await typeWarnings(root, m, scripts, commands, stateDir));
@@ -110,7 +114,8 @@ async function inspectDir(root: string, load: () => Loaded, meta: Meta, stateDir
       const r = partItems(proot, p, scripts, commands, text, opts.checkFlow);
       problems.push(...r.problems);
       const spec = m.parts[p];
-      parts.push({ name: p, required: spec.required, default: spec.default, when: spec.when ? whenText(spec.when) : null, addon: owners[p] ?? null, root: proot, items: r.items });
+      const files = (spec.files ?? []).map((f): InspectFile => ({ url: f.url, sha256: f.sha256, platform: platformOf(f), to: f.to, state: !forHere(f) ? 'other platform' : cachedLinks(ap.files, [f]).missing.length ? 'missing' : 'ready' }));
+      parts.push({ name: p, required: spec.required, default: spec.default, when: spec.when ? whenText(spec.when) : null, addon: owners[p] ?? null, root: proot, items: r.items, files });
     }
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
   const { grade, lost } = compat(root, m);
@@ -130,7 +135,8 @@ function splitLine(level: InspectProblem['level'], line: string): InspectProblem
 }
 
 const MANIFEST_KEYS = new Set(['name', 'version', 'options', 'parts', 'env', 'addon']);
-const PART_KEYS = new Set(['required', 'default', 'when']);
+const PART_KEYS = new Set(['required', 'default', 'when', 'files']);
+const FILE_KEYS = new Set(['url', 'sha256', 'os', 'arch', 'to']);
 const OPTION_KEYS = new Set(['type', 'default', 'label']);
 /** manifest 의 모르는 칸 — 오타는 형식이 조용히 무시한다 */
 function manifestWarnings(dir: string, prefix: string): InspectProblem[] {
@@ -142,7 +148,10 @@ function manifestWarnings(dir: string, prefix: string): InspectProblem[] {
     for (const k of keys) if (!known.has(k)) out.push({ level: 'warning', file, message: `${prefix}unknown key ${where}${k} (known: ${[...known].join(', ')})` });
   };
   unknown(Object.keys(j), MANIFEST_KEYS, '');
-  if (isObj(j.parts)) for (const [p, v] of Object.entries(j.parts)) if (isObj(v)) unknown(Object.keys(v), PART_KEYS, `parts.${p}.`);
+  if (isObj(j.parts)) for (const [p, v] of Object.entries(j.parts)) if (isObj(v)) {
+    unknown(Object.keys(v), PART_KEYS, `parts.${p}.`);
+    if (Array.isArray(v.files)) v.files.forEach((f: unknown, i: number) => { if (isObj(f)) unknown(Object.keys(f), FILE_KEYS, `parts.${p}.files[${i}].`); });
+  }
   if (isObj(j.options)) for (const [o, v] of Object.entries(j.options)) if (isObj(v)) unknown(Object.keys(v), OPTION_KEYS, `options.${o}.`);
   return out;
 }
@@ -351,7 +360,8 @@ export function inspectText(r: InspectResult): string {
   for (const p of r.parts) {
     const tags = [p.required ? 'required' : !p.default ? 'off by default' : null, p.when ? `when ${p.when}` : null, p.addon ? `addon ${p.addon}` : null].filter(Boolean);
     lines.push(`part ${p.name}${tags.length ? ` (${tags.join(', ')})` : ''}`);
-    if (!p.items.length) lines.push('  (empty)');
+    if (!p.items.length && !p.files.length) lines.push('  (empty)');
+    for (const f of p.files) lines.push(`  ${'external'.padEnd(11)} ${[typeof f.to === 'string' ? f.to : Object.values(f.to).join(', '), f.platform, f.state, f.url].join('  ')}`);
     for (const i of p.items) lines.push(`  ${i.kind.padEnd(11)} ${[i.name.padEnd(width), i.detail && cut(i.detail, 40), i.description && cut(i.description), i.only && `(${i.only} only)`, i.file, i.variants && `+ ${i.variants.map((v) => path.posix.basename(v.file)).join(', ')}`].filter(Boolean).join('  ')}`);
   }
   if (r.options.length) lines.push(`options  ${r.options.map((o) => `${o.name} ${o.type} ${JSON.stringify(o.default)}${o.label ? ` (${o.label})` : ''}`).join(' · ')}`);

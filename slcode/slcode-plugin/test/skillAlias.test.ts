@@ -125,7 +125,7 @@ test('add 검사를 거치지 않은 옛 사본의 원본: 빌드는 위험한 �
   const src = source({ 'main/skills/a/SKILL.md': '---\naliases: [../../evil, keep, ok]\n---\na', 'main/skills/keep/SKILL.md': '---\ndescription: 진짜\n---\n진짜' });
   const out = tmp('out');
   const m = { name: 'probe', version: '1.0.0', options: {}, parts: { main: { required: false, default: true } }, env: {} };
-  const report = buildClaude(src, m, { parts: { main: true }, options: {} }, 'id', out);
+  const report = buildClaude(src, m, { parts: { main: true }, options: {} }, 'id', out, '', '');
   assert.deepEqual(report.dropped, ['skills/a: alias ../../evil (bad name)', 'skills/a: alias keep (name is taken)']);
   assert.match(read(out, 'claude/probe/skills/keep/SKILL.md'), /진짜/, '진짜 skill 을 덮지 않는다');
   assert.ok(fs.existsSync(path.join(out, 'claude/probe/skills/ok/SKILL.md')));
