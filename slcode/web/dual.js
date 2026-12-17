@@ -6,11 +6,11 @@
 // 짝은 입력창의 /side 가 serve.pair 로 만든다(meta.parent {id, kind 'pair'}, 사용자 2026-12-05). 닫기는 짝 칸 입력창의 /exit, 막힌 짝을 빈 새 짝으로 갈아 끼우기는 /new(serve.pair fresh), 닫은 뒤에만 메인 머리에 '짝 열기'.
 // 짝은 빈 새 채팅으로 시작한다 — 벤더·프로필·모델은 그 칸에서 고른다 (ticket dualchat-any-vendor, 사용자 2026-12-12).
 // 머리 줄 (Fable·Astra 합의안, 사용자 2026-12-05): 업데이트·설정은 두 칸 중 한 곳에만(어느 칸인지는 style.css), 짝 칸은 이름 없이 비운다(사용자 2026-12-13).
-// 아는 짝·열어 둔 짝·배치·폭(비율)은 브라우저에 기억하고, 집중은 기억하지 않는다.
+// 아는 짝·열어 둔 짝·숨긴 짝 창·배치·폭(비율)은 브라우저에 기억하고, 집중은 기억하지 않는다.
 // 카드에서 보이는 화면은 늘 그 카드의 세션이다(visible). 옆 칸 부품은 짝의 뜻을 모른 채 '메인 + 옆 화면' 만 다룬다.
 // host = { root, slots: Map<id, slot>, mount(id) → slot, visible() → slot, navigate(id), store: {get, set} }. slot = { el, front, info, state }
 
-const KEY = { pairs: 'slcode.dual.pairs', open: 'slcode.dual.open', layout: 'slcode.dual.layout', ratio: 'slcode.dual.ratio' };
+const KEY = { pairs: 'slcode.dual.pairs', open: 'slcode.dual.open', layout: 'slcode.dual.layout', ratio: 'slcode.dual.ratio', mini: 'slcode.dual.mini' };
 const LAYOUTS = [['side', '나란히'], ['float', '겹친 창']];
 const MIN_W = 380; // 나란히 짝 칸의 가장 좁은 폭 — 더 줄면 머리 줄(업데이트·설정을 뺀)이 넘쳤다
 const MAX_R = 0.75; // 나란히 짝 칸의 가장 넓은 폭(전체 대비)
@@ -53,7 +53,11 @@ export function dualLayout(host) {
   const pairW = (w) => (ratio ? w * clampR(w, ratio) : w / 2); // 폭 w 에서 짝 칸의 px
   const checked = new Set(); // 이 화면에서 serve.pair 로 맞춘 메인 id (sync)
   let focus = null; // null | 'main' | 'pair'
-  let mini = false; // 겹친 창을 숨겨 그 자리에 머리 줄만 남겼다 (사용자 2026-12-06) — 기억하지 않는다
+  // 겹친 창을 숨겨 그 자리에 머리 줄만 남긴 메인 id (사용자 2026-12-06) — 껐다 켜도 숨긴 채로 (ticket side-mini-persist, 사용자 2026-12-16).
+  // 숨긴 자리(fold 가 박아 둔 left·top)는 기억하지 않는다 — 펼친 창의 옮긴 자리도 기억하지 않아서, 다시 켜면 오른쪽 아래 처음 자리에 머리 줄만 남는다
+  const minis = new Set(read(KEY.mini, []));
+  const setMini = (mid, on) => { if (!mid || minis.has(mid) === on) return; if (on) minis.add(mid); else minis.delete(mid); store.set(KEY.mini, JSON.stringify([...minis])); };
+  const mini = () => !!cur && minis.has(cur.main.front.sessionId);
   let cur = null; // 지금 함께 보이는 { main: slot, pair: slot }
   let keys = 'main'; // 문서 키를 받는 칸 — 마지막으로 누른 쪽
 
@@ -91,7 +95,7 @@ export function dualLayout(host) {
     slim();
     root.classList.toggle('dual-focus-main', !!cur && focus === 'main');
     root.classList.toggle('dual-focus-pair', !!cur && focus === 'pair');
-    const folded = !!cur && layout === 'float' && mini && !focus;
+    const folded = !!cur && layout === 'float' && mini() && !focus;
     root.classList.toggle('dual-mini', folded);
     root.style.setProperty('--dual-w', dualW());
     if (cur) {
@@ -114,7 +118,7 @@ export function dualLayout(host) {
     const role = cur?.main === slot ? 'main' : cur?.pair === slot ? 'pair' : null;
     if (role && focus) left.push(h('span', { class: 'dual-sw' }, swBtn('main'), h('i', { class: 'sl' }), swBtn('pair')));
     if (role === 'pair') {
-      if (layout === 'float' && !focus) right.push(layoutBtn(), mini ? btn('restore', '펼치기', unfold) : btn('mini', '숨기기', fold));
+      if (layout === 'float' && !focus) right.push(layoutBtn(), mini() ? btn('restore', '펼치기', unfold) : btn('mini', '숨기기', fold));
       right.push(focusBtn('pair'));
     } else if (role === 'main') {
       if (layout !== 'float' || focus) right.push(focusBtn('main'));
@@ -137,9 +141,9 @@ export function dualLayout(host) {
   function fold() {
     const p = cur.pair.el, pr = p.getBoundingClientRect(), rr = root.getBoundingClientRect();
     Object.assign(p.style, { left: `${pr.left - rr.left}px`, top: `${pr.top - rr.top}px`, right: 'auto', bottom: 'auto' });
-    mini = true; keys = 'main'; sync();
+    setMini(cur.main.front.sessionId, true); keys = 'main'; sync();
   }
-  function unfold() { mini = false; keys = 'pair'; sync(); cur?.pair.front.shown?.(); }
+  function unfold() { setMini(cur?.main.front.sessionId, false); keys = 'pair'; sync(); cur?.pair.front.shown?.(); }
   const focusBtn = (role) => focus ? btn('unfocus', '나란히 보기', () => { focus = null; sync(); }) : btn('focus', '이 칸에 집중', () => { focus = role; keys = role; sync(); });
   // 배치 메뉴 (사용자 2026-12-06: 크롬 개발자 도구의 Dock side 처럼) — 아이콘 셋만 한 줄로(글자 없음), 지금 배치는 눌린 꼴. 이름은 아이콘의 title.
   // 머리의 단추 아이콘도 지금 배치를 그린다. popover 라 바깥을 누르거나 Esc 면 닫힌다
@@ -162,7 +166,7 @@ export function dualLayout(host) {
     const left = align === 'right' ? x - menu.offsetWidth : x;
     menu.style.left = `${Math.max(8, Math.min(innerWidth - menu.offsetWidth - 8, left))}px`; menu.style.top = `${Math.max(8, Math.min(innerHeight - menu.offsetHeight - 8, y))}px`;
   }
-  const setLayout = (v) => { if (v === 'side') { ratio = 0; store.set(KEY.ratio, '0'); } layout = v; mini = false; store.set(KEY.layout, v); sync(); }; // 나란히를 고르면 끌어 바꾼 폭을 버리고 반으로
+  const setLayout = (v) => { if (v === 'side') { ratio = 0; store.set(KEY.ratio, '0'); } layout = v; minis.clear(); store.set(KEY.mini, '[]'); store.set(KEY.layout, v); sync(); }; // 나란히를 고르면 끌어 바꾼 폭을 버리고 반으로
 
   let opening = false;
   async function openPair(slot) {
@@ -181,14 +185,14 @@ export function dualLayout(host) {
   function exit(pairId) {
     const s = host.slots.get(pairId), mid = mainOf(s);
     if (!mid) return;
-    hide(mid); mini = false; keys = 'main';
+    hide(mid); setMini(mid, false); keys = 'main';
     if (host.visible() === s) host.navigate(mid); else { sync(); host.slots.get(mid)?.front.shown?.(); } // 닫은 뒤 입력은 메인으로
   }
   /** 짝 칸의 /new — 옛 짝 자리에 새 짝을 (옛 짝 세션은 남는다). 옛 짝을 혼자 보던 중이면 메인으로 옮겨 새 짝을 옆에 */
   function replace(oldId, newId) {
     const s = host.slots.get(oldId), mid = mainOf(s);
     if (!mid) return;
-    show(mid, newId); mini = false;
+    show(mid, newId); setMini(mid, false);
     if (host.visible() === s) host.navigate(mid); else sync();
     host.slots.get(newId)?.front.shown?.();
   }
@@ -219,7 +223,7 @@ export function dualLayout(host) {
     }
     if (!to) return;
     if (focus && cur) { focus = to === cur.main ? 'main' : 'pair'; sync(); }
-    if (mini && to === cur?.pair) { mini = false; sync(); } // 숨긴 짝 창에 인용하면 편다
+    if (mini() && to === cur?.pair) { setMini(cur.main.front.sessionId, false); sync(); } // 숨긴 짝 창에 인용하면 편다
     keys = to === cur?.main ? 'main' : 'pair';
     to.front.quote(text, label);
   }
@@ -288,7 +292,7 @@ export function dualLayout(host) {
   // 겹친 창 머리의 빈 곳을 두 번 누르면 숨기기·펼치기 (사용자 2026-12-06)
   root.addEventListener('dblclick', (e) => {
     if (!cur || layout !== 'float' || focus || !e.target.closest('.dual-pair .hdr') || e.target.closest('button, input, textarea, a, [contenteditable]')) return;
-    if (mini) unfold(); else fold();
+    if (mini()) unfold(); else fold();
   });
   root.addEventListener('focusin', (e) => { if (cur) keys = cur.pair.el.contains(e.target) ? 'pair' : 'main'; });
 
@@ -297,7 +301,7 @@ export function dualLayout(host) {
     /** /side — 짝을 만들거나 다시 열어 옆 칸에. 짝 쪽 화면에서 치면 메인과 함께 본다 */
     exit, renew,
     // 연 사이드챗 칸에 입력 포커스를 준다 (사용자 2026-12-13 '/side 를 쳤으면 포커스가 side 로') — 집중 중이면 그 칸으로 옮긴다
-    open: (id) => { const s = host.slots.get(id); if (!s) return; if (mainOf(s)) withMain(s); else void openPair(s).then((p) => { if (!p || cur?.pair !== p) return; if (focus || mini) { focus = focus && 'pair'; mini = false; sync(); } keys = 'pair'; p.front.shown?.(); }); },
+    open: (id) => { const s = host.slots.get(id); if (!s) return; if (mainOf(s)) withMain(s); else void openPair(s).then((p) => { if (!p || cur?.pair !== p) return; if (focus || mini()) { focus = focus && 'pair'; setMini(cur.main.front.sessionId, false); sync(); } keys = 'pair'; p.front.shown?.(); }); },
     /** 이 화면이 문서 키를 받는가 (app.js opts.ownsKeys) — 함께 보일 때는 마지막으로 누른 칸만 */
     ownsKeys: (slot) => !cur || (keys === 'pair' ? cur.pair === slot : cur.main === slot),
   };

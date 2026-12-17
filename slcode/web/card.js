@@ -9,8 +9,8 @@ import { setVisualNonce } from './visual.js';
 import { mountAgentFront } from './app.js';
 import { dualLayout } from './dual.js';
 
-// 사이드챗 기억 중 짝·열림은 카드마다 (opts.card) — 저장소 'ui' 는 그 머신의 모든 카드가 함께 쓰는데 화면은 뜰 때 한 번 읽은 값을 통째로 써서, 다른 카드의 짝을 지웠다
-const PER_CARD = new Set(['slcode.dual.pairs', 'slcode.dual.open']);
+// 사이드챗 기억 중 짝·열림·숨김은 카드마다 (opts.card) — 저장소 'ui' 는 그 머신의 모든 카드가 함께 쓰는데 화면은 뜰 때 한 번 읽은 값을 통째로 써서, 다른 카드의 짝을 지웠다
+const PER_CARD = new Set(['slcode.dual.pairs', 'slcode.dual.open', 'slcode.dual.mini']);
 
 export function mountCard(root, port, ui, opts) {
   setNoFileUrls();

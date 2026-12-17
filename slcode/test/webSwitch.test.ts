@@ -260,3 +260,103 @@ test('카드 화면 (ticket slcode-fork-card-empty-history): 기록 응답보다
     if (prevHome === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = prevHome;
   }
 });
+
+// 사이드챗 겹친 창의 숨기기는 메인 세션별로 기억한다 (ticket side-mini-persist, 사용자 2026-12-16) — 새로 고쳐도 숨긴 채, 펼치기·/exit 면 기억도 지운다
+test('사이드챗 숨기기 기억 (ticket side-mini-persist): 겹친 창을 숨기면 새로 고쳐도 숨긴 채이고, 펼치거나 /exit 로 닫으면 잊는다', { skip: !chrome && 'chrome 없음' }, async (t) => {
+  const b = await openChrome(chrome!).catch((e: Error) => e);
+  if (b instanceof Error) { t.skip(b.message); return; }
+  process.env.SLCODE_GRACE_SECS = '30';
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'slcode-mini-'));
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'slcode-work-'));
+  const h = await serveSession({ dir, cwd: work, title: 'main' });
+  const mid = h.session.id;
+  try {
+    const pairTa = `document.querySelector('.dual-pair textarea')`;
+    const mainTa = `document.querySelector('.dual-main textarea, .session-slot:not([inert]) textarea')`;
+    const enter = async (ta: string, text: string) => {
+      await b.ev(`(() => { const ta = ${ta}; ta.focus(); ta.value = ${JSON.stringify(text)}; ta.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+      for (const type of ['keyDown', 'keyUp']) await b.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: type === 'keyDown' ? '\r' : undefined });
+    };
+    const pairBtn = (title: string) => `document.querySelector('.dual-pair .hdr button[title="${title}"]')`;
+    const load = async () => { await b.send('Page.navigate', { url: `${new URL(h.url!).origin}/s/${mid}` }); await b.until(`!!${mainTa} && document.querySelector('.pill')?.textContent === '대기'`, '메인 화면'); };
+    await b.send('Page.navigate', { url: h.url });
+    await b.until(`document.readyState === 'complete'`, '첫 화면');
+    await b.ev(`localStorage.setItem('slcode.dual.layout', 'float')`);
+    await load();
+    await enter(mainTa, '/side');
+    await b.until(`document.querySelector('.dual-root.dual-float') && !!${pairBtn('숨기기')}`, '겹친 창 사이드챗');
+    await b.ev(`${pairBtn('숨기기')}.click()`);
+    await b.until(`document.querySelector('.dual-root.dual-mini') && !!${pairBtn('펼치기')}`, '숨김');
+    assert.deepEqual(JSON.parse(await b.ev(`localStorage.getItem('slcode.dual.mini')`)), [mid]);
+    await load();
+    await b.until(`document.querySelector('.dual-root.dual-mini') && !!${pairBtn('펼치기')}`, '새로 고쳐도 숨긴 채');
+    await b.ev(`${pairBtn('펼치기')}.click()`);
+    await b.until(`!document.querySelector('.dual-root.dual-mini') && !!${pairBtn('숨기기')}`, '펼침');
+    assert.deepEqual(JSON.parse(await b.ev(`localStorage.getItem('slcode.dual.mini')`)), []);
+    await load();
+    await b.until(`document.querySelector('.dual-root.dual-float') && !!${pairBtn('숨기기')}`, '펼친 채로 다시 열림');
+    assert.equal(await b.ev(`!!document.querySelector('.dual-root.dual-mini')`), false);
+    // 숨긴 채 닫히면(카드는 짝 세션이 끝날 때 dual.exit) 잊는다. 숨긴 칸엔 입력창이 안 보여 화면의 숨김 표시만 걷고 /exit 를 친다
+    await b.ev(`${pairBtn('숨기기')}.click()`);
+    await b.until(`!!document.querySelector('.dual-root.dual-mini')`, '다시 숨김');
+    assert.deepEqual(JSON.parse(await b.ev(`localStorage.getItem('slcode.dual.mini')`)), [mid]);
+    await b.ev(`document.querySelector('.dual-root').classList.remove('dual-mini')`);
+    await enter(pairTa, '/exit');
+    await b.until(`!document.querySelector('.dual-root.dual')`, '/exit 로 닫힘');
+    assert.deepEqual(JSON.parse(await b.ev(`localStorage.getItem('slcode.dual.mini')`)), []);
+  } finally {
+    await b.close().catch(() => {});
+    await h.close('test');
+  }
+});
+
+// 카드(card.js) — 숨김은 플러그인 저장소 'ui' 에 카드마다 남는다. 다시 그린 카드가 그 ui 로 뜨면 숨긴 채 (ticket side-mini-persist)
+test('카드 사이드챗 숨기기 기억 (ticket side-mini-persist): 숨김이 ui 에 카드마다 남고, 그 ui 로 다시 그리면 숨긴 채', { skip: !chrome && 'chrome 없음' }, async (t) => {
+  const b = await openChrome(chrome!).catch((e: Error) => e);
+  if (b instanceof Error) { t.skip(b.message); return; }
+  process.env.SLCODE_GRACE_SECS = '30';
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'slcode-cardmini-'));
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'slcode-work-'));
+  const h = await serveSession({ dir, cwd: work, title: 'main' });
+  const mid = h.session.id;
+  const origin = new URL(h.url!).origin;
+  try {
+    // 플러그인 대역 — 세션마다 ws 하나를 포트로 잇고, 화면이 보낸 {ui} 를 window.__ui 에 모은다
+    const mount = async (ui: Record<string, string>) => {
+      await b.send('Page.navigate', { url: `${origin}/card.html` });
+      await b.until(`document.readyState === 'complete'`, 'card.html');
+      await b.ev(`(async () => {
+        window.__ui = ${JSON.stringify(ui)};
+        const portFor = (id) => {
+          const ch = new MessageChannel(), port = ch.port1, ws = new WebSocket('${origin.replace('http', 'ws')}/ws?id=' + id), q = [];
+          let ready = false;
+          ws.onopen = () => ws.send(JSON.stringify({ id: 'auth', method: 'core.auth', params: { token: '' } }));
+          ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.id === 'auth') { ready = true; for (const x of q) ws.send(x); port.postMessage({ status: { connected: true } }); return; } port.postMessage(m); };
+          port.onmessage = (e) => { const m = e.data; if (m.ui) { window.__ui[m.ui.key] = String(m.ui.value); return; } if (m.id === undefined) return; const s = JSON.stringify(m); if (ready) ws.send(s); else q.push(s); };
+          return ch.port2;
+        };
+        const { mountCard } = await import('/card.js');
+        mountCard(document.getElementById('root'), portFor('${mid}'), window.__ui, { side: portFor, card: 'c1', host: () => {}, reload: () => {} });
+      })()`);
+      await b.until(`document.querySelector('.dual-main .pill, .session-slot .pill')?.textContent === '대기'`, '카드 화면이 붙음');
+    };
+    const pairBtn = (title: string) => `document.querySelector('.dual-pair .hdr button[title="${title}"]')`;
+    await mount({ 'slcode.dual.layout': 'float' });
+    await b.ev(`(() => { const ta = document.querySelector('.session-slot textarea'); ta.focus(); ta.value = '/side'; ta.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    for (const type of ['keyDown', 'keyUp']) await b.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: type === 'keyDown' ? '\r' : undefined });
+    await b.until(`document.querySelector('.dual-root.dual-float') && !!${pairBtn('숨기기')}`, '카드 안 겹친 창 사이드챗');
+    await b.ev(`${pairBtn('숨기기')}.click()`);
+    await b.until(`!!document.querySelector('.dual-root.dual-mini')`, '숨김');
+    const ui = await b.ev(`window.__ui`) as Record<string, string>;
+    assert.deepEqual(JSON.parse(ui['slcode.dual.mini:c1']), [mid], '카드마다의 칸에 남는다');
+    assert.equal(ui['slcode.dual.mini'], undefined);
+    await mount(ui);
+    await b.until(`document.querySelector('.dual-root.dual-mini') && !!${pairBtn('펼치기')}`, '다시 그려도 숨긴 채');
+    await b.ev(`${pairBtn('펼치기')}.click()`);
+    await b.until(`!document.querySelector('.dual-root.dual-mini')`, '펼침');
+    assert.deepEqual(JSON.parse((await b.ev(`window.__ui`) as Record<string, string>)['slcode.dual.mini:c1']), []);
+  } finally {
+    await b.close().catch(() => {});
+    await h.close('test');
+  }
+});
