@@ -62,7 +62,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   const settingsUi = settingsDialog(h, (patch) => rpc('settings.set', { settings: patch }).then(setSettings), endSession, (m, p) => rpc(m, p), opts.translator, () => void restart());
   const gearBtn = h('button', { class: 'ico gear', title: '설정', 'aria-label': '설정', onclick: () => settingsUi.open() });
   // 업데이트 — 헤더 오른쪽, 설정 버튼 왼쪽 (ticket slcode-core-serve-split 2단계, 사용자 2026-10-19). 누를 때만 새 버전을 확인한다(폴링 없음).
-  // 새 버전이 있으면 'restart required' — 누르면 serve 를 바꾼다. 웹은 serve 가 확인하고 같은 주소로 다시 붙은 뒤 새로고침된다(아래 onStatus 의 serve.info),
+  // 새 버전이 있으면 재시작 단추가 된다 — 누르면 serve 를 바꾼다. 웹은 serve 가 확인하고 같은 주소로 다시 붙은 뒤 새로고침된다(아래 onStatus 의 serve.info),
   // 카드는 플러그인이 확인하고 새 카드로 옮긴다 (serve 의 stdio 로 보내면 그 카드를 띄운 모든 브라우저의 플러그인이 받는다)
   const page = document.documentElement.dataset; // serve 가 넣는다: version·build·kind
   const viaHost = page.kind === 'superlite';
@@ -77,25 +77,30 @@ export function mountAgentFront(root, transport, opts = {}) {
     hostWait.set(id, (d) => { clearTimeout(t); d.error ? reject(new Error(d.error)) : resolve(d.result); });
     hostPost({ ...extra, type, id, version: page.version, build: page.build });
   });
-  let update = null; // 찾은 새 버전 — 있으면 버튼이 restart required
-  const updBtn = h('button', { class: 'upd', onclick: () => void (update ? restart() : checkUpdate()) }, '업데이트');
-  const paintUpd = (text = update ? 'restart required' : '업데이트', title = update ? `slcode ${page.version ?? '?'} → ${update.version}` : '새 버전 확인') => {
-    updBtn.textContent = text; updBtn.title = title; updBtn.classList.toggle('hot', !!update);
+  let update = null; // 찾은 새 버전 — 있으면 버튼이 강조색에 점 (재시작 필요)
+  // 아이콘 단추 (ticket update-button-icon, 사용자 2026-12-20 — 시안 B, 새 버전은 강조색 + 점). 설정 톱니와 같은 크기·선 굵기이고, 글자가 없는 만큼 상태는 title·aria-label 로 알린다.
+  // 원 + 위 화살표(Lucide circle-arrow-up). 확인·재시작 중에는 원이 3/4 호로 돌고, 최신은 체크(circle-check)·실패는 느낌표(circle-alert)를 2.5초 보인다. 고지는 아래 ICONS 위
+  const UPD_IN = { up: '<path d="m16 12-4-4-4 4"/><path d="M12 16V8"/>', latest: '<path d="m16 9-5.5 5.5L8 12"/>', failed: '<path d="M12 8v4"/><path d="M12 16h.01"/>' };
+  const updBtn = h('button', { class: 'ico upd', onclick: () => void (update ? restart() : checkUpdate()) });
+  const paintUpd = (state = update ? 'hot' : 'idle', title) => {
+    title ??= { idle: '새 버전 확인', hot: `slcode ${page.version ?? '?'} → ${update?.version}, 눌러서 재시작`, checking: '새 버전 확인 중…', restarting: '재시작 중…', latest: '최신 버전입니다' }[state];
+    updBtn.className = `ico upd ${state}`; updBtn.title = title; updBtn.setAttribute('aria-label', title);
+    updBtn.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle class="ring" cx="12" cy="12" r="10"/>${UPD_IN[state] ?? UPD_IN.up}${state === 'hot' ? '<circle class="dot" cx="20" cy="4" r="3.6"/>' : ''}</svg>`;
   };
-  const flashUpd = (text, title) => { paintUpd(text, title ?? text); setTimeout(() => { if (!updBtn.disabled) paintUpd(); }, 2500); };
+  const flashUpd = (state, title) => { paintUpd(state, title); setTimeout(() => { if (!updBtn.disabled) paintUpd(); }, 2500); };
   async function checkUpdate() {
-    updBtn.disabled = true; paintUpd('확인 중…');
+    updBtn.disabled = true; paintUpd('checking');
     let r;
     try { r = viaHost ? await askHost('slcode.update', 120000) : await rpc('update.run'); } catch (e) { r = { status: 'failed', reason: e.message }; }
     updBtn.disabled = false;
     if (r.status === 'restart-required') { update = r; paintUpd(); }
-    else if (r.status === 'latest') flashUpd('최신 버전입니다');
-    else flashUpd('확인 실패', r.reason);
+    else if (r.status === 'latest') flashUpd('latest');
+    else flashUpd('failed', `확인 실패: ${r.reason}`);
   }
   async function restart() {
-    updBtn.disabled = true; paintUpd('재시작 중…');
+    updBtn.disabled = true; paintUpd('restarting');
     try { await (viaHost ? askHost('slcode.restart', 15000) : rpc('serve.restart')); }
-    catch (e) { updBtn.disabled = false; flashUpd('재시작 실패', e.message); return; }
+    catch (e) { updBtn.disabled = false; flashUpd('failed', `재시작 실패: ${e.message}`); return; }
     if (viaHost) { updBtn.disabled = false; paintUpd(); } // 새 카드가 열렸다 — 옮겨지면 이 화면은 플러그인이 덮는다
     // 새 serve 가 이미 새 연결을 받는다 — 같은 판이면 다시 붙어도 build 가 같아 새로고침하지 않으므로 여기서 (설정의 다시 실행, ticket slcode-settings-restart)
     else (opts.reload ?? (() => location.reload()))();

@@ -130,14 +130,20 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .hdr .name-row button.ico svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .acf .hdr .title-edit { font: inherit; font-weight: 600; width: 100%; min-width: 0; padding: 1px 4px; border: 1px solid var(--acf-line); border-radius: 4px; background: transparent; color: inherit; }
 /* 사이드바 버튼 — 열려 있으면 눌린 꼴 */
-.acf .hdr button.side-tg, .acf .hdr button.gear { width: 30px; height: 30px; flex: none; padding: 0; border: 0; background: transparent; color: var(--acf-muted); border-radius: 8px; display: grid; place-items: center; }
-.acf .hdr button.side-tg:hover, .acf .hdr button.gear:hover { background: var(--acf-soft); color: var(--acf-fg); }
+.acf .hdr button.side-tg, .acf .hdr button.gear, .acf .hdr button.upd { width: 30px; height: 30px; flex: none; padding: 0; border: 0; background: transparent; color: var(--acf-muted); border-radius: 8px; display: grid; place-items: center; }
+.acf .hdr button.side-tg:hover, .acf .hdr button.gear:hover, .acf .hdr button.upd:hover:not(:disabled) { background: var(--acf-soft); color: var(--acf-fg); }
 .acf.side-open .hdr button.side-tg { background: var(--acf-soft); color: var(--acf-fg); }
-.acf .hdr button.upd { flex: none; height: 26px; padding: 0 9px; border: 1px solid var(--acf-line); border-radius: 7px; background: transparent; color: var(--acf-muted); font: 12px var(--acf-sans); white-space: nowrap; cursor: pointer; }
-.acf .hdr button.upd:hover:not(:disabled) { background: var(--acf-soft); color: var(--acf-fg); }
-.acf .hdr button.upd:disabled { cursor: default; opacity: .7; }
-.acf .hdr button.upd.hot { border-color: var(--acf-accent); color: var(--acf-accent); }
-.acf .hdr button.side-tg svg, .acf .hdr button.gear svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.acf .hdr button.side-tg svg, .acf .hdr button.gear svg, .acf .hdr button.upd svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+/* 업데이트 단추 (ticket update-button-icon, 사용자 2026-12-20 시안 B) — 톱니와 같은 상자·선. 확인·재시작 중에는 원이 3/4 호로 돌고 단추는 흐려지지 않는다.
+   새 버전이 있으면 강조색에 오른쪽 위 점(바탕색 테두리로 원과 떼어 놓는다), 최신·실패는 2.5초 초록·빨강 */
+.acf .hdr button.upd { cursor: pointer; }
+.acf .hdr button.upd:disabled { cursor: default; opacity: 1; }
+.acf .hdr button.upd svg { overflow: visible; }
+.acf .hdr button.upd:is(.checking, .restarting) .ring { stroke-dasharray: 46 17; transform-origin: 12px 12px; animation: acf-spin 1s linear infinite; }
+.acf .hdr button.upd:is(.hot, .restarting), .acf .hdr button.upd.hot:hover { color: var(--acf-accent); }
+.acf .hdr button.upd .dot { fill: var(--acf-accent); stroke: var(--acf-bg); stroke-width: 2.4; }
+.acf .hdr button.upd.latest { color: var(--acf-ok); }
+.acf .hdr button.upd.failed { color: var(--acf-err); }
 .acf .pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 2px 0; border-radius: 999px; color: var(--acf-muted); white-space: nowrap; } /* 테두리 없는 점 + 글 — 누를 수 있는 것만 테두리를 갖는다 (ticket slcode-dual-chat 머리 줄 합의안, 사용자 2026-12-05) */
 .acf .pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .acf .pill.running { color: var(--acf-accent); }
