@@ -755,7 +755,16 @@ export function mountAgentFront(root, transport, opts = {}) {
     return sc;
   }
   const tools = new Map(), cards = new Map(), toolParent = new Map(); // toolParent: 서브에이전트 안 도구 → 부모 Agent 도구 (승인 카드 출처)
-  const sentFiles = new Map(); // 이름 → dataUrl: 이 화면에서 보낸 이미지의 미리보기 (로그엔 이름만 남는다)
+  // 보낸 이미지의 미리보기 — 본문은 core 가 세션 폴더에 두고 turn.start 의 첨부가 sha256 으로 가리킨다. 새로 고쳐도 보인다. 받은 것은 해시별로 기억한다
+  // (ticket sent-image-preview-same-name, 사용자 2026-12-17·21: 이름으로 찾던 때는 붙여넣은 이미지(모두 image.png)가 서로를 덮었다). img 는 먼저 놓아 받는 동안 높이가 바뀌지 않게
+  const sentImages = new Map(); // sha256 → Promise<dataUrl | null>
+  function sentChip(a) {
+    if (!a.sha256) return h('span', { class: 'chip' }, a.name);
+    if (!sentImages.has(a.sha256)) sentImages.set(a.sha256, rpc('session.attachment', { id: current, sha256: a.sha256 }).then((r) => `data:${a.mediaType};base64,${r.data}`, () => { sentImages.delete(a.sha256); return null; }));
+    const img = h('img', { alt: '' });
+    void sentImages.get(a.sha256).then((url) => { if (url) img.src = url; else img.remove(); });
+    return h('span', { class: 'chip' }, img, a.name);
+  }
   const usage = { turns: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
   let costBase = 0, costLast = 0, costKnown = false; // SDK total_cost_usd 는 프로세스 누계 — --resume 뒤 0 부터 다시 시작하므로 줄어드는 경계에서 기준선에 합친다
   let status = null; // session.status — 브랜치·플랜 리밋. attach 와 turn.end 때 한 번씩 (폴링 없음)
@@ -1747,7 +1756,7 @@ export function mountAgentFront(root, transport, opts = {}) {
         if (live && !ev.origin) hist.add(e.seq, ev.text);
         if (ev.origin === 'mail') { main.turnEl = push(mailCard(ev.text, e.seq)); break; }
         outlineAdd(e.seq, ev, main.turnEl = push(h('div', { class: 'user' }, h('div', { class: 'bubble' }, originTag(ev.origin),
-          ev.attachments?.length ? h('div', { class: 'chips' }, ...ev.attachments.map((a) => { const local = sentFiles.get(a.name); return h('span', { class: 'chip' }, local ? h('img', { src: local }) : null, a.name); })) : null,
+          ev.attachments?.length ? h('div', { class: 'chips' }, ...ev.attachments.map(sentChip)) : null,
           ev.text ? saidQuoted(ev.text) : null), rewindBtn(e.seq, ev.text))));
         break;
       case 'text.delta': {
@@ -3065,7 +3074,7 @@ export function mountAgentFront(root, transport, opts = {}) {
     if (t === '/exit' && !pendingFiles.length && info?.parent?.kind === 'pair') { input.value = ''; input.style.height = ''; paintInputHl(); canSend(); hist.reset(); saveDraft(true); opts.dual.exit(current); return; }
     if (t === '/new' && !pendingFiles.length && info?.parent?.kind === 'pair') { input.value = ''; input.style.height = ''; paintInputHl(); canSend(); hist.reset(); saveDraft(true); void newPair(); return; }
     if (t === '/side' && !pendingFiles.length && info?.parent?.kind !== 'pair') { input.value = ''; input.style.height = ''; paintInputHl(); canSend(); hist.reset(); saveDraft(true); void openSide(); return; }
-    const attachments = pendingFiles.splice(0).map(({ dataUrl, ...a }) => { if (a.mediaType.startsWith('image/')) sentFiles.set(a.name, dataUrl); return a; });
+    const attachments = pendingFiles.splice(0).map(({ dataUrl, ...a }) => a);
     chips.innerHTML = ''; pendingQuotes.length = 0; quoteRow.replaceChildren();
     input.value = ''; input.style.height = ''; paintInputHl(); canSend(); argRes = null; argSeq++; hist.reset();
     const go = () => rpc('session.send', { id: current, text: t, ...(attachments.length ? { attachments } : {}) }).catch((e) => {

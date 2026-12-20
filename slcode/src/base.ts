@@ -151,8 +151,9 @@ export abstract class AgentSession {
   private held = new Map<string, Extract<CoreEvent, { kind: 'turn.start' }>>();
   /** 들어온 입력의 turn.start — 턴이 돌고 있으면 key 로 쥐어 두고 took(key) 때 낸다, 아니면 바로 */
   protected turnStart(key: string, text: string, origin: string | null, attachments: Attachment[]) {
-    // 로그에는 첨부의 이름·종류·크기만 — base64 본문은 events.jsonl 에 남기지 않는다 (ponytail: 재접속 화면엔 이름만 보인다)
-    const ev = { kind: 'turn.start' as const, text, origin, ...(attachments.length ? { attachments: attachments.map((a) => ({ name: a.name, mediaType: a.mediaType, size: Buffer.byteLength(a.data, 'base64') })) } : {}) };
+    // 로그에는 첨부의 이름·종류·크기만 — base64 본문은 events.jsonl 에 남기지 않는다. 이미지 본문은 세션 폴더에 따로 두고 sha256 으로 가리킨다(새로 고친 화면의 미리보기, ticket sent-image-preview-same-name)
+    const ev = { kind: 'turn.start' as const, text, origin, ...(attachments.length ? { attachments: attachments.map((a) => ({ name: a.name, mediaType: a.mediaType, size: Buffer.byteLength(a.data, 'base64'),
+      ...(a.mediaType.startsWith('image/') ? { sha256: this.log.keepAttachment(a.data) } : {}) })) } : {}) };
     if (this.state === 'running' || this.state === 'requires_action') { this.held.set(key, ev); this.onUnread(); }
     else this.emit(ev);
   }

@@ -710,6 +710,11 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       conn.detach = s.onEvent((e: LoggedEvent) => conn.send({ event: 'session.event', params: { id: sid, ...e } }));
       return { info: s.info(), ...page, pending: s.pendingApprovals() as ApprovalRequest[], draft, queue: queueItems() };
     },
+    'session.attachment': (_c, p) => {
+      const buf = mine(p?.id).log.attachment(String(p.sha256));
+      if (!buf) throw new CoreError(ERR.badRequest, `no attachment ${p.sha256}`);
+      return { data: buf.toString('base64') };
+    },
     'session.history': (_c, p) => {
       if (typeof p?.before !== 'number' || !(p.limit > 0)) throw new CoreError(ERR.badRequest, 'before and limit required');
       return historyPage(mine(p.id).log.all, p.before, p.limit);

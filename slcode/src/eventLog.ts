@@ -3,6 +3,7 @@
 // 메모리에도 전체를 들고 있다 (attach 재생이 잦다) — 큰 세션의 상한은 남긴 엣지.
 // 옛 평탄 구조 sessions/<id>/ 는 migrate 가 슬러그 아래로 옮긴다 (2026-09-27 이전 세션).
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import type { HistorySummary, LoggedEvent, OutlineItem, PromptTurn, SessionInfo, TeamOptions, TeamAgent, Vendor } from './protocol.js';
 import type { Handoff } from './handoff.js';
@@ -261,6 +262,19 @@ export class EventLog {
   updateMeta(patch: Partial<SessionMeta>) {
     this.meta = { ...this.meta, ...patch };
     this.writeMeta();
+  }
+
+  /** 보낸 이미지 첨부의 본문을 attachments/<sha256> 에 남긴다 — turn.start 의 첨부가 sha256 으로 가리키고, 새로 고친 화면이 session.attachment 로 받아 미리보기를 그린다
+   *  (ticket sent-image-preview-same-name, 사용자 2026-12-21). 같은 본문은 한 번만 쓴다. 세션을 지우면 폴더째 사라진다 */
+  keepAttachment(data: string): string {
+    const buf = Buffer.from(data, 'base64'), sha256 = createHash('sha256').update(buf).digest('hex');
+    const file = path.join(this.dir, 'attachments', sha256);
+    if (!fs.existsSync(file)) { fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 }); fs.writeFileSync(file, buf, { mode: 0o600 }); }
+    return sha256;
+  }
+  attachment(sha256: string): Buffer | null {
+    if (!/^[0-9a-f]{64}$/.test(sha256)) return null;
+    try { return fs.readFileSync(path.join(this.dir, 'attachments', sha256)); } catch { return null; }
   }
 
   private writeMeta() {

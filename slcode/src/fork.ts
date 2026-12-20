@@ -5,6 +5,7 @@
 // `slcode fork`(cli.ts)와 화면의 /fork·응답 아래 복제 버튼(serve.fork)이 같이 쓴다
 import { rebuild } from './handoff.js';
 import fs from 'node:fs';
+import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { EventLog, unrewound } from './eventLog.js';
 import { pullHistory } from './history.js';
@@ -41,6 +42,9 @@ export async function forkSession(sessionsDir: string, id: string, opts: { seq?:
       if (e.seq > at.seq) break;
       log.append(e);
     }
+    // 옮긴 turn.start 가 가리키는 보낸 이미지 (ticket sent-image-preview-same-name)
+    const kept = path.join(src.dir, 'attachments');
+    if (fs.existsSync(kept)) fs.cpSync(kept, path.join(log.dir, 'attachments'), { recursive: true });
     log.append({ seq: at.seq + 1, at: Date.now(), ev: { kind: 'session.imported', vendor: m.vendor,
       vendorSessionId: m.vendorSessionId ?? '', uuid: null, fork: true } });
     log.close();

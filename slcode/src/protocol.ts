@@ -226,7 +226,8 @@ export type CoreEventBody =
       tools: string[]; skills: string[]; plugins: { name: string; path: string }[]; mcp: McpStatus[];
       slashCommands: string[]; agents: string[]; version: string | null }
   | { kind: 'session.state'; state: SessionState }
-  | { kind: 'turn.start'; text: string; origin: string | null; attachments?: { name: string; mediaType: string; size: number }[] }
+  /** attachments[].sha256 — 이미지면 세션 폴더에 남긴 본문의 해시, session.attachment 로 받는다 (ticket sent-image-preview-same-name) */
+  | { kind: 'turn.start'; text: string; origin: string | null; attachments?: { name: string; mediaType: string; size: number; sha256?: string }[] }
   | { kind: 'text.delta'; text: string; parent?: string }
   | { kind: 'thinking.delta'; text: string; parent?: string }
   | { kind: 'tool.start'; toolUseId: string; name: string; input: unknown; parent?: string }
@@ -356,6 +357,8 @@ export type Methods = {
   'session.interrupt': { params: { id: string; answers?: Record<string, string[][]> }; result: { ok: true } };
   /** 대기 항목 하나를 빼서 그 글·첨부를 돌려준다 — 화면이 입력창에 넣는다. 이미 처리되기 시작했으면 bad_request */
   'session.unqueue': { params: { id: string; item: string }; result: { text: string; attachments: Attachment[] } };
+  /** turn.start 첨부(sha256)의 본문 base64 — 화면의 보낸 이미지 미리보기. 없으면 bad_request */
+  'session.attachment': { params: { id: string; sha256: string }; result: { data: string } };
   /** 권한 모드 전환 — 즉시 적용, meta 에 남아 --resume 뒤에도 유지. 현재 값은 SessionInfo.permissionMode (session.changed 로 갱신) */
   'session.setMode': { params: { id: string; mode: PermissionMode }; result: { ok: true } };
   /** 벤더 슬래시 명령 목록 — 입력창 `/` 자동완성. session.ready 전에도 답한다 */
