@@ -296,6 +296,8 @@ test('사이드챗 숨기기 기억 (ticket side-mini-persist): 겹친 창을 �
     await load();
     await b.until(`document.querySelector('.dual-root.dual-float') && !!${pairBtn('숨기기')}`, '펼친 채로 다시 열림');
     assert.equal(await b.ev(`!!document.querySelector('.dual-root.dual-mini')`), false);
+    // 새로 고친 뒤 사이드챗 칸은 메인보다 늦게 붙는다. 붙기 전('시작 중')에 친 /exit 는 짝 칸의 /exit 로 처리되지 않는다(Actions 에서 가끔 '/exit 로 닫힘' 시간 초과)
+    await b.until(`document.querySelector('.dual-pair .pill')?.textContent === '대기'`, '사이드챗 준비');
     // 숨긴 채 닫히면(카드는 짝 세션이 끝날 때 dual.exit) 잊는다. 숨긴 칸엔 입력창이 안 보여 화면의 숨김 표시만 걷고 /exit 를 친다
     await b.ev(`${pairBtn('숨기기')}.click()`);
     await b.until(`!!document.querySelector('.dual-root.dual-mini')`, '다시 숨김');
