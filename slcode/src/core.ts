@@ -60,6 +60,26 @@ import { CoreError, ERR, FILES, PERMISSION_MODES, PROTOCOL_VERSION, TEAM_PRESETS
 import { parentBranch, type Worktree } from './worktree.js';
 
 const SDK_ENV = stripEnv(process.env);
+/** 커밋하지 않은 변경의 줄 수 (ticket slcode-side-panel-polish, 사용자 2026-12-20) — 작업 트리 대 HEAD(첫 커밋 전이면 빈 트리)와 추적하지 않는 새 파일의 줄.
+ *  이진 파일은 세지 않는다. 새 파일은 1MB 넘는 것과 2000개 너머는 건너뛴다(ponytail: 큰 생성물 폴더에서 느려지지 않게) */
+async function uncommitted(top: string, git: (args: string[]) => Promise<string | null>): Promise<{ added: number; removed: number }> {
+  const base = (await git(['rev-parse', '--verify', '--quiet', 'HEAD'])) ? 'HEAD' : '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+  const [stat, others] = await Promise.all([git(['diff', base, '--numstat']), git(['ls-files', '--others', '--exclude-standard', '--full-name', '--', ':/'])]);
+  let added = 0, removed = 0;
+  for (const l of stat?.split('\n') ?? []) { const [a, d] = l.split('\t'); if (a !== '-') { added += Number(a) || 0; removed += Number(d) || 0; } }
+  for (const f of others?.split('\n').slice(0, 2000) ?? []) {
+    try {
+      const file = path.join(top, f);
+      if ((await fs.promises.stat(file)).size > 1 << 20) continue;
+      const b = await fs.promises.readFile(file);
+      if (b.includes(0)) continue;
+      let n = 0; for (const c of b) if (c === 10) n++;
+      added += n + (b.length && b[b.length - 1] !== 10 ? 1 : 0);
+    } catch { /* 그사이 지워진 파일 */ }
+  }
+  return { added, removed };
+}
+
 /** 세션 안의 `slcode` 가 이 core 를 띄운 판이 되게 — 벤더 env 의 PATH 맨 앞에 설치 폴더의 bin/ (ticket slcode-session-bin-path, 사용자 2026-10-24).
  *  플러그인은 ~/.local/bin 같은 일반 PATH 위치에 런처를 두지 않는다. 런처(bin/slcode, Windows 는 bin/slcode.cmd)가 없으면(소스 체크아웃의 dist) 그대로.
  *  Windows env 의 PATH 이름은 Path 처럼 대소문자가 섞여 온다 — 있는 이름에 넣는다 */
@@ -885,7 +905,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       // repo·브랜치는 부를 때마다 git 에 묻는다 — 세션 중에 바뀔 수 있다. git 이 없거나 repo 가 아니면 null, detached 면 브랜치만 null (첫 커밋 전 브랜치도 보인다)
       const git = (args: string[]) => new Promise<string | null>((r) => execFile('git', ['-C', cwd, ...args], { timeout: 2000 }, (e, out) => r(e ? null : out.trim() || null)));
       const [top, branch, limits, context] = await Promise.all([git(['rev-parse', '--show-toplevel']), git(['branch', '--show-current']), s.limits(), s.context()]);
-      return { repo: top ? path.basename(top) : null, branch, limits, context };
+      return { repo: top ? path.basename(top) : null, branch, limits, context, diff: top ? await uncommitted(top, git) : null };
     },
     'session.mcp': (_c, p) => mine(p?.id).mcp(),
     'session.mcpReconnect': async (_c, p) => {

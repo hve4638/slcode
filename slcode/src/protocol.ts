@@ -368,7 +368,7 @@ export type Methods = {
    *  start·end 는 고른 후보로 바꿀 자리(text 기준), hint 는 argumentHint. stale 이면 더 새 요청에 밀렸다 */
   'session.completeCommand': { params: { id: string; text: string; cursor?: number }; result: { command: string | null; hint: string; items: { value: string; label?: string; description?: string }[]; start: number; end: number; error: string | null; stale?: boolean } };
   /** 사이드바 상단(claude 상태줄과 같은 정보) — cwd 의 git repo 이름·브랜치, 벤더 플랜 리밋 창(5시간·7일, 0-100 %), 컨텍스트 창 사용량. 플랜이 없거나 벤더가 답을 못 주면 그 항목은 null. 폴링 없이 attach·turn.end 때 한 번씩 (사용자 2026-09-29) */
-  'session.status': { params: { id: string }; result: { repo: string | null; branch: string | null; limits: Limits; context: { tokens: number; max: number; pct: number } | null } };
+  'session.status': { params: { id: string }; result: { repo: string | null; branch: string | null; limits: Limits; context: { tokens: number; max: number; pct: number } | null; /** 커밋하지 않은 변경(작업 트리 대 HEAD, 추적하지 않는 새 파일 포함)의 줄 수 — repo 가 아니면 null */ diff: { added: number; removed: number } | null } };
   /** MCP 서버 상태 — 벤더가 지금 아는 값. session.ready 의 mcp 는 기동 때 것이고 실패 사유가 없다. 벤더가 안 떠 있거나 Codex 면 [] */
   'session.mcp': { params: { id: string }; result: McpStatus[] };
   /** MCP 서버 하나를 다시 연결한 뒤의 상태 목록 — 다시 실패해도 오류가 아니라 목록의 error 로 온다 */

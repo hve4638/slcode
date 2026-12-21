@@ -42,18 +42,21 @@ export function mountAgentFront(root, transport, opts = {}) {
   const nameRow = h('div', { class: 'name-row' }, title); // 연필 버튼은 iconBtn 정의 뒤에 붙인다
   const mark = h('span', { class: 'vmark', hidden: '' }); // 세션 이름 앞 하네스 아이콘 — paintMark
   const pill = h('span', { class: 'pill starting' }, STATE_LABEL.starting);
-  // 오른쪽 사이드바는 기본으로 닫혀 있고 헤더 오른쪽 끝 버튼으로 연다. 연 상태는 브라우저에 기억한다 (사용자 2026-10-13).
-  // 좁으면(820px 이하) 본문 위에 겹쳐 여는데 이건 기억하지 않는다 — 카드가 다시 로드될 때마다 피드를 덮지 않게. 본문을 누르면 닫힌다
-  const SIDE_KEY = 'slcode.side';
-  // 화면 상태(사이드바 열림·inspect 남은 공간)의 저장소 — 웹은 브라우저 localStorage. 카드는 opts.store: sandbox 화면엔 저장소가 없어
+  // 화면 상태(요약 패널 켬·inspect 남은 공간)의 저장소 — 웹은 브라우저 localStorage. 카드는 opts.store: sandbox 화면엔 저장소가 없어
   // 플러그인이 superlite 저장소(세션 머신)에 대신 둔다 (card.html, ticket slcode-card-svc-token-dead·slcode-plugin-v2)
   // sandbox 안(출처 없음)에서 opts.store 없이 뜨면 localStorage 가 SecurityError — 기억하지 않고 기본값으로
   const store = opts.store ?? { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
-  const sideBtn = h('button', { class: 'ico side-tg', title: '사이드바', 'aria-label': '사이드바', onclick: () => {
-    if (root.clientWidth <= 820) el.classList.toggle('peek');
-    else store.set(SIDE_KEY, el.classList.toggle('side-open') ? 'open' : 'closed');
+  // 요약 패널 (ticket slcode-side-panel-polish, 사용자 2026-12-20 시안 A) — 헤더 오른쪽 끝 단추로 여는 떠 있는 패널. 전엔 오른쪽 칸이었다.
+  // 대화 열 오른쪽 빈자리에 패널이 들어가면(wideSide) 단추는 켜고 끄는 토글이고 켠 상태를 기억한다 — 바깥을 눌러도 닫히지 않는다 (사용자 2026-12-21).
+  // 자리가 모자라면 대화 위에 겹치는 패널이라 바깥을 누르면 닫히고 기억하지 않는다. 기억해 둔 패널은 자리가 다시 나면 돌아온다.
+  // 할 일(승인 대기·MCP 실패 등)이 있으면 닫혀 있어도 단추에 점이 뜬다 (renderSide)
+  const SIDE_KEY = 'slcode.side';
+  let sidePinned = store.get(SIDE_KEY) === 'open', sidePeek = false; // sidePinned: 넓을 때 켜 둔 것(기억), sidePeek: 좁을 때 잠깐 연 것
+  const sideBtn = h('button', { class: 'ico side-tg', title: '요약', 'aria-label': '요약', 'aria-expanded': 'false', onclick: () => {
+    const open = el.classList.contains('side-open');
+    if (wideSide()) { sidePinned = !open; sidePeek = false; store.set(SIDE_KEY, sidePinned ? 'open' : 'closed'); } else sidePeek = !open;
+    paintPanel();
   } });
-  if (store.get(SIDE_KEY) === 'open') el.classList.add('side-open');
   // 설정 — 헤더 오른쪽, 사이드바 버튼 왼쪽 (ticket slcode-web-settings). 같은 입구(브라우저·superlite 탭)의 다른 화면에서 바꿔도 settings.changed 로 온다
   // 바꾼 화면은 응답으로 바로 그린다 — 다른 화면은 settings.changed 로 (serve 의 파일 감시가 늦거나 못 걸려도 여기는 바로)
   // 세션 종료 (사용자 2026-10-11) — 카드는 두고 세션만 끈다(카드를 제거하면 세션도 끝난다). 꺼진 세션은 resume 으로 다시 띄운다.
@@ -304,7 +307,7 @@ export function mountAgentFront(root, transport, opts = {}) {
       ...(profiles ? [h('div', { class: 'hero-h' }, '프로필'),
       h('div', { class: 'hero-seg' }, ...profiles.profiles.map((p) => h('button', { class: 'seg', 'aria-pressed': String(p.name === cur), title: p.summary, onclick: () => switchProfile(p.name) }, p.name))),
       h('div', { class: 'hero-sum' }, profiles.profiles.find((p) => p.name === cur)?.summary ?? ''),
-      h('div', { class: 'hero-note' }, profWant && profWant !== profiles.current ? '첫 메시지를 보낼 때 이 프로필로 띄웁니다' : '첫 메시지 뒤에는 사이드바의 프로필 줄에서 바꿉니다')] : []));
+      h('div', { class: 'hero-note' }, profWant && profWant !== profiles.current ? '첫 메시지를 보낼 때 이 프로필로 띄웁니다' : '첫 메시지 뒤에는 요약 패널의 프로필 줄에서 바꿉니다')] : []));
   }
   // 채팅 중 프로필 바꾸기 (ticket chat-profile-switch, 사용자 2026-12-12 '임시로 사이드바') — 사이드바의 '프로필' 줄을 누르면 그 아래에 고르기 메뉴.
   // 첫 메시지 뒤면 턴이 끝난 뒤 같은 대화로 다시 뜨고 프롬프트 캐시가 버려진다. 메뉴는 사이드바 밖에 둔다 — renderSide 가 사이드바를 다시 그리면 열린 popover 가 닫힌다
@@ -634,7 +637,8 @@ export function mountAgentFront(root, transport, opts = {}) {
   const dualLeft = h('span', { class: 'dual-left' }), dualRight = h('span', { class: 'dual-right' });
   const below = h('div', { class: 'below' }, kidAsks, queueTray, wk, warnBar, dock, composer);
   const center = h('div', { class: 'main' }, feed, below);
-  center.addEventListener('pointerdown', () => el.classList.remove('peek'));
+  // 패널 밖을 누르면 닫는다 — 패널에서 연 창(세션 구성·활동 기록·소스 목록)과 메뉴(프로필) 안은 빼고
+  el.addEventListener('pointerdown', (e) => { if (sidePeek && !side.contains(e.target) && !sideBtn.contains(e.target) && !e.target.closest('dialog, [popover]')) closePeek(); });
   el.append(
     h('header', { class: 'hdr' }, mark, nameRow, dualLeft, pill, inspWrap, rawReqBtn, bootEl, exportNote, h('span', { class: 'gap' }), dualRight, updBtn, gearBtn, sideBtn),
     center,
@@ -772,7 +776,10 @@ export function mountAgentFront(root, transport, opts = {}) {
   }
   const usage = { turns: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
   let costBase = 0, costLast = 0, costKnown = false; // SDK total_cost_usd 는 프로세스 누계 — --resume 뒤 0 부터 다시 시작하므로 줄어드는 경계에서 기준선에 합친다
-  let status = null; // session.status — 브랜치·플랜 리밋. attach 와 turn.end 때 한 번씩 (폴링 없음)
+  let status = null; // session.status — 브랜치·플랜 리밋·커밋하지 않은 변경. attach 와 turn.end, 요약 패널을 열 때 (폴링 없음)
+  // 요약 패널의 '소스' 중 웹 (ticket slcode-side-panel-polish) — 그린 기록의 WebSearch·WebFetch(벤더 중립 이름). toolUseId → { seq, search, text }.
+  // ponytail: 화면이 받은 기록만 센다 — 아주 긴 세션의 아직 받지 않은 앞 페이지는 빠진다. 첨부는 서버가 기록 전체에서 주는 지난 요청 목록(outline)에서
+  const webSrc = new Map();
   function tally(ev) { // 사용량 누계 — 옛 턴은 그리기 전에 미리 센다
     usage.turns++;
     if (ev.usage) { usage.input += ev.usage.input; usage.output += ev.usage.output; usage.cacheRead += ev.usage.cacheRead; usage.cacheWrite += ev.usage.cacheWrite; }
@@ -1124,6 +1131,8 @@ export function mountAgentFront(root, transport, opts = {}) {
     passed: '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>', // lucide circle-check — flow 목록의 지난 스크립트 (ticket slcode-flow-status-line)
     failed: '<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/>', // lucide circle-x
     panel: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/>',
+    summary: '<path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><circle cx="5.5" cy="5" r="2.2"/><circle cx="5.5" cy="12" r="2.2"/><circle cx="5.5" cy="19" r="2.2"/>', // 요약 패널 단추 (ticket slcode-side-panel-polish)
+    chat: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>', // lucide message-circle — 요약 패널의 사이드 채팅
     // 권한 모드 — lucide hand·shield-check·shield-alert (사용자 2026-10-24)
     hand: '<path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/>',
     shieldCheck: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>',
@@ -1253,7 +1262,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   const pencil = iconBtn('pencil', '이름 바꾸기', editName);
   title.addEventListener('dblclick', editName);
   nameRow.append(pencil);
-  sendBtn.append(icon('up')); addBtn.append(icon('plus')); stopBtn.append(icon('stop')); modelBtn.append(icon('chevron')); modeBtn.prepend(modeIco); modeBtn.append(icon('chevron')); sideBtn.append(icon('panel')); gearBtn.append(icon('gear')); jumpBtn.prepend(icon('down'));
+  sendBtn.append(icon('up')); addBtn.append(icon('plus')); stopBtn.append(icon('stop')); modelBtn.append(icon('chevron')); modeBtn.prepend(modeIco); modeBtn.append(icon('chevron')); sideBtn.append(icon('summary')); gearBtn.append(icon('gear')); jumpBtn.prepend(icon('down'));
   // 보낼 게 없거나(빈 입력·첨부 없음) 세션이 끝났으면 보내기 버튼을 비활성처럼 (사용자 2026-09-27)
   // 실행 중엔 보내기 자리에 중단 (사용자 2026-10-09) — 입력이나 첨부가 생기면 다시 보내기, 작업 중에도 보낼 수 있으므로
   const canSend = () => {
@@ -1792,6 +1801,10 @@ export function mountAgentFront(root, transport, opts = {}) {
         endText(sc);
         const d = push(toolCard(ev.name, toolArg(ev.name, ev.input), ev.input), sc);
         d._tool = { name: ev.name, input: ev.input }; // task 행이 띄운 도구로 갈래를 정한다 (taskRow)
+        if (ev.name === 'WebSearch' || ev.name === 'WebFetch') {
+          webSrc.set(ev.toolUseId, { seq: e.seq, search: ev.name === 'WebSearch', text: String((ev.name === 'WebSearch' ? ev.input?.query : ev.input?.url) ?? '') });
+          if (!replaying && el.classList.contains('side-open')) renderSide();
+        }
         tools.set(ev.toolUseId, d);
         if (!ev.parent && isToolCall(d)) toolStart(d, e.at);
         if (ev.parent) toolParent.set(ev.toolUseId, ev.parent);
@@ -1889,6 +1902,7 @@ export function mountAgentFront(root, transport, opts = {}) {
         if (!replaying) backlog = backlog.filter((b) => b.seq < ev.seq);
         outlineCut(ev.seq, e.seq);
         hist.cut(ev.seq, e.seq);
+        for (const [k, w] of webSrc) if (w.seq >= ev.seq && w.seq < e.seq) webSrc.delete(k);
         for (const [k, sc] of subs) if (!sc.col.isConnected) subs.delete(k);
         for (const [k, t] of tasks) if (!t.card.isConnected) tasks.delete(k);
         break;
@@ -2553,27 +2567,72 @@ export function mountAgentFront(root, transport, opts = {}) {
     const failed = mcpList().filter((m) => m.status === 'failed');
     const pend = [...cards.entries()].filter(([, c]) => !c.classList.contains('resolved'));
     const cur = sysp?.current, newer = cur && sysp.latest != null && sysp.latest > cur.version;
+    // 할 일이 있으면 닫힌 패널의 단추에 점
+    sideBtn.classList.toggle('alert', !!(pend.length || failed.length || (cur && sysp.failed) || newer || plugs?.plugins.some((p) => p.current !== p.build)));
+    const sec = (title, extra, ...kids) => h('section', { class: 'sec' }, h('div', { class: 'sh' }, h('h4', {}, title), extra), ...kids);
+    const nf = (n) => n.toLocaleString('en-US');
+    // 변경 사항 — 커밋하지 않은 변경 (session.status diff). git repo 가 아니면 절째로 뺀다
+    const changes = status?.repo ? sec('변경 사항', null, row(icon('branch'), h('span', { class: 'v', title: info?.cwd ?? '' }, status.branch ? `${status.repo} · ${status.branch}` : status.repo),
+      status.diff ? h('span', { class: 'diff', title: '커밋하지 않은 변경 (추적하지 않는 새 파일 포함)' }, h('span', { class: 'add' }, `+${nf(status.diff.added)}`), h('span', { class: 'del' }, `-${nf(status.diff.removed)}`)) : null)) : null;
+    // 사이드 채팅 — 이 세션의 짝(가장 늦게 만든 것, serve.pair 가 여는 것과 같다). 없으면 여는 줄. 짝 칸 자신에는 없다
+    const pair = family?.sessions.filter((s) => s.parent?.kind === 'pair' && s.parent.id === current).pop();
+    const sideChat = info?.parent?.kind === 'pair' ? null : sec('사이드 채팅', null,
+      h('button', { class: `row go${pair ? '' : ' dim'}`, onclick: () => { closePeek(); openSide(); } }, icon('chat'), h('span', { class: 'v' }, pair ? famName(pair) : '사이드챗 열기')));
+    // 소스 — 이 대화에 보낸 첨부(새것부터 셋)와 웹 검색·페이지 읽기 수. + 는 입력창의 파일 첨부, '모두 보기' 는 전체 목록 창
+    const files = sourceFiles(), webs = [...webSrc.values()], nSearch = webs.filter((w) => w.search).length;
+    const sources = sec('소스', iconBtn('plus', '파일 첨부', () => { closePeek(); filePick.click(); }),
+      ...files.slice(-3).reverse().map((f) => h('button', { class: 'row go', title: f.name, onclick: () => { closePeek(); void goPrompt(f.seq); } }, icon('file'), h('span', { class: 'v' }, f.name))),
+      webs.length ? h('button', { class: 'row go', onclick: openSources }, icon('globe'), h('span', { class: 'v' }, [nSearch ? `웹 검색 ${nSearch}` : null, webs.length - nSearch ? `웹 페이지 ${webs.length - nSearch}` : null].filter(Boolean).join(' · '))) : null,
+      files.length || webs.length ? h('button', { class: 'row go dim', onclick: openSources }, icon('listChecks'), h('span', { class: 'v' }, '모두 보기')) : h('div', { class: 'row dim' }, h('span', { class: 'v' }, '첨부·웹 검색이 아직 없습니다')));
     side.replaceChildren(
-      h('div', { class: 'top' },
+      changes, sideChat, sources,
+      sec('세션', null, h('div', { class: 'top' },
         // 💻모델 — claude 상태줄과 같은 줄거리(폴더·repo·리밋·context·비용은 작성창 아래). 값은 SDK 가 주는 때(attach·turn.end)만 갱신 (사용자 2026-09-30)
         row(icon('cpu'), h('span', { class: 'v' }, modelName || ready?.model || '—')),
         idRow(icon('hash'), current, '세션 id'),
         idRow(logo(vendor ?? 'claude'), info?.vendorSessionId ?? ready?.vendorSessionId, vendor === 'codex' ? 'Codex thread id' : vendor === 'antigravity' ? 'Antigravity 대화 id' : 'Claude Code 세션 id'),
         profRow,
-        ...pend.map(([, c]) => go('warn', 'hand', `승인 대기 · ${c._mark.querySelector('.kind').textContent} · ${c._mark.querySelector('.what').textContent}`, () => showDock(c))),
+        ...pend.map(([, c]) => go('warn', 'hand', `승인 대기 · ${c._mark.querySelector('.kind').textContent} · ${c._mark.querySelector('.what').textContent}`, () => { closePeek(); showDock(c); })),
         failed.length ? go('err', 'triangleAlert', `MCP ${failed.map((m) => m.name).join(', ')} 실패`, () => pv.open('tool', `t${failed[0].name}`)) : null,
         cur && sysp.failed ? go('err', 'triangleAlert', `system prompt ${cur.name} 적용 못 함`, () => pv.open('prompt', 'sp')) : null,
         newer ? go('warn', 'info', `system prompt ${cur.name} 새 판`, () => pv.open('prompt', 'sp')) : null,
-        plugs?.plugins.some((p) => p.current !== p.build) ? go('warn', 'info', '플러그인 설정 바뀜', () => pv.open('plug', `g${plugs.plugins.find((p) => p.current !== p.build).name}`)) : null),
-      h('hr'),
+        plugs?.plugins.some((p) => p.current !== p.build) ? go('warn', 'info', '플러그인 설정 바뀜', () => pv.open('plug', `g${plugs.plugins.find((p) => p.current !== p.build).name}`)) : null)),
       // 활동 기록 (ticket slcode-activity-state) — 칸 안은 activity.js 가 따로 다시 그린다
-      h('div', { class: 'act-sec' }, h('div', { class: 'sh' }, h('h4', {}, '활동 기록'), act.more), act.body),
-      h('hr'),
-      h('button', { class: 'open-pv', onclick: () => pv.open() }, h('span', { class: 't' }, '세션 구성'), failed.length ? h('span', { class: 'n bad' }, 'MCP 실패') : null, icon('chevron')),
-      h('hr'),
-      // 세션 내보내기 (ticket slcode-session-bundle, 사용자 2026-11-27) — 사이드바 맨 아래
-      h('button', { class: 'open-pv export', onclick: () => exportSession() }, h('span', { class: 't' }, '세션 내보내기'), icon('download')));
+      h('section', { class: 'sec act-sec' }, h('div', { class: 'sh' }, h('h4', {}, '활동 기록'), act.more), act.body),
+      h('section', { class: 'sec' },
+        h('button', { class: 'open-pv', onclick: () => pv.open() }, h('span', { class: 't' }, '세션 구성'), failed.length ? h('span', { class: 'n bad' }, 'MCP 실패') : null, icon('chevron')),
+        // 세션 내보내기 (ticket slcode-session-bundle, 사용자 2026-11-27)
+        h('button', { class: 'open-pv export', onclick: () => exportSession() }, h('span', { class: 't' }, '세션 내보내기'), icon('download'))));
     pv.paint();
+  }
+  // 요약 패널 — 대화 열 오른쪽 빈자리가 패널 폭(280px)·화면 끝 틈(16px)·대화 열 쪽 틈(24px)보다 넓은가. 웹의 나란히 배치·좁은 카드는 보통 모자란다
+  function wideSide() { return (feed.clientWidth - liveCol.offsetWidth) / 2 >= 280 + 16 + 24; }
+  // 보일지 정하고 그린다 — 새로 열릴 때만 다시 그리고 변경 수치를 새로 잰다. 창 크기가 바뀔 때(fit)도 부른다
+  function paintPanel() {
+    const was = el.classList.contains('side-open'), on = sidePeek || (sidePinned && wideSide());
+    el.classList.toggle('side-open', on); sideBtn.setAttribute('aria-expanded', String(on));
+    if (on && !was) { renderSide(); void loadStatus(); }
+  }
+  // 패널에서 다른 자리로 갈 때 — 잠깐 연 패널만 닫는다. 켜 둔 패널은 그대로
+  function closePeek() { if (sidePeek) { sidePeek = false; paintPanel(); } }
+  // 첨부 — 지난 요청 목록(기록 전체)의 파일 이름, 오래된 것부터
+  const sourceFiles = () => outline.flatMap((it) => it.files.map((name) => ({ seq: it.seq, name })));
+  // 소스 전체 목록 창 ('모두 보기') — 첨부는 누르면 그 요청으로, 웹 페이지는 주소를 열고, 웹 검색은 그린 도구 카드로
+  const srcDlg = h('dialog', { class: 'srcdlg' });
+  srcDlg.addEventListener('click', (e) => { if (e.target === srcDlg) srcDlg.close(); });
+  el.append(srcDlg);
+  function openSources() {
+    const files = sourceFiles(), webs = [...webSrc.entries()];
+    const toCard = (id) => { const d = tools.get(id); if (d?.isConnected) { srcDlg.close(); closePeek(); d.scrollIntoView({ block: 'center' }); } };
+    srcDlg.replaceChildren(h('div', { class: 'hd' }, h('h3', {}, '소스'), iconBtn('x', '닫기', () => srcDlg.close())),
+      h('div', { class: 'list' },
+        files.length ? h('h4', {}, `첨부 ${files.length}`) : null,
+        ...files.map((f) => h('button', { class: 'it', title: f.name, onclick: () => { srcDlg.close(); closePeek(); void goPrompt(f.seq); } }, icon('file'), h('span', { class: 'n' }, f.name))),
+        webs.length ? h('h4', {}, `웹 ${webs.length}`) : null,
+        ...webs.map(([id, w]) => (w.search || !/^https?:/.test(w.text)
+          ? h('button', { class: 'it', title: w.text, onclick: () => toCard(id) }, icon(w.search ? 'search' : 'globe'), h('span', { class: 'n' }, w.text || '—'))
+          : linkItem({ href: w.text, label: '' })))));
+    srcDlg.showModal();
   }
 
   // ---- 이력: 마지막 몇 턴만 먼저 그리고, 위로 올리면 앞 턴을 붙인다 (사용자 2026-10-04, 이력 2759건에 1.2s)
@@ -2742,7 +2801,7 @@ export function mountAgentFront(root, transport, opts = {}) {
     const lid = composer.hidden ? dock.firstElementChild : box;
     if (lid) below.style.setProperty('--solid', `${lid.getBoundingClientRect().top - below.getBoundingClientRect().top + parseFloat(getComputedStyle(lid).borderTopLeftRadius)}px`);
     center.style.setProperty('--sbw', `${feed.offsetWidth - feed.clientWidth}px`);
-    outlineLayout(); if (follow) jump(feed.scrollHeight);
+    outlineLayout(); paintPanel(); if (follow) jump(feed.scrollHeight);
   }
   const fitting = new ResizeObserver(fit);
   fitting.observe(feed); fitting.observe(below, { box: 'border-box' });
@@ -3293,9 +3352,8 @@ export function mountAgentFront(root, transport, opts = {}) {
     quote: addQuote,
     /** id(기본 이 세션)의 짝 — fresh 면 빈 새 짝 (serve.pair) */
     pair: (id = current, fresh = false) => rpc('serve.pair', { id, fresh }).then((r) => r.id),
-    /** 숨겨 둔 화면이 다시 보인다 — 사이드바는 열림 기억을 따르고, 목록을 새로 받고(숨은 동안은 받지 않는다), 입력창으로 */
+    /** 숨겨 둔 화면이 다시 보인다 — 목록을 새로 받고(숨은 동안은 받지 않는다), 입력창으로 */
     shown() {
-      el.classList.toggle('side-open', store.get(SIDE_KEY) === 'open');
       void loadFamily();
       if (!input.disabled) input.focus({ preventScroll: true });
       focusWanted = !info; // 아직 붙지 않은 화면(방금 연 사이드챗 칸) — 붙은 뒤 입력창으로 (사용자 2026-12-13 '/side 를 쳤으면 포커스가 side 로')

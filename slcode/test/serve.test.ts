@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -55,7 +56,16 @@ test('세션 프로세스: 슬러그 폴더·소켓, 웹은 그 세션만, meta 
   const c = await connectSession(h.sock);
   assert.equal((await c.request('server.info')).session, h.session.id);
   const st = await c.request('session.status', { id: h.session.id });
-  assert.equal(st.branch, null, '임시 폴더는 git repo 가 아니다'); assert.equal(st.repo, null);
+  assert.equal(st.branch, null, '임시 폴더는 git repo 가 아니다'); assert.equal(st.repo, null); assert.equal(st.diff, null);
+  // 커밋하지 않은 변경 (ticket slcode-side-panel-polish) — 고친 줄과 추적하지 않는 새 파일의 줄, 이진 파일은 빼고
+  const g = (...a: string[]) => execFileSync('git', ['-C', work, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a]);
+  g('init', '-q'); fs.writeFileSync(path.join(work, 'a.txt'), '1\n2\n3\n');
+  assert.deepEqual((await c.request('session.status', { id: h.session.id })).diff, { added: 3, removed: 0 }, '첫 커밋 전 — 새 파일');
+  g('add', 'a.txt'); g('commit', '-qm', 'a');
+  fs.writeFileSync(path.join(work, 'a.txt'), '1\nX\n3\n4\n'); fs.writeFileSync(path.join(work, 'new.txt'), 'n1\nn2'); fs.writeFileSync(path.join(work, 'bin'), Buffer.from([0, 1, 10, 2]));
+  const st2 = await c.request('session.status', { id: h.session.id });
+  assert.equal(st2.repo, path.basename(work));
+  assert.deepEqual(st2.diff, { added: 4, removed: 1 });
   assert.ok(st.context === null || (st.context.max > 0 && st.context.tokens >= 0), '컨텍스트 창은 tokens·max·pct');
   assert.ok(st.limits === null || ('fiveHour' in st.limits && 'sevenDay' in st.limits && Array.isArray(st.limits.scoped)), '플랜이 있으면 두 창, 없으면 null');
   c.close();

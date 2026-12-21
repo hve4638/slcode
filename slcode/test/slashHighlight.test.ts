@@ -425,7 +425,28 @@ test('웹: 사이드바는 고정 글 줄·활동 기록·"세션 구성" 한 �
     await b.until(`document.querySelector('.pill')?.textContent === '대기'`, '화면');
     await c.request('session.send', { id: h.session.id, text: 'hi' }); // session.ready 는 첫 턴에 온다
     await b.until(`document.querySelector('.side .top')?.textContent.includes(${JSON.stringify(h.session.id)}) && document.querySelectorAll('.side .top .row:not(.go)').length >= 3`, '고정 줄'); // 누르는 줄(프로필·할 일)은 빼고 센다 — 벤더 세션 id 줄은 session.ready 뒤에 붙는다
-    assert.deepEqual(await b.ev(`[document.querySelectorAll('.side details').length, document.querySelectorAll('.side hr').length, document.querySelector('.side .open-pv').textContent]`), [0, 3, '세션 구성'], '접는 칸 없이 가로줄로');
+    // 요약 패널 (ticket slcode-side-panel-polish) — 임시 폴더는 git repo 가 아니라 변경 사항 절이 없다. 머리 줄 단추로 열고 바깥을 누르면 닫힌다
+    assert.deepEqual(await b.ev(`[document.querySelectorAll('.side details').length, [...document.querySelectorAll('.side .sec h4')].map((x) => x.textContent), document.querySelector('.side .open-pv').textContent]`), [0, ['사이드 채팅', '소스', '세션', '활동 기록'], '세션 구성'], '접는 칸 없이 절로');
+    assert.equal(await b.ev(`document.querySelector('.side').offsetParent === null`), true, '처음엔 닫혀 있다');
+    await b.ev(`document.querySelector('button.side-tg').click()`);
+    assert.equal(await b.ev(`document.querySelector('.side').offsetParent !== null`), true, '단추로 연다');
+    await b.ev(`document.querySelector('.feed').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))`);
+    assert.equal(await b.ev(`document.querySelector('.side').offsetParent === null`), true, '바깥을 누르면 닫힌다');
+    // 대화 열 오른쪽 빈자리에 들어가면 단추는 토글 — 바깥을 눌러도 남고 켠 상태를 기억한다. 좁아지면 숨었다가 넓어지면 돌아온다 (사용자 2026-12-21)
+    const open = `document.querySelector('.side').offsetParent !== null`;
+    // 크기를 바꾼 뒤 한 프레임을 그린다 — ResizeObserver 는 그린 프레임 사이의 크기 차이만 알린다 (헤드리스에서 그리지 않고 넘어가면 1300→1700→1300 이 변화 없음이 된다)
+    const resize = async (width: number) => { await b.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false }); await b.ev(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`); };
+    await resize(1700);
+    await b.ev(`document.querySelector('button.side-tg').click()`);
+    await b.ev(`document.querySelector('.feed').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))`);
+    assert.deepEqual(await b.ev(`[${open}, localStorage.getItem('slcode.side')]`), [true, 'open'], '넓으면 켜 둔다');
+    await resize(1300);
+    await b.until(`!(${open})`, '좁아지면 숨는다');
+    await resize(1700);
+    await b.until(open, '넓어지면 돌아온다');
+    await b.ev(`document.querySelector('button.side-tg').click()`);
+    assert.deepEqual(await b.ev(`[${open}, localStorage.getItem('slcode.side')]`), [false, 'closed'], '다시 누르면 끈다');
+    await b.send('Emulation.setDeviceMetricsOverride', { width: 1300, height: 800, deviceScaleFactor: 1, mobile: false });
     await b.ev(`document.querySelector('.side .open-pv').click()`);
     const rows = `[...document.querySelectorAll('.pvl .it')].map((x) => [x.querySelector('.nm').textContent, x.querySelector('.tag')?.textContent ?? null])`;
     const row = (nm: string) => `[...document.querySelectorAll('.pvl .it')].find((x) => x.querySelector('.nm').textContent === ${JSON.stringify(nm)})`;
