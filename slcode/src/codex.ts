@@ -26,8 +26,8 @@ export type CodexOptions = {
   args?: string[];
   /** initialize 뒤 thread 를 열기 전에 한 번 — 사용자가 정한 openai_base_url (args 로 덮기 전 값, 없으면 null). 못 읽어도 null 로 부른다 */
   onConfig?: (openaiBaseUrl: string | null) => void;
-  /** slcode 에이전트 플러그인의 skill 폴더들 — thread 를 열기 전에 skills/extraRoots/set (ticket slcode-agent-plugin-codex) */
-  skillRoots?: string[];
+  /** skills/extraRoots/set 으로 건 skill 폴더 → 에이전트 플러그인 이름 */
+  skillRoots?: Map<string, string>;
   /** 에이전트 플러그인의 지시문 — 새 thread 의 developerInstructions 에서 SLCODE_PROMPT 뒤에 */
   instructions?: string;
   /** 추가 지침 파일의 글 (contextFiles.extraFiles, ticket custom-context-files) — 새 thread 의 첫 턴 전에 user 역할 메시지로 넣는다(thread/inject_items) */
@@ -61,6 +61,7 @@ const tokenDiff = (a: TokenCounts, b: TokenCounts): TokenCounts => ({
 });
 
 type Pending = ApprovalRequest & { rpcId: number | string; kind: 'command' | 'file' | 'question' | 'permissions' | 'elicitation' };
+type TurnInput = { key: string; text: string; attachments: Attachment[]; handoff: string };
 type Waiter = { res: (v: any) => void; rej: (e: Error) => void };
 
 /** 우리 권한 모드 → Codex 의 턴 파라미터 (t3code 의 runtimeMode 매핑 안에서, codex-ref 보고 §7):
@@ -190,7 +191,7 @@ export class CodexSession extends AgentSession {
   private pending = new Map<string, Pending>();
   private threadId: string | null;
   private turnId: string | null = null;
-  private queue: { key: string; text: string; attachments: Attachment[] }[] = [];
+  private queue: TurnInput[] = [];
   /** /compact 로 우리가 시킨 압축이 진행 중 — contextCompaction 항목을 manual 로 표시하기 위해 */
   private compacting = false;
   private ended = false;
@@ -240,8 +241,8 @@ export class CodexSession extends AgentSession {
         this.opts.onConfig(base);
       }
       // 에이전트 플러그인 skill — 프로세스에 걸리는 값이라 다시 띄우면(reopen) 다시 건다. 못 걸어도 세션은 뜬다
-      if (this.opts.skillRoots?.length) {
-        try { await this.request('skills/extraRoots/set', { extraRoots: this.opts.skillRoots }); }
+      if (this.opts.skillRoots?.size) {
+        try { await this.request('skills/extraRoots/set', { extraRoots: [...this.opts.skillRoots.keys()] }); }
         catch (e) { this.notice(`플러그인 skill 을 싣지 못했습니다: ${(e as Error).message}`); }
       }
       const developerInstructions = [this.opts.slcode ?? SLCODE_PROMPT, this.opts.family, this.opts.instructions?.trim()].filter(Boolean).join('\n\n');
@@ -285,7 +286,7 @@ export class CodexSession extends AgentSession {
         tools: [], skills: [], plugins: [], mcp: [], slashCommands: [], agents: [], version: String(init?.userAgent ?? '').match(/\/(\S+)/)?.[1] ?? null }, this.rawOn ? r : undefined);
       this.emit({ kind: 'session.state', state: 'idle' });
       const next = this.queue.shift(); // 기동 전에 온 턴 (첫 프롬프트·우편)
-      if (next) { this.took(next.key); void this.startTurn(next.text, next.attachments); }
+      if (next) { this.took(next.key); void this.startTurn(next); }
     } catch (e) {
       this.emit({ kind: 'error', message: `codex start failed: ${(e as Error).message}` });
       this.emit({ kind: 'session.exit', reason: 'codex start failed' });
@@ -359,7 +360,7 @@ export class CodexSession extends AgentSession {
         this.log.updateMeta({ updatedAt: Date.now() });
         if (this.state !== 'exited') this.emit({ kind: 'session.state', state: 'idle' });
         const next = this.queue.shift();
-        if (next) { this.took(next.key); void this.startTurn(next.text, next.attachments); }
+        if (next) { this.took(next.key); void this.startTurn(next); }
         return;
       }
       case 'error':
@@ -447,9 +448,9 @@ export class CodexSession extends AgentSession {
   send(text: string, origin: string | null = null, attachments: Attachment[] = [], handoff = '') {
     const key = randomUUID();
     this.turnStart(key, text, origin, attachments); // 턴 중이면 큐에서 꺼낼 때
-    text = handoff + text;
-    if (this.state === 'idle') { this.emit({ kind: 'session.state', state: 'running' }); void this.startTurn(text, attachments); }
-    else this.queue.push({ key, text, attachments }); // 진행 중이면 turn/completed 뒤에
+    const turn = { key, text, attachments, handoff };
+    if (this.state === 'idle') { this.emit({ kind: 'session.state', state: 'running' }); void this.startTurn(turn); }
+    else this.queue.push(turn); // 진행 중이면 turn/completed 뒤에
   }
 
   /** rollout 에 이 글이 없는가 — 찾지 못하면 false (넣지 않는다) */
@@ -459,11 +460,11 @@ export class CodexSession extends AgentSession {
     try { return !fs.readFileSync(file, 'utf8').includes(JSON.stringify(text).slice(1, -1)); } catch { return false; }
   }
 
-  private async startTurn(text: string, attachments: Attachment[]) {
+  private async startTurn({ text, attachments, handoff }: TurnInput) {
     await this.ready;
     if (!this.threadId || this.ended) return;
     if (this.state !== 'running') this.emit({ kind: 'session.state', state: 'running' });
-    if (text.trim() === '/compact' && !attachments.length) {
+    if (!handoff && text.trim() === '/compact' && !attachments.length) {
       // 압축은 Codex 안에서 한 턴으로 돈다 (turn/started → contextCompaction 항목 → turn/completed, 2026-10-01 실측) — 나머지는 기존 매핑
       this.compacting = true;
       try { await this.request('thread/compact/start', { threadId: this.threadId }); }
@@ -476,10 +477,17 @@ export class CodexSession extends AgentSession {
       if (/^image\/(png|jpeg|gif|webp)$/.test(a.mediaType)) input.push({ type: 'image', url: `data:${a.mediaType};base64,${a.data}` });
       else inline.push(`<file name="${a.name}">\n${Buffer.from(a.data, 'base64').toString('utf8')}\n</file>`);
     }
-    const body = [...inline, text].filter(Boolean).join('\n\n');
+    const body = [...inline, handoff + text].filter(Boolean).join('\n\n');
     if (body) input.unshift({ type: 'text', text: body, text_elements: [] });
     const pol = policyOf(this.mode);
     try {
+      // 화면이 짧은 이름을 전체 이름으로 넓힌다. 첨부·핸드오프를 붙이기 전 첫 낱말만 보고 원문은 그대로 보낸다.
+      const slash = /^\s*\/(\S+:\S+)/.exec(text)?.[1].toLowerCase();
+      if (slash) {
+        const hit = (await this.pluginSkills()).find((s) => s.command.toLowerCase() === slash);
+        if (this.ended) return;
+        if (hit) input.push({ type: 'skill', name: hit.name, path: hit.path });
+      }
       const r = await this.request('turn/start', { threadId: this.threadId, input, ...pol, ...(this.model ? { model: this.model } : {}), ...(this.effort ? { effort: this.effort } : {}) });
       this.turnId = r?.turn?.id ?? this.turnId;
       if (this.log.meta.vendorSessionId !== this.threadId) this.log.updateMeta({ vendorSessionId: this.threadId }); // rollout 은 turn/start 응답 때 이미 있다
@@ -515,8 +523,25 @@ export class CodexSession extends AgentSession {
   async setModel(model: string) { this.model = model; this.log.updateMeta({ model }); }
   async setEffort(effort: string) { this.effort = effort; this.log.updateMeta({ effort }); }
   async setMode(mode: string) { this.mode = mode; this.log.updateMeta({ permissionMode: mode }); }
-  // Codex 의 슬래시 명령은 TUI 가 처리한다 — app-server 메서드가 있는 것만 우리가 대신한다 (compact → thread/compact/start)
-  async commands(): Promise<Command[]> { return [{ name: 'compact', description: '컨텍스트를 압축한다', argumentHint: '' }]; }
+  // extra root 의 skill 은 pluginId 가 null 이다. <root>/<skill>/SKILL.md 경로로 현재 세션의 플러그인만 고른다 (codex-cli 0.177.3).
+  private async pluginSkills() {
+    const roots = this.opts.skillRoots;
+    if (!roots?.size) return [];
+    const { data } = await this.request('skills/list', { cwds: [this.cwd] });
+    const skills: { name: string; path: string; description: string; enabled: boolean }[] = data[0]?.skills ?? [];
+    return skills.flatMap((s) => {
+      const plugin = roots.get(path.dirname(path.dirname(s.path)));
+      return plugin && s.enabled ? [{ ...s, command: `${plugin}:${s.name}` }] : [];
+    });
+  }
+  async commands(): Promise<Command[]> {
+    await this.ready;
+    const commands = [{ name: 'compact', description: '컨텍스트를 압축한다', argumentHint: '' }];
+    try {
+      for (const s of await this.pluginSkills()) commands.push({ name: s.command, description: s.description, argumentHint: '' });
+    } catch (e) { this.notice(`플러그인 skill 목록을 읽지 못했습니다: ${(e as Error).message}`); }
+    return commands;
+  }
   async limits(): Promise<Limits> {
     if (!this.lastLimits) { try { this.lastLimits = (await this.request('account/rateLimits/read', {}))?.rateLimits ?? null; } catch { return null; } }
     const w = (x: any): LimitWindow | null => (x ? { pct: x.usedPercent ?? null, resetsAt: isoOf(x.resetsAt) } : null);
@@ -535,10 +560,10 @@ export class CodexSession extends AgentSession {
 
   /** 에이전트 플러그인 skill 다시 싣기 — extra root 를 바꾸면 Codex 가 다음 턴에 바뀐 skill 목록을 developer 메시지로 덧붙인다 (2026-10-28 요청 본문 실측).
    *  빈 목록이면 플러그인 skill 을 뗀다 */
-  async setSkillRoots(roots: string[]) {
+  async setSkillRoots(roots: Map<string, string>) {
     await this.ready;
+    await this.request('skills/extraRoots/set', { extraRoots: [...roots.keys()] });
     this.opts = { ...this.opts, skillRoots: roots };
-    await this.request('skills/extraRoots/set', { extraRoots: roots });
   }
   /** 다시 싣기의 결과를 기록에 — core 가 링크를 바꾸고 setSkillRoots 를 부른 뒤 */
   emitPlugins(body: Omit<Extract<CoreEvent, { kind: 'plugins.reloaded' }>, 'kind'>) { this.emit({ kind: 'plugins.reloaded', ...body }); }

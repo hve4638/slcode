@@ -55,6 +55,10 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     case 'initialize': return reply({ userAgent: 'fake/0.0.1 (test)', codexHome: '/tmp', platformFamily: 'unix', platformOs: 'linux' });
     case 'initialized': return;
     case 'skills/extraRoots/set': return reply({});
+    case 'skills/list': {
+      const skills = process.env.FAKE_CODEX_SKILLS ? JSON.parse(fs.readFileSync(process.env.FAKE_CODEX_SKILLS, 'utf8')) : [];
+      return reply({ data: m.params.cwds.map((cwd) => ({ cwd, skills, errors: [] })) });
+    }
     case 'thread/inject_items': return reply({});
     case 'config/read': return reply({ config: {}, origins: {}, layers: [...(argBase ? [{ name: { type: 'sessionFlags' }, config: { openai_base_url: argBase } }] : []), { name: { type: 'user', file: '/tmp/config.toml' }, config: process.env.FAKE_CODEX_USER_BASE ? { openai_base_url: process.env.FAKE_CODEX_USER_BASE } : {} }] });
     case 'thread/resume': if (process.env.FAKE_CODEX_LOST) return out({ jsonrpc: '2.0', id: m.id, error: { code: -32600, message: `no rollout found for thread id ${m.params.threadId}` } }); // fallthrough
@@ -72,6 +76,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       break;
     }
     case 'turn/start': {
+      if (process.env.FAKE_CODEX_ITEMS) fs.writeFileSync(process.env.FAKE_CODEX_ITEMS, JSON.stringify(m.params.input));
       reply({ turn: { id: 't-1', status: 'inProgress' } });
       const text = m.params.input.find((i) => i.type === 'text')?.text ?? '';
       if (process.env.FAKE_CODEX_NEAR_FULL) notify('thread/tokenUsage/updated', { threadId: thread.id, turnId: 't-1',

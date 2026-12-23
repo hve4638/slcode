@@ -384,6 +384,12 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   // 추가 지침 파일 (ticket custom-context-files) — Claude 는 load 에 든다. Codex 는 스스로 읽는 AGENTS.md 와 겹치는 것을 빼고 새 thread 에 넣는다(CodexSession context)
   const extra: ExtraLoad | null = load ? load.extra : codex ? extraFiles(spec.extraFiles ?? '', cwd, env.HOME || os.homedir(), codexReads(cwd, env.CODEX_HOME || path.join(env.HOME || os.homedir(), '.codex'))) : null;
   let agentLoaded: Loaded[] = agent?.loaded ?? [];
+  // Codex skills/list 는 상태 폴더가 심볼릭 링크여도 실제 경로를 준다.
+  function skillRoots(loaded: Loaded[]) {
+    const roots = new Map<string, string>();
+    for (const p of loaded) if (p.codex?.skills) roots.set(fs.realpathSync(p.codex.skills), p.name);
+    return roots;
+  }
   // flow 를 싣는 플러그인 (ticket slcode-flow-plugin) — 지금 실린 플러그인의 세션 링크. 다시 싣기 뒤에는 새 목록. flow 엔진과 세션 지시의 flow 목록이 같이 본다
   function flowPlugins(): FlowPlugin[] { return agentLoaded.map((l) => ({ name: l.name, dir: path.join(linksDir, SESSION_LINKS, l.name) })); }
   // 세션 구성 창의 목록과 출처 (session.sources·session.catalog) — 출처를 찾는 설정 범위·폴더, 실린 Claude Code 플러그인(plugins)과 에이전트 플러그인
@@ -477,7 +483,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       mcpServers: !uo.tools ? [] : [{ name: 'slcode', command: process.execPath, args: [path.join(PKG, 'dist', 'mcpMain.js'), JSON.stringify({ cli: path.join(PKG, 'dist', 'cli.js'), cwd, team: canTeam })],
         env: Object.entries(env).filter((e): e is [string, string] => typeof e[1] === 'string').map(([name, value]) => ({ name, value })) }] })
     : codex
-    ? new CodexSession({ log: logFile, env: codexEnv(), permissionMode: opts.permissionMode ?? logFile.meta.permissionMode, raw: opts.raw, args: firstArgs, onConfig: (base) => gotBase(base), skillRoots: agent?.codex.roots ?? [], instructions: agent?.append ?? '', context: extra?.text ?? '', family, slcode: slcodeText })
+    ? new CodexSession({ log: logFile, env: codexEnv(), permissionMode: opts.permissionMode ?? logFile.meta.permissionMode, raw: opts.raw, args: firstArgs, onConfig: (base) => gotBase(base), skillRoots: skillRoots(agentLoaded), instructions: agent?.append ?? '', context: extra?.text ?? '', family, slcode: slcodeText })
     : new ClaudeSession({
       log: logFile, env: firstEnv, resume: logFile.meta.vendorSessionId, permissionMode: opts.permissionMode ?? logFile.meta.permissionMode, raw: opts.raw, ...(agent ? { agent } : {}),
       ...(firstConn && provider ? { connection: firstConn, thinking: claudeThinking(provider) } : {}), ...(load ? { load } : {}), ...(prompt ? { prompt } : {}), ...(hooks ? { hooks: hooks.sdkHooks() } : {}),
@@ -1327,7 +1333,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       const r = reloadSessionPlugins(linksDir, agentLoaded, env, logFile.meta.agentPlugins ?? {}, P.dir, harness, profileNow(), params, BUILTIN_DIR);
       for (const n of r.notes) session.notice(`플러그인을 싣지 못했습니다 — ${n}`);
       if (session instanceof CodexSession) {
-        await session.setSkillRoots(r.roots);
+        await session.setSkillRoots(skillRoots(r.loaded));
         agentLoaded = r.loaded;
         session.emitPlugins({ plugins: r.loaded.map((l) => ({ name: l.name, version: l.version, build: l.build, values: l.values })), removed: r.removed, later: r.later, sdk: { plugins: [], commands: [], agents: [], mcp: [] } });
         return;

@@ -13,7 +13,7 @@ import { estimateCostUsd } from '../src/codex.ts';
 import { SLCODE_PROMPT, familyPrompt } from '../src/prompt.ts';
 /** 새 세션의 고정 지시 — 팀원 기능은 기본 켜짐이라 만드는 법이 붙는다 (ticket slcode-team-agent) */
 const LEAD_PROMPT = `${SLCODE_PROMPT}\n\n${familyPrompt({ team: true, leader: null, options: null, tools: false })}`;
-import { addPlugin, setPlugin } from 'slcode-plugin/agentPlugins';
+import { addPlugin, agentPaths, setPlugin } from 'slcode-plugin/agentPlugins';
 
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'fake-codex.mjs');
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -371,4 +371,68 @@ test('core: session.attach limit 은 끝 한 페이지·more·summary, session.h
     assert.equal(full.summary, undefined); assert.equal(full.more, undefined); assert.equal(full.history[0].seq, 1, 'limit 없으면 지금처럼 since 뒤 전체');
     await assert.rejects(c.request('session.history', { id: h.session.id } as any), /before and limit/);
   } finally { c.close(); await h.close('test'); }
+});
+
+test('codex: /플러그인:skill 은 활성 빌드의 name·path 로 부른다. 별칭·동명·다시 싣기·끄기 (ticket codex-skill-slash)', async (t) => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'slcode-skills-'));
+  const dir = path.join(work, 'state');
+  fs.mkdirSync(path.join(work, 'real'));
+  fs.symlinkSync('real', dir, 'dir');
+  const skills = path.join(dir, 'skills.json'), items = path.join(dir, 'input.json');
+  for (const name of ['core', 'other']) {
+    const src = path.join(dir, name);
+    fs.mkdirSync(path.join(src, 'base/skills/bughunt'), { recursive: true });
+    fs.writeFileSync(path.join(src, 'slcode-plugin.json'), JSON.stringify({ name, parts: { base: {}, extra: { default: false } } }));
+    fs.writeFileSync(path.join(src, 'base/skills/bughunt/SKILL.md'), '---\ndescription: find bugs\naliases: [b]\n---\nbody');
+    fs.mkdirSync(path.join(src, 'extra/skills/newskill'), { recursive: true });
+    fs.writeFileSync(path.join(src, 'extra/skills/newskill/SKILL.md'), 'new');
+    await addPlugin(src, dir);
+  }
+  process.env.SLCODE_CODEX_BIN = `${process.execPath} ${FAKE}`;
+  process.env.FAKE_CODEX_SKILLS = skills;
+  process.env.FAKE_CODEX_ITEMS = items;
+  t.after(() => { delete process.env.FAKE_CODEX_SKILLS; delete process.env.FAKE_CODEX_ITEMS; });
+  const h = await serveSession({ dir, cwd: work, vendor: 'codex', web: false });
+  t.after(() => h.close('test'));
+  const id = h.session.id, c = await connectSession(h.sock);
+  t.after(() => c.close());
+  await c.request('session.attach', { id });
+  const roots = async () => Object.fromEntries((await c.request('session.plugins', { id })).plugins.map((p) => [p.name, fs.realpathSync(path.join(agentPaths(dir).build, p.build, 'codex/skills'))]));
+  const skill = (root: string, name: string, enabled = true) => ({ name, description: 'find bugs', path: path.join(root, name, 'SKILL.md'), enabled });
+  const old = await roots();
+  const list = [skill(old.core, 'b'), skill(old.other, 'b'), skill(old.core, 'bughunt', false), skill(dir, 'personal')];
+  fs.writeFileSync(skills, JSON.stringify(list));
+  const commands = async () => (await c.request('session.commands', { id })).map((x) => x.name);
+  const send = async (text: string) => {
+    const end = new Promise<void>((resolve) => {
+      const off = c.onEvent((m) => {
+        if (m.event !== 'session.event') return;
+        const ev = (m.params as any).ev;
+        if (ev.kind === 'approval.requested') void c.request('session.approve', { id, requestId: ev.requestId, decision: 'deny' });
+        if (ev.kind === 'turn.end') { off(); resolve(); }
+      });
+    });
+    await c.request('session.send', { id, text });
+    await Promise.race([end, deadline(8000, 'turn timeout')]);
+    const [body, ...extra] = JSON.parse(fs.readFileSync(items, 'utf8'));
+    assert.equal(body.text, text);
+    return extra;
+  };
+  const text = '/core:b  인자\n다음 줄';
+  assert.deepEqual(await send(text), [{ type: 'skill', name: 'b', path: list[0].path }], '목록을 열기 전에도 동명 skill 중 고른 것만');
+  assert.deepEqual(await commands(), ['compact', 'core:b', 'other:b']);
+  assert.deepEqual(await send('/core:bughunt'), [], 'Codex 에서 끈 skill');
+  assert.deepEqual(await send('설명 /core:b'), []);
+  await setPlugin('core', ['extra=on'], dir);
+  await c.request('session.reloadPlugins', { id });
+  const next = await roots();
+  assert.notEqual(next.core, old.core);
+  const added = skill(next.core, 'newskill');
+  fs.writeFileSync(skills, JSON.stringify([...list, added]));
+  assert.deepEqual(await commands(), ['compact', 'other:b', 'core:newskill']);
+  assert.deepEqual(await send('/core:newskill'), [{ type: 'skill', name: 'newskill', path: added.path }]);
+  await c.request('session.setConfig', { id, plugins: { core: false }, later: true });
+  await c.request('session.reloadPlugins', { id });
+  assert.deepEqual(await commands(), ['compact', 'other:b']);
+  assert.deepEqual(await send('/core:newskill'), [], '꺼진 플러그인의 옛 경로가 목록에 남아도 보내지 않는다');
 });
