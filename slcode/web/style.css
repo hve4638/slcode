@@ -877,7 +877,10 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .envelope summary .at { flex: none; color: var(--acf-muted); font-size: 12px; }
 .acf .envelope .via { color: var(--acf-muted); font-size: 11px; }
 .acf .envelope .body { white-space: pre-wrap; word-break: break-word; line-height: 1.55; }
-.acf .below > .queue .envelope { opacity: .75; }
+.acf .wk .pop:has(> .envelope) { max-height: min(60vh, var(--mail-space, 60vh)); overscroll-behavior: contain; }
+.acf .wk .pop .envelope + .envelope { margin-top: 5px; }
+.acf .wk .pop .envelope .name { max-width: 35%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.acf .wk .pop .envelope[open] .name { white-space: normal; overflow-wrap: anywhere; }
 .acf .mail .acts { margin: 0; }
 /* 복사·되돌리기는 자리를 차지하지 않고 첫 카드 머리줄 오른쪽 위에 겹쳐 뜬다 — 카드 사이가 도구 카드처럼 붙는다 */
 .acf .mail:not(.flowmail) > .acts { position: absolute; top: 4px; right: 6px; padding: 0 2px 0 8px; background: var(--acf-soft); }
@@ -1848,6 +1851,14 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .wk .pl.busy > svg { color: var(--acf-accent); }
 .acf .wk .pl.fam-chip.busy > svg path:nth-of-type(n+4) { animation: acf-blink 1.2s ease-in-out infinite; }
 .acf .wk .pl.run-chip > svg { animation: acf-breathe 3s ease-in-out infinite; }
+@container (max-width: 440px) {
+  .acf .below > .wk:has(.mail-chip) { width: calc(100% - 20px); flex-wrap: wrap; }
+  .acf .wk:has(.mail-chip) .pl { gap: 4px; padding-inline: 5px; }
+  .acf .wk .pop .envelope summary { flex-wrap: wrap; gap: 2px 6px; padding-inline: 8px; }
+  .acf .wk .pop .envelope .name { max-width: 50%; }
+  .acf .wk .pop .envelope .arg { order: 1; flex-basis: 100%; padding-left: 21px; }
+  .acf .wk .pop .envelope .at { margin-left: auto; }
+}
 @keyframes acf-breathe { 50% { opacity: .55; } }
 .acf .wk a.pl.back { gap: 6px; padding: 0 12px 0 8px; color: var(--acf-fg); text-decoration: none; min-width: 0; flex: 0 1 auto; }
 .acf .wk a.pl.back svg { width: 14px; height: 14px; flex: none; fill: none; stroke: var(--acf-muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transform: rotate(90deg); }

@@ -502,13 +502,21 @@ export function mountAgentFront(root, transport, opts = {}) {
   // 입력 큐 (ticket slcode-agent-plugin-command, 사용자 2026-11-02) — 턴 중에 친 명령과 그 뒤 메시지는 피드에 섞지 않고 입력창 바로 위에 보통 내 메시지와 같은 말풍선으로 순서대로 붙여 둔다. 처리되면 여기서 빠지고 피드에 보통 줄로 들어간다
   // 턴 중 보통 메시지도 여기 (ticket slcode-queued-message-bubble, 사용자 결정 2026-11-08) — 누르면 대기에서 빼서 입력창으로. 이미 읽히기 시작했으면 곧 피드로 옮겨 가므로 그대로 둔다
   const queueTray = h('div', { class: 'queue', hidden: '' });
+  // 한 대기 항목에 여러 통이 들어온다. 아직 소비되지 않은 항목은 펼쳐 둔 본문도 그대로 쓴다.
+  let queuedMail = new Map();
   const paintQueue = (items) => {
     const stick = atBottom();
-    queueTray.hidden = !items.length;
+    const inputs = [], mail = new Map();
+    for (const q of items) {
+      if (q.kind === 'mail') mail.set(q.id, queuedMail.get(q.id) ?? mailParts(q.text).map(envelope));
+      else inputs.push(q);
+    }
+    queuedMail = mail;
+    paintWk();
+    queueTray.hidden = !inputs.length;
     placeBusy();
     if (stick) feed.scrollTop = feed.scrollHeight;
-    queueTray.replaceChildren(...items.flatMap((q) => q.kind === 'mail' ? mailParts(q.text).map((m) => envelope(m, true))
-      : [h('div', { class: 'user' }, h('div', { class: 'bubble', title: '눌러서 입력창으로 꺼내기', onclick: () => unqueue(q) }, q.text ? said(q.text) : `첨부 ${q.attachments}개`))]));
+    queueTray.replaceChildren(...inputs.map((q) => h('div', { class: 'user' }, h('div', { class: 'bubble', title: '눌러서 입력창으로 꺼내기', onclick: () => unqueue(q) }, q.text ? said(q.text) : `첨부 ${q.attachments}개`))));
   };
   const unqueue = (q) => {
     if (!current || !q.id) return; // 옛 core 의 항목엔 id 가 없다
@@ -1402,10 +1410,9 @@ export function mountAgentFront(root, transport, opts = {}) {
   }
   const when = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); };
   // 메시지 한 통 — 도구 카드와 같은 틀 (ticket mail-card-at-consume, 사용자 2026-12-06 안 A): 접힌 한 줄에 보낸 이·본문 첫 줄·시각, 펼치면 본문 전체.
-  // unread 면 입력창 위 대기 영역의 '읽기 전' (벤더에 넣었지만 아직 읽지 않았다)
-  const envelope = (m, unread = false) => h('details', { class: 'tool envelope' },
+  const envelope = (m) => h('details', { class: 'tool envelope' },
     h('summary', {}, h('span', { class: 'ic' }, icon('mail')), h('span', { class: 'name' }, m.from), h('span', { class: 'arg' }, m.body.trim().split('\n')[0]),
-      m.kind !== 'message' ? h('span', { class: 'kind' }, m.kind) : null, unread ? h('span', { class: 'at' }, '읽기 전') : null, h('span', { class: 'at' }, when(m.at))),
+      m.kind !== 'message' ? h('span', { class: 'kind' }, m.kind) : null, h('span', { class: 'at' }, when(m.at))),
     h('div', { class: 'detail' }, m.via ? h('div', { class: 'via' }, m.via === 'outside' ? '세션 밖에서 보냄' : `실제 발신 ${m.via}`) : null, h('div', { class: 'body' }, m.body)));
   function mailCard(text, seq) {
     const parts = mailParts(text).map((m) => ({ m, f: m.kind === 'flow' ? parseFlowMail(m.body) ?? parseToolText(m.body) : null }));
@@ -2273,7 +2280,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   // 누르면 에이전트와 background 를 나눈 목록. 팀원 세션은 세지 않는다 — '세션 N' 목록에서 본다 (ticket slcode-small-fixes-1204-2, 사용자 2026-12-04). 목록은 알약 위로 열리고, 행 아이콘은 벤더 로고 + 오른쪽 아래 상태 점. 사이드바가 열려 있어도 보인다
   const workingKids = () => kids.filter((k) => k.state && k.state !== 'idle' && k.state !== 'exited');
   const goTask = (card) => { closePop(); card.open = true; const run = card.parentElement?.closest('.tool.run'); if (run) run.open = true; card.scrollIntoView({ block: 'center' }); };
-  let popOpen = null; // 'fam' | 'run' | null
+  let popOpen = null; // 'fam' | 'run' | 'mail' | 'flow' | null
   // 세션 목록은 지금 세션과 그 아래만, 처음엔 바로 아래 자식만 보인다. 자식이 있는 줄은 왼쪽 › 로 그 아래를 펼친다 (ticket session-pill-own-subtree, 사용자 2026-12-11 후보 1).
   // 꺼진 세션은 깊이마다 맨 아래 한 줄로 접어 두고, 그 줄을 누르면 펼친다 (ticket session-pill-closed, 사용자 2026-12-05 후보 A). 목록을 닫으면 모두 다시 접힌다.
   // famOpen 은 아래를 펼친 세션, famMore 는 꺼진 세션 줄을 펼친 세션(그 줄의 부모)의 id
@@ -2325,6 +2332,8 @@ export function mountAgentFront(root, transport, opts = {}) {
   };
   function paintWk() {
     const mates = workingKids(), bg = bgRunning(), n = tasks.size + bg.length;
+    const mail = [...queuedMail.values()].flat();
+    if (popOpen === 'mail' && !mail.length) popOpen = null;
     const all = [...tasks.values()], shells = all.filter(isShell), agentTasks = all.filter((t) => !isShell(t));
     if (popOpen === 'run' && !n) popOpen = null;
     // 펼친 동안만 2초마다 background 목록을 다시 받는다 — 지난 시간·출력 크기 (생기고 끝나는 것은 session.bg 로 온다)
@@ -2348,7 +2357,7 @@ export function mountAgentFront(root, transport, opts = {}) {
       if (popOpen === 'fam') opts.preload?.(mine.filter((x) => x.live).map((x) => x.id));
       paintWk();
     };
-    const pill = (key, cls, ...kids) => h('button', { class: `pl ${cls}${popOpen === key ? ' open' : ''}`, onclick: () => toggle(key) }, ...kids);
+    const pill = (key, cls, ...kids) => h('button', { class: `pl ${cls}${popOpen === key ? ' open' : ''}`, 'aria-expanded': String(popOpen === key), onclick: () => toggle(key) }, ...kids);
     let pop = null, moreRow = null;
     if (popOpen === 'fam') {
       pop = [famRow(sessions.find((s) => s.id === current) ?? { id: current, title: info?.title, live: true })];
@@ -2375,7 +2384,8 @@ export function mountAgentFront(root, transport, opts = {}) {
       const agents = agentTasks.map(taskRow);
       const back = [...shells.map(shellRow), ...bg.map(bgRow)];
       pop = [agents.length ? h('div', { class: 'gh' }, `에이전트 ${agents.length}`) : null, ...agents, back.length ? h('div', { class: 'gh' }, `background ${back.length}`) : null, ...back];
-    } else if (popOpen === 'flow') pop = flowPop(fv, sessions);
+    } else if (popOpen === 'mail') pop = mail;
+    else if (popOpen === 'flow') pop = flowPop(fv, sessions);
     // 팀원(자식) 세션은 맨 앞에 부모로 돌아가는 알약 (사용자 2026-11-25, Paseo 처럼). 복제본도 원본으로 (ticket session-pill-own-subtree, 사용자 2026-12-11 — 목록에 원본이 없어졌다)
     // 열지 못한 꺼진 팀원 화면(refuseSession)은 info 가 없다 — 관련 세션 목록의 parent 로
     const par = info?.parent ?? family?.sessions.find((x) => x.id === (current ?? refused))?.parent;
@@ -2388,6 +2398,7 @@ export function mountAgentFront(root, transport, opts = {}) {
       up ? famGo(up, 'pl back', icon('chevron'), h('span', { class: 'nm' }, famName(up))) : null,
       alone ? null : pill('fam', `${mates.length ? 'busy' : 'calm'} fam-chip`, icon('bot'), `세션 ${liveN} ▾`),
       n ? pill('run', 'busy run-chip', icon('term'), `${n} 실행 중`) : null,
+      mail.length ? pill('mail', 'busy mail-chip', icon('mail'), `읽기 전 ${mail.length}`) : null,
       popEl].filter(Boolean));
     if (popEl) {
       popEl._key = popOpen; popEl.scrollTop = keepTop;
@@ -2798,6 +2809,8 @@ export function mountAgentFront(root, transport, opts = {}) {
   function fit() {
     if (!feed.clientHeight) return; // 숨은 카드(display:none) — 잴 것이 없다
     center.style.setProperty('--below', `${below.offsetHeight}px`);
+    // 짧은 카드에서도 첫 메일이 잘리지 않게 버튼 줄 위의 남은 높이만 쓴다.
+    wk.style.setProperty('--mail-space', `${feed.clientHeight - below.offsetHeight + wk.offsetTop - 12}px`);
     const lid = composer.hidden ? dock.firstElementChild : box;
     if (lid) below.style.setProperty('--solid', `${lid.getBoundingClientRect().top - below.getBoundingClientRect().top + parseFloat(getComputedStyle(lid).borderTopLeftRadius)}px`);
     center.style.setProperty('--sbw', `${feed.offsetWidth - feed.clientWidth}px`);

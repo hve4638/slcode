@@ -362,3 +362,71 @@ test('카드 사이드챗 숨기기 기억 (ticket side-mini-persist): 숨김이
     await h.close('test');
   }
 });
+
+// 카드 포트에서 대기열만 흉내 낸다. 목록을 본 것과 벤더가 메일을 소비한 것은 별개다 (ticket slcode-unread-mail-menu).
+test('읽기 전 메일: 통수·스크롤·실시간 갱신과 입력 회수', { skip: !chrome && 'chrome 없음' }, async (t) => {
+  const b = await openChrome(chrome!).catch((e: Error) => e);
+  if (b instanceof Error) { t.skip(b.message); return; }
+  try {
+    const web = loadWeb();
+    const files = webFiles(web, fs.mkdtempSync(path.join(os.tmpdir(), 'slcode-mail-')), 'superlite').files;
+    await b.send('Emulation.setDeviceMetricsOverride', { width: 320, height: 820, mobile: false, deviceScaleFactor: 1 });
+    await b.send('Page.navigate', { url: 'data:text/html;charset=utf-8,' + encodeURIComponent(web.get('card.html')!.toString()) });
+    await b.until("location.protocol === 'data:' && document.readyState === 'complete'", '카드');
+    await b.ev(`{
+      const ch = new MessageChannel(), port = ch.port1, id = 'demo';
+      const info = { id, state: 'running', title: 'demo', vendor: 'codex', cwd: '/demo' };
+      const mail = (n) => '<slcode-message from="worker-' + n + '">\\n첫 줄 ' + n + '\\n본문\\n</slcode-message>';
+      const items = [{ kind: 'mail', id: 'a', text: mail(1) }, { kind: 'command', id: 'cmd', text: '/check' }, { kind: 'message', id: 'msg', text: '입력' }];
+      const replies = { 'server.info': { session: id }, 'session.attach': { info, history: [], pending: [], queue: items },
+        'serve.sessions': { main: id, sessions: [info, { id: 'kid', live: true, parent: { id } }] },
+        'session.bgList': { tasks: [{ id: 'job', startedAt: Date.now(), command: 'test' }] } };
+      const refresh = () => port.postMessage({ event: 'session.queue', params: { id, items } });
+      window.arrive = () => {
+        items.push({ kind: 'mail', id: 'b', text: Array.from({ length: 23 }, (_, i) => mail(i + 2)).join('\\n') });
+        refresh();
+      };
+      window.consume = () => { items.shift(); refresh(); };
+      window.calls = [];
+      port.onmessage = ({ data: m }) => {
+        if (!m.method) return;
+        if (m.method === 'session.unqueue') {
+          calls.push(m.params.item);
+          const [q] = items.splice(items.findIndex(q => q.id === m.params.item), 1);
+          replies[m.method] = { text: q.text, attachments: [] };
+          refresh();
+        }
+        port.postMessage(m.method in replies ? { id: m.id, result: replies[m.method] } : { id: m.id, error: { message: m.method } });
+      };
+      postMessage({ type: 'slcode.port', files: ${JSON.stringify(files)} }, '*', [ch.port2]);
+      port.postMessage({ status: { connected: true } });
+    }`);
+    const chip = `document.querySelector('.wk .mail-chip')`, pop = `document.querySelector('.wk .pop')`;
+    await b.until(`${chip}?.textContent === '읽기 전 1' && !!document.querySelector('.run-chip')`, '붙을 때 받은 메일');
+    assert.deepEqual(await b.ev(`[...document.querySelectorAll('.queue .bubble')].map(x => x.textContent)`), ['/check', '입력']);
+    const height = await b.ev(`document.querySelector('.below').offsetHeight`);
+    await b.ev(`${chip}.click()`);
+    const row = await b.ev(`${pop}.firstElementChild.offsetHeight`);
+    await b.ev(`${pop}.querySelector('summary').click(); arrive()`);
+    await b.until(`${chip}?.textContent === '읽기 전 24'`, '한 항목에 여러 통');
+    assert.equal(await b.ev(`document.querySelector('.below').offsetHeight`), height);
+    assert.equal(await b.ev(`${pop}.querySelector('details[open] .body').innerText`), '첫 줄 1\n본문');
+    assert.equal(await b.ev(`${pop}.querySelectorAll('.envelope').length`), 24);
+    assert.ok(await b.ev(`${pop}.scrollHeight > ${pop}.clientHeight && ${pop}.scrollWidth === ${pop}.clientWidth && ${chip}.getBoundingClientRect().right <= innerWidth`));
+    assert.equal(await b.ev(`${pop}.lastElementChild.offsetHeight`), row);
+    await b.ev(`document.querySelector('.fam-chip').click()`);
+    assert.equal(await b.ev(`!!${pop}.querySelector('.envelope')`), false);
+    assert.deepEqual(await b.ev('calls'), []);
+    await b.ev(`document.querySelector('.queue .bubble').click()`);
+    await b.until(`document.querySelector('.composer textarea').value === '/check'`, '명령 회수');
+    await b.ev(`document.querySelector('.queue .user:last-child .bubble').click()`);
+    await b.until(`document.querySelector('.composer textarea').value === '입력\\n/check'`, '글 회수');
+    assert.deepEqual(await b.ev('calls'), ['cmd', 'msg']);
+    await b.ev(`${chip}.click(); ${pop}.scrollTop = 120; consume()`);
+    await b.until(`${chip}?.textContent === '읽기 전 23'`, '첫 항목 소비');
+    assert.equal(await b.ev(`${pop}.scrollTop`), 120);
+    assert.equal(await b.ev(`${pop}.querySelector('.name').textContent`), 'worker-2');
+    await b.ev('consume()');
+    await b.until(`!${chip} && !${pop}`, '소비되면 닫힌다');
+  } finally { await b.close(); }
+});
