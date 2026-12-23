@@ -931,7 +931,18 @@ export function mountAgentFront(root, transport, opts = {}) {
     if (d && opts.translator) d._sum.append(translateButton({ text: sc.thinkBuf, body: d._t, translate: opts.translator.translate, keep: keepAt, before: () => { d.open = true; } }));
     sc.thinkEl = null; sc.thinkBuf = '';
   }
-  function endText(sc = main) { endThink(sc); if (sc.textEl) { sc.textEl.classList.remove('streaming'); sc.textEl.append(sc.textEl._acts = sc.acts = acts(iconBtn('copy', '복사', copyOf(sc.textBuf)), rawBtn(), ...quoteBtns(sc.textBuf))); placeLinks(sc.textEl); } sc.textEl = null; sc.textBuf = ''; }
+  // 도구 앞에서도 글은 닫힌다. 턴·서브에이전트가 끝날 때까지 쓰던 마지막 답에만 단추를 붙인다.
+  function endText(sc = main) {
+    endThink(sc);
+    const t = sc.textEl;
+    t?.classList.remove('streaming');
+    sc.textEl = null; sc.textBuf = '';
+    return t;
+  }
+  function answerActions(t, ...extra) {
+    t._acts = acts(iconBtn('copy', '복사', copyOf(t._text)), rawBtn(), ...quoteBtns(t._text), ...extra);
+    placeLinks(t);
+  }
   // 원문 보기 (ticket slcode-response-raw-toggle, 사용자 2026-11-10) — 어느 응답의 버튼이든 이 채팅(화면 하나 = 세션 하나)의 모든 응답을 함께 바꾼다.
   // 켜 둔 동안 새로 오는 응답도 원문으로 그린다. 글꼴은 그대로 두고 마크다운만 그리지 않는다. 다시 그리면(새로 고침·이어받기) 꺼진다
   let rawMode = false;
@@ -1770,7 +1781,7 @@ export function mountAgentFront(root, transport, opts = {}) {
     switch (ev.kind) {
       case 'turn.start': if (!turned) { turned = true; paintVendor(); paintHero(); } main.inTurn = true; main.openNodes = []; // 열 때 알림이 대화 기록으로 남는다
         if (!replaying) busySince = e.at || Date.now(); setBusy('작업 중');
-        endText(); main.acts = null; // 이 턴 마지막 응답의 아이콘 줄 — turn.end 가 inspect 버튼을 붙인다
+        endText();
         // main.turnEl: 이 턴의 내 요청(메시지 카드) — 그 바로 다음 항목이 '답변 시작으로' 가 가는 곳 (실행 중 줄은 늘 맨 끝으로 옮겨지므로 사이에 끼지 않는다)
         { const en = ev.origin !== 'mail' && ev.text ? enterCard(ev.text, e.seq, e.at, live, ev.origin) : null; // team new --flow 팀원의 첫 메시지 (ticket slcode-team-new-flow)
           if (en) { outlineAdd(e.seq, ev, main.turnEl = push(en)); break; } }
@@ -1829,7 +1840,12 @@ export function mountAgentFront(root, transport, opts = {}) {
         if (ev.agentType) d._agent = ev.agentType; // ended 알림엔 종류·설명이 비어 온다 (2026-09-30 실측)
         const stat = [d._agent, ev.background ? '백그라운드' : null, u ? `${fmtTok(u.tokens)} · 도구 ${u.toolUses} · ${(u.durationMs / 1000).toFixed(0)}s` : null, ev.phase === 'progress' && ev.lastTool ? toolLabel(ev.lastTool) : null].filter(Boolean).join(' · ');
         d._task.replaceChildren(h('span', { class: 'dim' }, stat), ...(ev.summary ? [h('div', { class: 'sum' }, ev.summary)] : [])); // replaceChildren 은 null 을 글자로 넣는다 (B 워커 지적 2026-09-30)
-        if (ev.phase === 'ended') { const sc = ev.toolUseId && subs.get(ev.toolUseId); if (sc) endText(sc); tasks.delete(ev.taskId); }
+        if (ev.phase === 'ended') {
+          const sc = ev.toolUseId && subs.get(ev.toolUseId);
+          const answer = sc && endText(sc);
+          if (answer && ev.status === 'completed') answerActions(answer);
+          tasks.delete(ev.taskId);
+        }
         else { const prev = tasks.get(ev.taskId)?.ev; tasks.set(ev.taskId, { card: d, ev: { ...prev, ...ev, agentType: d._agent ?? null, description: prev?.description || ev.description, summary: ev.summary ?? (ev.phase === 'progress' ? ev.description : null), startedAt: prev?.startedAt ?? e.at } }); } // progress 의 description 은 지금 하는 일 — 요약 자리에
         if (!replaying) renderSide();
         break;
@@ -1847,7 +1863,7 @@ export function mountAgentFront(root, transport, opts = {}) {
       case 'approval.requested': endText(); renderCard(ev); break;
       case 'approval.resolved': resolveCard(ev.requestId, ev.decision, ev.answers); break;
       case 'turn.end': {
-        endText(); main.inTurn = false;
+        const answer = endText(); main.inTurn = false;
         if (e.seq > lastEnd) { lastEnd = e.seq; if (rawReqOn && live) rawUi.show(current, lastEnd); }
         if (live) { tally(ev); loadStatus(); loadPlugins(); } // 기록의 턴은 replayHistory 가 센다 — 열 때 턴마다 status 를 부르지 않게
         // 실패한 턴은 빨간 오류 블록 — 벤더 문구, 인증 실패면 로그인 안내 한 줄. API 를 쓰지 못한 턴(통계 0)은 통계 줄을 뺀다 (ticket slcode-auth-error-shown-as-answer)
@@ -1862,8 +1878,9 @@ export function mountAgentFront(root, transport, opts = {}) {
           if (u) parts.push(`↑${fmtTok(u.input + u.cacheRead + u.cacheWrite)} ↓${fmtTok(u.output)}`);
           if (e.at) parts.push(new Date(e.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })); // 끝난 시각 — claude 의 "done 오후 9:14" 자리 (사용자 2026-10-15)
         }
-        const fb = ev.uuid ? forkBtn(e.seq) : null; // 벤더 지점이 없는 턴(벤더가 뜨기 전에 실패 등)은 복제할 자리가 없다
-        if (main.acts) main.acts.append(startBtn(main.turnEl?.nextElementSibling ?? main.acts.parentNode), ...(fb ? [fb] : []), inspectBtn(e.seq)); else push(h('div', { class: 'acts solo' }, ...(fb ? [fb] : []), inspectBtn(e.seq)));
+        const buttons = [ev.uuid ? forkBtn(e.seq) : null, inspectBtn(e.seq)]; // 벤더 지점이 없는 턴은 복제할 자리가 없다
+        if (answer && ev.ok && !ev.interrupted) answerActions(answer, startBtn(main.turnEl?.nextElementSibling ?? answer), ...buttons);
+        else push(h('div', { class: 'acts solo' }, ...buttons));
         if (parts.length) push(h('div', { class: `meta${ev.interrupted ? ' err' : ''}` }, parts.join(' · ')));
         if (!replaying) renderSide();
         break;

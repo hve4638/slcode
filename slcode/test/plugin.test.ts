@@ -569,7 +569,7 @@ test('카드 알림 (ticket slcode-attach-pending-approval-dot): 붙을 때 이�
     const attach = c.reqs.find((m) => m.method === 'session.attach');
     assert.ok(attach, '세션에 붙는다');
     c.sent.splice(0);
-    c.msg({ id: attach.id, result: { info: { state: 'idle', title: 't' }, pending: [
+    c.msg({ id: attach.id, result: { info: { state: 'idle', title: 't' }, queue: [], pending: [
       { requestId: 'r1', name: 'AskUserQuestion', input: { questions: [{ question: '어느 쪽?' }] } },
       { requestId: 'r2', name: 'Bash', input: {} },
     ] } });

@@ -134,7 +134,7 @@ export function mount(el, ctx) {
     takeover: !!st.takeover, from: st.from ?? null, // 핸드오프의 숨긴 새 카드 — 소유권을 가져오고, 붙으면 옛 카드(from)의 자리로 교체를 확정한다
     handoff: null, // 옛 카드 — 숨긴 새 카드를 기다리는 제한 시간
     seen: !!st.seen, // 사이드바가 눌러 연 새 카드 — 붙으면 "봤다" 신호를 한 번 (ticket slcode-sidebar-orca)
-    title: null, state: null, dot: null, icon: null, conn: null, unsub: null, attached: false, hello: false, lost: false, closing: false,
+    title: null, state: null, dot: null, mailQueued: false, icon: null, conn: null, unsub: null, attached: false, hello: false, lost: false, closing: false,
     web: null, url: null, frame: null, shown: null, port: null, fwd: new Map(), portSeq: 0,
     nextId: 1, pending: new Map(), starting: null, note: null, error: null,
     kids: new Set(), // session.children 에서 본 팀원 id
@@ -184,7 +184,11 @@ export function mount(el, ctx) {
       m.error ? p.reject(new Error(m.error.message ?? 'error')) : p.resolve(m.result);
     }
   }
+  // 벤더가 이미 받은 메일은 대기에서 거둘 수 없다. 같은 턴에 읽으면 turn.end 전에 큐에서 빠지고, 남아 있으면 다음 턴으로 이어진다.
+  // 대기 명령은 턴을 열지 않을 수 있고 일반 입력은 거둘 수 있으므로 완료를 알린다.
+  const hasMail = (items) => items.some((q) => q.kind === 'mail');
   function onEvent(event, p) {
+    if (event === 'session.queue' && p.id === c.id) { c.mailQueued = hasMail(p.items); return; }
     if (event === 'session.changed') { c.state = p.state; c.title = p.title; applyTitle(); applyIcon(p); dot(); return; }
     // 이 세션에 팀원이 생겼다 — renderer 의 adopt 가 카드 없는 팀원을 이 카드 아래에 열게 다시 센다. team new 가 카드를 열지 못해도(SUPERLITE_SOCK 이 낡은 리더)
     // 곧바로 열린다. 팀원의 상태·승인이 바뀔 때도 오므로 처음 보는 팀원이 있을 때만 (ticket teammate-card-adopt-trigger)
@@ -201,7 +205,10 @@ export function mount(el, ctx) {
     if (ev.kind === 'approval.requested') ask(ev);
     else if (ev.kind === 'approval.resolved') void ctx.notify.clear(`ask:${ev.requestId}`);
     else if (ev.kind === 'session.state') { c.state = ev.state; dot(); if (ev.state === 'running') void ctx.notify.clear('done'); }
-    else if (ev.kind === 'turn.end' && !ev.interrupted) void ctx.notify(ev.ok ? 'Finished' : `Error: ${brief(ev.error)}`, { color: ev.ok ? 'green' : 'red', id: 'done' });
+    else if (ev.kind === 'turn.end' && !ev.interrupted) {
+      if (ev.ok && c.mailQueued) return;
+      void ctx.notify(ev.ok ? 'Finished' : `Error: ${brief(ev.error)}`, { color: ev.ok ? 'green' : 'red', id: 'done' });
+    }
   }
   /** 오류 문구의 첫 줄 첫 문장 — 'API Error: 529 Overloaded. This is a server-side issue, …' 는 'API Error: 529 Overloaded' 로 */
   function brief(error) { return String(error || 'failed').split('\n')[0].split(/\.\s/)[0].slice(0, 120); }
@@ -450,7 +457,7 @@ export function mount(el, ctx) {
         const conn = await ctx.services.open(SVC, { owner, command }).catch(async (e) => { if (e?.code === BACKEND_DISCONNECTED) throw e; throw new Error(await exitReason(String(e?.message ?? e))); });
         c.conn = conn; c.lost = false;
         conn.onClose((reason, code) => {
-          c.conn = null; c.attached = false; c.url = null; c.lost = true; dropped = true; dot();
+          c.conn = null; c.attached = false; c.mailQueued = false; c.url = null; c.lost = true; dropped = true; dot();
           portStatus(false); // 카드 모드 화면은 그대로 두고 끊겼다고만 — 다시 붙으면 같은 포트로 이어진다
           // 기다리던 응답(server.info·session.attach)은 이 연결로 오지 않는다 — 풀지 않으면 ensure 가 끝나지 않아 다시 붙지 못했다
           for (const p of c.pending.values()) p.reject(new Error('연결이 끊겼습니다'));
@@ -512,7 +519,7 @@ export function mount(el, ctx) {
     c.attached = true;
     try {
       const r = await request('session.attach', { id: c.id, since: FAR });
-      c.state = r.info.state; c.title = r.info.title;
+      c.state = r.info.state; c.title = r.info.title; c.mailQueued = hasMail(r.queue);
       applyTitle(); applyIcon(r.info); dot();
       // 알림 기록은 창마다 메모리에 있다 — 나중에 연 창·새로 고친 창은 요청이 뜬 순간을 놓쳤으므로 붙을 때 기다리는 요청을 다시 알린다 (ticket slcode-attach-pending-approval-dot)
       for (const q of r.pending) ask(q);

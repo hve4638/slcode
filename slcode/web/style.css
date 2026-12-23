@@ -971,7 +971,10 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 @media (hover: none) { .acf .acts { opacity: .6; } }
 
 /* inspect (ticket slcode-inspect-proxy) — 응답 아래 아이콘 버튼과 모달: 왼쪽 호출 카드, 오른쪽 탭(대화 | 요약 | raw) */
-.acf:not(.inspectable) .insp, .acf:not(.inspectable) .acts.solo { display: none; }
+/* 답변 글이 없는 턴도 복제 단추가 있으면 그 줄은 남긴다. */
+.acf:not(.inspectable) .insp,
+.acf:not(.inspectable) .acts.solo .insp,
+.acf:not(.inspectable) .acts.solo:has(> .insp:only-child) { display: none; }
 .acf .acts.solo { opacity: 1; margin: 0; }
 .acf dialog.inspect {
   width: min(1180px, calc(100vw - 24px)); height: calc(100dvh - 48px); max-height: none; padding: 0; border: 1px solid var(--acf-line); border-radius: 14px;

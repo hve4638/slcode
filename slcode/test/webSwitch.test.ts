@@ -1,6 +1,6 @@
 // 웹의 세션 전환을 실제 브라우저로 (ticket slcode-web-session-url) — 한 문서에 세션 화면을 여러 개 두므로, 숨은 화면이 키 입력·포커스에 끼어들지 않는지는 DOM 이 있어야 본다.
 // 실제 Claude 세션(프롬프트 없음, API 호출 없음)과 headless Chrome 을 쓴다. Chrome 이 없으면 건너뛴다.
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -429,4 +429,177 @@ test('읽기 전 메일: 통수·스크롤·실시간 갱신과 입력 회수', 
     await b.ev('consume()');
     await b.until(`!${chip} && !${pop}`, '소비되면 닫힌다');
   } finally { await b.close(); }
+});
+
+// 카드의 알림 구독과 화면이 같은 이벤트를 받는다. 서비스만 대역으로 두고 벤더·core 없이 실시간과 새로고침을 비교한다.
+async function openTestCard(t: TestContext) {
+  const b = await openChrome(chrome!).catch((e: Error) => e);
+  if (b instanceof Error) { t.skip(b.message); return; }
+  t.after(b.close);
+  const web = webFiles(loadWeb(), fs.mkdtempSync(path.join(os.tmpdir(), 'slcode-actions-')), 'superlite');
+  const view = fs.readFileSync(path.resolve(import.meta.dirname, '../../views/session.js'), 'utf8');
+  const mount = async (history: unknown[] = [], queue: object[] = []) => {
+    await b.ev(`(async () => {
+      const { mount } = await import(URL.createObjectURL(new Blob([${JSON.stringify(view)}], { type: 'text/javascript' })));
+      const id = 'demo', log = ${JSON.stringify(history)}, web = ${JSON.stringify(web)};
+      const info = { id, title: 'demo', vendor: 'codex', cwd: '/demo', state: '${queue.length ? 'running' : 'idle'}', inspect: true };
+      window.log = log; window.notices = []; window.calls = [];
+      const notify = (text, opts) => notices.push([text, opts.id]);
+      notify.clear = () => {};
+      const noop = async () => {};
+      let receive;
+      window.setInspect = inspect => receive({ event: 'session.changed', params: { ...info, inspect } });
+      window.queue = items => receive({ event: 'session.queue', params: { id, items } });
+      window.emit = (...events) => {
+        for (const ev of events) {
+          const e = { seq: log.length + 1, at: Date.now(), ev };
+          log.push(e);
+          if (ev.kind === 'session.state') info.state = ev.state;
+          if (window.disconnect) receive({ event: 'session.event', params: { id, ...e } });
+        }
+      };
+      const services = {
+        onMessage(_, fn) { receive = fn; },
+        open: async () => ({ onClose(fn) { window.disconnect = () => { window.disconnect = null; fn(null); }; } }),
+        async send(_, { id: key, method, params }) {
+          calls.push([method, params]);
+          const result = method === 'web.files' ? web
+            : method === 'server.info' ? { session: id }
+            : method === 'session.attach' ? { info, history: log.slice(params.since ?? 0), pending: [], queue: ${JSON.stringify(queue)} }
+            : method === 'settings.get' ? { theme: 'system', context: {}, hideTools: true }
+            : method === 'session.inspectTurn' ? { calls: [] }
+            : method === 'serve.fork' ? { id: 'fork' } : null;
+          receive(result ? { id: key, result } : { id: key, error: { message: method } });
+        },
+      };
+      mount(document.body, { services, notify, state: { key: id, id }, main: { call: noop }, storage: { get: noop, set: noop },
+        onMessage: noop, post: noop, setTitle: noop, setIcon: noop });
+    })()`);
+    await b.until(`document.querySelector('.hdr .title')?.textContent === 'demo' && document.querySelector('.pill.${queue.length ? 'running' : 'idle'}')`, '카드 연결');
+  };
+  return { b, mount };
+}
+
+test('카드 한 턴: 도구 사이 진행 글에는 버튼·완료 알림이 없고 마지막 답에만 한 번 붙는다', { skip: !chrome && 'chrome 없음' }, async (t) => {
+  const card = await openTestCard(t);
+  if (!card) return;
+  const { b, mount } = card;
+  await mount();
+  const rows = `[...document.querySelectorAll('.assistant')].map(n => n.querySelectorAll('.acts').length)`;
+  const start = { kind: 'turn.start', text: '확인' }, running = { kind: 'session.state', state: 'running' };
+  const end = { kind: 'turn.end', ok: true, uuid: 'turn1' }, idle = { kind: 'session.state', state: 'idle' };
+  const text = (text: string) => ({ kind: 'text.delta', text });
+  const tool = (toolUseId: string, ok = true) => [
+    { kind: 'tool.start', toolUseId, name: 'Bash', input: { command: 'check' } },
+    { kind: 'tool.end', toolUseId, ok, summary: ok ? 'ok' : 'exit 1' },
+  ];
+  const emit = (...events: object[]) => b.ev(`emit(...${JSON.stringify(events)})`);
+  await emit(start, running, text('진행 1'), ...tool('a'), ...tool('b', false), text('진행 2'), ...tool('c'), ...tool('d'), text('최종 '), text('**답**'));
+  await b.until(`document.querySelector('.assistant.streaming strong')?.textContent === '답'`, '도구 실패 뒤 답변 중');
+  assert.deepEqual(await b.ev(rows), [0, 0, 0]);
+  assert.deepEqual(await b.ev(`notices`), [['Idle', 'idle'], ['Idle', 'idle'], ['Running', 'running']]);
+  await emit(end, idle);
+  await b.until(`!document.querySelector('.assistant.streaming')`, '답변 완료');
+  assert.deepEqual(await b.ev(rows), [0, 0, 1]);
+  assert.deepEqual(await b.ev(`notices.filter(([, id]) => id === 'done')`), [['Finished', 'done']]);
+  const history = await b.ev('log');
+  await b.send('Page.reload');
+  await b.until(`!window.log && document.readyState === 'complete'`, '새로고침');
+  await mount(history);
+  assert.deepEqual(await b.ev(rows), [0, 0, 1]);
+  assert.deepEqual(await b.ev(`notices`), [['Idle', 'idle']]);
+  assert.deepEqual(await b.ev(`[...document.querySelectorAll('.col > .assistant, .col > .run')].map(n => n.matches('.run') ? n.querySelectorAll('.tool.err').length : n.innerText.trim())`), ['진행 1', 1, '진행 2', 0, '최종 답']);
+  const click = (title: string) => b.ev(`document.querySelector('.assistant .acts [title="${title}"]').click()`);
+  await b.ev(`Object.defineProperty(navigator, 'clipboard', { value: { writeText: s => window.copied = s } })`);
+  await click('복사');
+  assert.equal(await b.ev('copied'), '최종 **답**');
+  await click('원문 보기');
+  assert.equal(await b.ev(`document.querySelector('.assistant:has(.acts) .rawtext').textContent`), '최종 **답**');
+  await click('마크다운으로 보기');
+  assert.deepEqual(await b.ev(rows), [0, 0, 1]);
+  await click('채팅에 인용');
+  assert.equal(await b.ev(`document.querySelector('.qbody').textContent`), '최종 **답**');
+  await click('이 응답까지 복제');
+  await click('이 턴의 API 호출 보기');
+  await b.until(`calls.some(([m]) => m === 'session.inspectTurn')`, 'API 호출 보기');
+  assert.deepEqual(await b.ev(`calls.filter(([m]) => ['serve.fork', 'session.inspectTurn'].includes(m))`), [
+    ['serve.fork', { id: 'demo', seq: history.length - 1 }], ['session.inspectTurn', { id: 'demo', end: history.length - 1 }],
+  ]);
+  await b.ev(`document.querySelector('dialog.inspect').close()`);
+
+  // 끊긴 동안 끝난 턴은 since 로 이어 그린다. 마지막 항목이 도구이면 진행 글 대신 별도 줄에 복제·inspect 만 둔다.
+  await emit(start, running, text('작업 중'));
+  await b.until(`document.querySelector('.assistant.streaming')?.textContent === '작업 중'`, '둘째 턴 진행');
+  await b.ev('disconnect()');
+  await emit(...tool('last'), end, idle);
+  await b.until(`document.querySelector('.acts.solo')`, '재접속 후 도구로 끝난 턴');
+  assert.deepEqual(await b.ev(rows), [0, 0, 1, 0]);
+  assert.deepEqual(await b.ev(`notices.filter(([, id]) => id === 'done')`), []);
+  assert.deepEqual(await b.ev(`[...document.querySelectorAll('.solo button')].map(n => n.title)`), ['이 응답까지 복제', '이 턴의 API 호출 보기']);
+  await b.ev('setInspect(null)');
+  await b.until(`!document.querySelector('.acf.inspectable')`, 'inspect 기록 없음');
+  assert.deepEqual(await b.ev(`[...document.querySelectorAll('.solo button')].map(n => !!n.offsetWidth)`), [true, false]);
+
+  const request = { kind: 'approval.requested', suggestions: [], toolUseId: null };
+  const allowed = { kind: 'approval.resolved', decision: 'allow' };
+  await emit(start, running, text('확인 중'),
+    { ...request, requestId: 'q', name: 'AskUserQuestion', input: { questions: [{ question: '계속?', options: [{ label: '예' }] }] } },
+    { ...allowed, requestId: 'q', answers: [['예']] },
+    { ...request, requestId: 'p', name: 'Bash', input: { command: 'check' } }, { ...allowed, requestId: 'p' },
+    text('중단 전'), { kind: 'turn.end', ok: false, interrupted: true }, idle,
+    start, running, text('오류 전'), { kind: 'turn.end', ok: false, error: '실패' }, idle);
+  await b.until(`document.querySelector('.errblock')`, '오류 표시');
+  assert.deepEqual(await b.ev(rows), [0, 0, 1, 0, 0, 0, 0]);
+  assert.match(await b.ev(`document.querySelector('.meta.err').textContent`), /중단됨/);
+  assert.deepEqual(await b.ev(`notices.filter(([, id]) => id === 'done' || id.startsWith('ask:'))`),
+    [['계속?', 'ask:q'], ['Permission: Bash', 'ask:p'], ['Error: 실패', 'done']]);
+
+  const task = { kind: 'task', taskId: 'child', toolUseId: 'agent', description: '확인' };
+  const sub = (ev: object) => ({ ...ev, parent: 'agent' });
+  await emit(start, running, { kind: 'tool.start', toolUseId: 'agent', name: 'Agent', input: {} }, { ...task, phase: 'started' },
+    sub(text('팀원 진행')), ...tool('child-tool').map(sub), sub(text('팀원 답')), { ...task, phase: 'ended', status: 'completed' },
+    { kind: 'tool.end', toolUseId: 'agent', ok: true, summary: 'ok' }, text('메인 답'), end, idle);
+  await b.until(`document.querySelectorAll('.col > .assistant .acts').length === 2`, '메인 답변 완료');
+  assert.deepEqual(await b.ev(`[...document.querySelectorAll('.sub .assistant')].map(n => n.querySelectorAll('.acts').length)`), [0, 1]);
+});
+
+test('카드 알림: 이미 줄 선 메일이 있으면 마지막 성공만 알린다', { skip: !chrome && 'chrome 없음' }, async (t) => {
+  const card = await openTestCard(t);
+  if (!card) return;
+  const { b, mount } = card;
+  const mail = { kind: 'mail', id: 'm', text: '메일' };
+  await mount([], [mail]); // 메일이 대기 중인 카드에 새로 붙었다
+  const alerts = () => b.ev(`notices.filter(([, id]) => id === 'done' || id.startsWith('ask:')).map(([text]) => text)`);
+  await b.ev(`
+    window.mail = ${JSON.stringify(mail)};
+    window.start = { kind: 'turn.start', text: '요청' };
+    window.running = { kind: 'session.state', state: 'running' };
+    window.done = { kind: 'turn.end', ok: true };
+    window.idle = { kind: 'session.state', state: 'idle' };
+    emit(done, idle);
+  `);
+  assert.deepEqual(await alerts(), [], 'attach.queue 의 메일');
+  await b.ev(`
+    window.readMail = { ...start, origin: 'mail', text: mail.text };
+    emit(readMail); queue([]); emit(running);
+    queue([mail]); emit(done, idle);
+    emit(readMail); queue([]); emit(running, done, idle);
+  `);
+  assert.deepEqual(await alerts(), ['Finished'], 'session.queue 의 메일도 소진된 뒤 한 번');
+  await b.ev(`
+    notices.length = 0;
+    emit(start, running); queue([mail]); emit(readMail); queue([]); emit(done, idle);
+    emit(start, running); queue([{ ...mail, kind: 'command' }]); emit(done, idle);
+    emit(start, running); queue([{ ...mail, kind: 'message' }]); emit(done, idle);
+  `);
+  assert.deepEqual(await alerts(), ['Finished', 'Finished', 'Finished'], '같은 턴에 읽은 메일·대기 명령·일반 메시지는 완료를 막지 않는다');
+  await b.ev(`
+    notices.length = 0;
+    emit(start, running); queue([mail]);
+    const req = { kind: 'approval.requested', suggestions: [] };
+    emit({ ...req, name: 'AskUserQuestion', requestId: 'q', input: { questions: [{ question: '진행?' }] } },
+      { ...req, name: 'Bash', requestId: 'p', input: { command: 'check' } },
+      { kind: 'turn.end', ok: false, error: '실패' }, idle);
+  `);
+  assert.deepEqual(await alerts(), ['진행?', 'Permission: Bash', 'Error: 실패']);
 });
