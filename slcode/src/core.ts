@@ -1097,6 +1097,14 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       catch (e) { if (e instanceof CoreError) throw e; throw new CoreError(ERR.badRequest, (e as Error).message); }
     },
     'session.prompts': (_c, p) => promptTurns(mine(p?.id).log.all),
+    'session.answer': async (_c, p) => {
+      const s = mine(p?.id);
+      if (closed || switching) throw new CoreError(ERR.notLive, 'session unavailable');
+      if (!(s instanceof CodexSession)) throw new CoreError(ERR.badRequest, 'no async question');
+      const ok = await s.answer(p.requestId, p.answers);
+      if (ok) activity.answered();
+      return { ok };
+    },
     'session.approve': (_c, p) => {
       const s = mine(p?.id);
       if (p.decision !== 'allow' && p.decision !== 'deny') throw new CoreError(ERR.badRequest, 'decision allow|deny');

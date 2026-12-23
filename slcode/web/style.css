@@ -444,6 +444,11 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .card .q label .n { flex: none; min-width: 1.2em; color: var(--acf-muted); }
 .acf .card .q label input { flex: none; margin: 4px 0 0; width: 14px; height: 14px; accent-color: var(--acf-accent); }
 .acf .card .q label input[type=radio] { display: none; }
+.acf .card.async .q label input[type=radio] { display: block; }
+.acf .card.async .q + .q { margin-top: 6px; }
+.acf .card.async .q .qt { padding-right: 0; }
+.acf .card.async .q { overflow-wrap: anywhere; }
+.acf .card.async .btns { align-items: center; }
 .acf .card .q label:hover { background: var(--acf-soft); }
 .acf .card .q label:has(input:checked), .acf .card .q label:has(input:checked) .n { color: var(--acf-accent); }
 .acf .card:focus { outline: none; }

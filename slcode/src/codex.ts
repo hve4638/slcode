@@ -10,6 +10,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { randomUUID } from 'node:crypto';
 import type { ApprovalDecision, ApprovalRequest, Attachment, CoreEvent, Limits, LimitWindow, McpStatus, TaskEvent } from './protocol.js';
+import { CoreError, ERR } from './protocol.js';
 import { AgentSession, effortMisfit, type ApproveOpts, type Command, type ContextUsage, type ModelsResult, type VendorSources } from './base.js';
 import type { EventLog } from './eventLog.js';
 import { SLCODE_PROMPT } from './prompt.js';
@@ -61,8 +62,10 @@ const tokenDiff = (a: TokenCounts, b: TokenCounts): TokenCounts => ({
 });
 
 type Pending = ApprovalRequest & { rpcId: number | string; kind: 'command' | 'file' | 'question' | 'permissions' | 'elicitation' };
-type TurnInput = { key: string; text: string; attachments: Attachment[]; handoff: string };
+type TurnInput = { key: string; text: string; attachments: Attachment[]; handoff: string; answering?: boolean };
 type Waiter = { res: (v: any) => void; rej: (e: Error) => void };
+type Questions = Extract<CoreEvent, { kind: 'question.asked' }>['questions'];
+const questionId = (p: { threadId: string; turnId: string }, itemId: string) => `${p.threadId}:${p.turnId}:${itemId}`;
 
 /** 우리 권한 모드 → Codex 의 턴 파라미터 (t3code 의 runtimeMode 매핑 안에서, codex-ref 보고 §7):
  *  default = untrusted + readOnly(명령·편집 모두 묻는다, t3code approval-required), bypassPermissions = never + dangerFullAccess(t3code full-access),
@@ -189,6 +192,8 @@ export class CodexSession extends AgentSession {
   private rpcId = 0;
   private waits = new Map<number, Waiter>();
   private pending = new Map<string, Pending>();
+  // null 은 이미 전송 중이거나 전송한 질문. 같은 항목 알림이 다시 와도 열지 않는다.
+  private questions = new Map<string, Questions | null>();
   private threadId: string | null;
   private turnId: string | null = null;
   private queue: TurnInput[] = [];
@@ -213,6 +218,10 @@ export class CodexSession extends AgentSession {
     super(opts.log, opts.raw);
     this.opts = opts;
     this.threadId = opts.log.meta.vendorSessionId;
+    for (const { ev } of opts.log.all) {
+      if (ev.kind === 'question.asked') this.questions.set(ev.requestId, ev.questions);
+      if (ev.kind === 'question.answered') this.questions.set(ev.requestId, null);
+    }
     this.mode = opts.permissionMode ?? opts.log.meta.permissionMode ?? null;
     this.ready = this.start();
   }
@@ -318,8 +327,22 @@ export class CodexSession extends AgentSession {
     const r = this.rawOn ? raw : undefined;
     // 서브에이전트(multi-agent)는 자식 thread 로 뜬다 — 다른 threadId 의 알림은 본문에 섞지 않는다 (ponytail: 자식 thread 의 중첩 표시는 후속; 부모 쪽 collabAgentToolCall 만 task 로)
     if (typeof p?.threadId === 'string' && this.threadId && p.threadId !== this.threadId) return;
+    // 0.177.3 은 started·completed 양쪽에 같은 질문을 싣는다. text 는 질문과 선택지를 글머리표로 반복한 것이다.
+    if (method === 'item/started' || method === 'item/completed') {
+      const it = p.item;
+      if (it?.type === 'agentMessage' && it.delivery === 'async' && Array.isArray(it.questions) && it.questions.length) {
+        const requestId = questionId(p, it.id);
+        if (!this.questions.has(requestId)) {
+          this.questions.set(requestId, it.questions);
+          this.emit({ kind: 'question.asked', requestId, questions: it.questions }, r);
+        }
+        return;
+      }
+    }
     switch (method) {
-      case 'item/agentMessage/delta': this.streamed.add(p.itemId); this.emit({ kind: 'text.delta', text: p.delta }, r); return;
+      case 'item/agentMessage/delta':
+        if (this.questions.size && this.questions.has(questionId(p, p.itemId))) return;
+        this.streamed.add(p.itemId); this.emit({ kind: 'text.delta', text: p.delta }, r); return;
       case 'item/reasoning/textDelta': case 'item/reasoning/summaryTextDelta': this.emit({ kind: 'thinking.delta', text: p.delta }, r); return;
       case 'item/started': {
         const it = p.item; const t = toolOf(it);
@@ -378,6 +401,43 @@ export class CodexSession extends AgentSession {
       }
       default: return;
     }
+  }
+
+  /** 비동기 질문은 이미 accepted 로 끝난 도구 호출이다. 같은 thread 에 새 사용자 입력으로 답한다. */
+  async answer(requestId: string, answers: string[]): Promise<boolean> {
+    await this.ready;
+    const qs = this.questions.get(requestId);
+    if (!qs) return false;
+    const threadId = this.threadId;
+    if (!threadId || this.ended || this.state === 'exited' || !requestId.startsWith(`${threadId}:`)) throw new CoreError(ERR.notLive, '질문을 보낸 대화에 연결할 수 없습니다');
+    if (!Array.isArray(answers) || answers.length !== qs.length || !answers.every(a => typeof a === 'string' && a.trim())) throw new CoreError(ERR.badRequest, '각 질문에 답을 입력해 주세요');
+    const callId = requestId.split(':').slice(2).join(':');
+    const text = `Answers to request_user_input_async (${callId})\n` + qs.map((q, i) => `${i + 1}. ${q.title}\n${answers[i]}`).join('\n');
+    this.questions.set(requestId, null); // 두 창에서 동시에 답해도 하나만 보낸다
+    try {
+      const expectedTurnId = this.turnId;
+      let start = this.state === 'idle';
+      if (!start) {
+        if (!expectedTurnId) throw new CoreError(ERR.badRequest, '턴을 시작하고 있습니다. 잠시 후 다시 시도해 주세요');
+        try {
+          await this.request('turn/steer', { threadId, expectedTurnId, input: [{ type: 'text', text, text_elements: [] }] });
+        } catch (e) {
+          // 전송 중 턴 종료와 경합한 명시적 거절만 새 턴으로 보낸다. 결과가 불분명하면 재전송하지 않는다.
+          if ((e as Error).message !== 'no active turn to steer' || this.state !== 'idle') throw e;
+          start = true;
+        }
+      }
+      if (start) {
+        this.turnStart(requestId, answers.join('\n'), '답변', []);
+        this.emit({ kind: 'session.state', state: 'running' });
+        await this.startTurn({ key: requestId, text, attachments: [], handoff: '', answering: true });
+      }
+    } catch (e) {
+      this.questions.set(requestId, qs);
+      throw e;
+    }
+    this.emit({ kind: 'question.answered', requestId, answers });
+    return true;
   }
 
   // ---- 서버 요청 → 승인
@@ -460,9 +520,12 @@ export class CodexSession extends AgentSession {
     try { return !fs.readFileSync(file, 'utf8').includes(JSON.stringify(text).slice(1, -1)); } catch { return false; }
   }
 
-  private async startTurn({ text, attachments, handoff }: TurnInput) {
+  private async startTurn({ text, attachments, handoff, answering }: TurnInput) {
     await this.ready;
-    if (!this.threadId || this.ended) return;
+    if (!this.threadId || this.ended) {
+      if (answering) throw new CoreError(ERR.notLive, 'session closed');
+      return;
+    }
     if (this.state !== 'running') this.emit({ kind: 'session.state', state: 'running' });
     if (!handoff && text.trim() === '/compact' && !attachments.length) {
       // 압축은 Codex 안에서 한 턴으로 돈다 (turn/started → contextCompaction 항목 → turn/completed, 2026-10-01 실측) — 나머지는 기존 매핑
@@ -489,11 +552,12 @@ export class CodexSession extends AgentSession {
         if (hit) input.push({ type: 'skill', name: hit.name, path: hit.path });
       }
       const r = await this.request('turn/start', { threadId: this.threadId, input, ...pol, ...(this.model ? { model: this.model } : {}), ...(this.effort ? { effort: this.effort } : {}) });
-      this.turnId = r?.turn?.id ?? this.turnId;
+      if (this.state !== 'idle') this.turnId = r?.turn?.id ?? this.turnId;
       if (this.log.meta.vendorSessionId !== this.threadId) this.log.updateMeta({ vendorSessionId: this.threadId }); // rollout 은 turn/start 응답 때 이미 있다
     } catch (e) {
       this.emit({ kind: 'turn.end', ok: false, error: (e as Error).message, interrupted: false, costUsd: null, durationMs: null, usage: null });
       if (this.state !== 'exited') this.emit({ kind: 'session.state', state: 'idle' });
+      if (answering) throw e;
     }
   }
 

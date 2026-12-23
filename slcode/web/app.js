@@ -1860,6 +1860,8 @@ export function mountAgentFront(root, transport, opts = {}) {
           flowOnTool(d, ev, e.at, live); }
         break;
       }
+      case 'question.asked': endText(); asyncQuestion(ev); break;
+      case 'question.answered': answeredQuestion(ev); break;
       case 'approval.requested': endText(); renderCard(ev); break;
       case 'approval.resolved': resolveCard(ev.requestId, ev.decision, ev.answers); break;
       case 'turn.end': {
@@ -1934,6 +1936,55 @@ export function mountAgentFront(root, transport, opts = {}) {
     }
   }
 
+  // 비동기 질문은 대화에 둔다. 입력창과 승인을 가리지 않고 포커스도 가져오지 않는다.
+  const asyncCards = new Map();
+  function asyncQuestion({ requestId, questions }) {
+    if (asyncCards.has(requestId)) return;
+    const submit = h('button', { type: 'submit', class: 'primary', disabled: '' }, '답변 보내기');
+    const error = h('span', { class: 'meta err', role: 'alert' });
+    const answers = questions.map(() => '');
+    const update = (i, answer) => {
+      answers[i] = answer;
+      submit.disabled = answers.some(a => !a);
+    };
+    const panes = questions.map(({ title, options }, i) => {
+      const other = h('input', { type: 'text', placeholder: '직접 입력', 'aria-label': title, autocomplete: 'off' });
+      const radios = (options ?? []).map(label => h('input', { type: 'radio', name: `q${i}`, value: label, onchange: () => {
+        other.value = ''; update(i, label);
+      } }));
+      other.oninput = () => { for (const r of radios) r.checked = false; update(i, other.value.trim()); };
+      return h('div', { class: 'q', role: 'group', 'aria-label': title },
+        questionText({ class: 'qt' }, title),
+        ...radios.map(r => h('label', {}, r, questionText({}, r.value))), other);
+    });
+    const card = h('form', { class: 'card ask async live' }, ...panes, h('div', { class: 'btns' }, submit, error));
+    card.onsubmit = async e => {
+      e.preventDefault();
+      if (submit.disabled) return;
+      error.textContent = '';
+      for (const el of card.elements) el.disabled = true;
+      try {
+        const res = await rpc('session.answer', { id: current, requestId, answers });
+        if (!res.ok) throw new Error('이미 답했거나 다른 화면에서 전송 중입니다.');
+      } catch (err) {
+        for (const el of card.elements) el.disabled = false;
+        error.textContent = err.message;
+      }
+    };
+    asyncCards.set(requestId, { card: push(card), questions });
+  }
+  function answeredQuestion({ requestId, answers }) {
+    const pending = asyncCards.get(requestId);
+    if (!pending) return;
+    asyncCards.delete(requestId);
+    const { card, questions } = pending;
+    const mark = h('div', { class: 'mark ask allow' }, h('span', { class: 'kind' }, '질문'), h('span', { class: 'what' }), h('span', { class: 'res' }, '답변함'));
+    mark.dataset.seq = card.dataset.seq;
+    card.replaceWith(mark);
+    const input = { questions: questions.map(q => ({ question: q.title, options: q.options?.map(label => ({ label })) })) };
+    askDone(mark, { requestId, input }, '', answers.map(a => [a]));
+  }
+
   // ---- 승인·질문 카드
   function renderCard(req) {
     if (cards.has(req.requestId)) return cards.get(req.requestId);
@@ -2003,6 +2054,12 @@ export function mountAgentFront(root, transport, opts = {}) {
     ));
     if (no) card._focus = deny;
   }
+  // 질문·선택지 글 — 감싸지 않은 주소·경로도 답변처럼 링크로 (ticket auto-link-paths)
+  function questionText(attrs, text) {
+    const e = h('div', attrs);
+    e.innerHTML = renderInline(text, info?.cwd ?? ready?.cwd ?? '');
+    return e;
+  }
   // 질문 카드 — Claude Code TUI 를 따른다 (사용자 2026-09-28): 질문마다 탭, 마지막 탭은 제출(답변 검토), 'Chat about this' 는 선택지 목록 맨 아래 구분선 밑 항목 (사용자 2026-11-08).
   // 질문이 하나면 탭 없이 헤더 칩만, 단일 선택은 고르는 즉시 제출.
   // answers 를 주면 읽기 전용 — 닫힌 질문 줄을 눌러 그 아래에 펼치는 같은 꼴의 카드, 고른 것(approval.resolved answers)이 골라져 있다 (ticket slcode-ask-card-compact, 사용자 2026-12-04)
@@ -2054,8 +2111,6 @@ export function mountAgentFront(root, transport, opts = {}) {
       if (!ro && document.activeElement !== card && !panel.contains(document.activeElement)) card.focus({ preventScroll: true });
     }
     const mark = (qi) => items.forEach((el, i) => el.classList.toggle('cur', i === state[qi].cur));
-    // 질문·선택지 글 — 감싸지 않은 주소·경로도 답변처럼 링크로 (ticket auto-link-paths)
-    const md = (tag, attrs, text) => { const e = h(tag, attrs); e.innerHTML = renderInline(text, info?.cwd ?? ready?.cwd ?? ''); return e; };
     function questionPane(qi) {
       const q = qs[qi], st = state[qi];
       const name = `q${req.requestId}-${qi}`;
@@ -2065,7 +2120,7 @@ export function mountAgentFront(root, transport, opts = {}) {
           if (q.multiSelect) { if (inp.checked) st.picked.add(o.label); else st.picked.delete(o.label); }
           else { st.picked = new Set([o.label]); st.otherSet = false; if (!multi) return send(); show(qi + 1); }
         };
-        return h('label', {}, inp, h('span', { class: 'n' }, `${oi + 1}.`), h('span', {}, md('div', {}, o.label), o.description ? md('div', { class: 'd' }, o.description) : null));
+        return h('label', {}, inp, h('span', { class: 'n' }, `${oi + 1}.`), h('span', {}, questionText({}, o.label), o.description ? questionText({ class: 'd' }, o.description) : null));
       });
       const other = h('input', { type: 'text', placeholder: '직접 입력', value: st.other, disabled: ro ? '' : null });
       other.oninput = () => { st.other = other.value; };
@@ -2077,7 +2132,7 @@ export function mountAgentFront(root, transport, opts = {}) {
       other.onfocus = () => { st.cur = opts.length; mark(qi); };
       const talk = h('div', { class: 'talk', onclick: chat }, 'Chat about this');
       items = [...opts, other, talk]; mark(qi);
-      const pane = h('div', { class: 'q' }, md('div', { class: 'qt' }, q.question), ...opts, other, h('div', { class: 'sep' }), talk);
+      const pane = h('div', { class: 'q' }, questionText({ class: 'qt' }, q.question), ...opts, other, h('div', { class: 'sep' }), talk);
       if (!multi && q.multiSelect) pane.append(h('div', { class: 'btns' }, h('button', { class: 'primary', onclick: () => { if (answerOf(0).length) send(); } }, '답변')));
       else if (!multi) pane.append(h('div', { class: 'btns' }, h('button', { class: 'primary', onclick: () => { if (other.value.trim()) send(); } }, '답변')));
       else if (q.multiSelect) pane.append(h('div', { class: 'btns' }, h('button', { onclick: () => show(qi + 1) }, '다음')));
@@ -2121,19 +2176,19 @@ export function mountAgentFront(root, transport, opts = {}) {
     card.querySelector('.btns')?.remove();
     card.querySelectorAll('input').forEach((i) => (i.disabled = true));
     const res = (card.classList.contains('ask') ? { allow: '답변함', deny: '채팅으로', cancelled: '취소됨' } : { allow: '허용됨', deny: '거절됨', cancelled: '취소됨' })[decision] ?? decision;
-    if (card._mark) { card._mark.classList.remove('pending'); card._mark.classList.add(decision); card._mark.querySelector('.res').textContent = res; card._mark.onclick = null; if (card.classList.contains('ask')) askDone(card, answers); }
+    if (card._mark) { card._mark.classList.remove('pending'); card._mark.classList.add(decision); card._mark.querySelector('.res').textContent = res; card._mark.onclick = null; if (card.classList.contains('ask')) askDone(card._mark, card._req, card._who, answers); }
     if (dock.contains(card)) showDock();
     renderSide();
   }
 
   // 닫힌 질문 줄 — 고른 것을 줄 안에 '머리말 답 · …' 로 적고(넘치면 …), 누르면 그 아래에 같은 꼴의 읽기 전용 질문 카드 (ticket slcode-ask-card-compact, 사용자 2026-12-04)
-  function askDone(card, answers) {
-    const m = card._mark, qs = card._req.input?.questions ?? [], what = m.querySelector('.what');
-    if (answers?.some((a) => a.length)) { what.classList.add('ans'); what.replaceChildren(...[card._who, ...qs.flatMap((q, qi) => [qi ? ' · ' : '', h('b', {}, q.header || `질문 ${qi + 1}`), ` ${answers[qi]?.length ? answers[qi].join(', ') : '답하지 않음'}`])].filter(Boolean)); }
+  function askDone(m, req, who, answers) {
+    const qs = req.input?.questions ?? [], what = m.querySelector('.what');
+    if (answers?.some((a) => a.length)) { what.classList.add('ans'); what.replaceChildren(...[who, ...qs.flatMap((q, qi) => [qi ? ' · ' : '', h('b', {}, q.header || `질문 ${qi + 1}`), ` ${answers[qi]?.length ? answers[qi].join(', ') : '답하지 않음'}`])].filter(Boolean)); }
     m.classList.add('done'); m.append(icon('chevron'));
     let ro = null;
     m.onclick = () => {
-      if (!ro) { ro = h('div', { class: 'card ask' }); buildQuestion(ro, card._req, answers ?? []); m.after(ro); } else ro.hidden = !ro.hidden;
+      if (!ro) { ro = h('div', { class: 'card ask' }); buildQuestion(ro, req, answers ?? []); m.after(ro); } else ro.hidden = !ro.hidden;
       m.classList.toggle('open', !ro.hidden);
     };
   }
@@ -2691,9 +2746,11 @@ export function mountAgentFront(root, transport, opts = {}) {
       if ((k === 'text.delta' || k === 'thinking.delta') && last?.ev.kind === k && last.ev.parent === e.ev.parent) { evs[evs.length - 1] = { ...e, ev: { ...e.ev, text: last.ev.text + e.ev.text } }; continue; }
       evs.push(e);
     }
-    const open = new Set();
+    const open = new Set(), questions = new Set();
     for (const { seq, ev } of evs) {
-      if (ev.kind === 'turn.start' && !open.size) cuts.add(seq);
+      if (ev.kind === 'turn.start' && !open.size && !questions.size) cuts.add(seq);
+      else if (ev.kind === 'question.asked') questions.add(ev.requestId);
+      else if (ev.kind === 'question.answered') questions.delete(ev.requestId);
       else if (ev.kind === 'session.exit') open.clear(); // 서버 historyPage 와 같은 규칙
       else if (ev.kind === 'tool.start') open.add(ev.toolUseId);
       else if (ev.kind === 'tool.end') open.delete(ev.toolUseId);

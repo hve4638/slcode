@@ -98,8 +98,11 @@ export function visible(events: readonly LoggedEvent[]): LoggedEvent[] {
 export function historyPage(events: readonly LoggedEvent[], before: number, limit: number): { history: LoggedEvent[]; more: boolean } {
   const vis = visible(events);
   const cuts = new Set<number>(), open = new Set<string>();
+  const questions = new Set<string>(); // 세션이 다시 열려도 질문과 답이 같은 페이지에 있어야 한다
   for (const { seq, ev } of vis) {
-    if (ev.kind === 'turn.start' && !open.size) cuts.add(seq);
+    if (ev.kind === 'turn.start' && !open.size && !questions.size) cuts.add(seq);
+    else if (ev.kind === 'question.asked') questions.add(ev.requestId);
+    else if (ev.kind === 'question.answered') questions.delete(ev.requestId);
     else if (ev.kind === 'session.exit') open.clear(); // 벤더가 끝났다 — 그 전의 도구·작업은 끝 이벤트가 오지 않는다 (남으면 그 뒤로 못 자른다)
     else if (ev.kind === 'tool.start') open.add(ev.toolUseId);
     else if (ev.kind === 'tool.end') open.delete(ev.toolUseId);

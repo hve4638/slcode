@@ -319,3 +319,36 @@ test('웹: 키보드만으로 — 질문은 ↓ 로 Chat about this 에 가서 E
     s.restore();
   }
 });
+
+test('웹: Codex 비동기 질문은 입력창과 함께 남고 새로고침 후 답이 중복되지 않는다', { skip: !chrome && 'chrome 없음', timeout: 180000 }, async (t) => {
+  const b = await openChrome(chrome!).catch((e: Error) => e);
+  if (b instanceof Error) { t.skip(b.message); return; }
+  t.after(b.close);
+  const saved = process.env, dir = tmp('slcode-async-'), file = path.join(dir, 'calls');
+  process.env = { ...saved, SLCODE_CODEX_BIN: `${process.execPath} ${path.join(import.meta.dirname, 'fixtures/codex-questions.mjs')}`, QUESTION_LOG: file };
+  t.after(() => { process.env = saved; });
+  const { serveSession } = await import('../src/serve.ts');
+  const h = await serveSession({ dir, cwd: dir, vendor: 'codex', prompt: 'running', web: true });
+  t.after(() => h.close('test'));
+  const card = "document.querySelector('.card.async')";
+  await b.send('Page.navigate', { url: h.url });
+  await b.until(`${card} && document.querySelector('.composer textarea')?.offsetWidth`, '질문과 입력창');
+  assert.equal(await b.ev("document.querySelectorAll('.card.async').length"), 1);
+  assert.equal(await b.ev("document.querySelector('.dock .card') === null"), true);
+  await b.ev(`${card}.querySelector('label').click()`);
+  assert.equal(await b.ev(`${card}.querySelector('button').disabled`), true);
+  await b.ev(`${card}.querySelectorAll('input[type=text]')[1].focus()`);
+  await b.key('Escape');
+  await b.type('바다, 산');
+  assert.equal(await b.ev(`${card}.querySelector('button').disabled`), false);
+  await b.ev(`${card}.querySelector('button').click()`);
+  const answered = "document.querySelector('.mark.ask .res')?.textContent === '답변함'";
+  await b.until(answered, '제출');
+  await b.ev('window.beforeReload = true');
+  await b.send('Page.reload');
+  await b.until(`!window.beforeReload && ${answered}`, '기록에서 답변 복원');
+  assert.equal(await b.ev(`${card} === null`), true);
+  const calls = fs.readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(calls.map(m => m.method), ['turn/start', 'turn/steer']);
+  assert.match(calls[1].params.input[0].text, /여기.*바다, 산/s);
+});

@@ -233,6 +233,9 @@ export type CoreEventBody =
   | { kind: 'tool.start'; toolUseId: string; name: string; input: unknown; parent?: string }
   | { kind: 'tool.end'; toolUseId: string; ok: boolean; summary: string; parent?: string }
   | TaskEvent
+  /** 비동기 질문은 승인이나 턴의 수명과 무관하다. 같은 제목도 순서로 구분한다. */
+  | { kind: 'question.asked'; requestId: string; questions: { title: string; options: string[] | null }[] }
+  | { kind: 'question.answered'; requestId: string; answers: string[] }
   | ({ kind: 'approval.requested' } & ApprovalRequest)
   /** answers — 질문(AskUserQuestion)에서 사용자가 고른 것, 질문 순서대로 고른 선택지 label 과 직접 입력 글. 답변·채팅으로·취소 모두 그때까지 고른 것이고, 화면이 넘기지 않았으면 없다 (ticket slcode-ask-card-compact, 사용자 2026-12-04) */
   | { kind: 'approval.resolved'; requestId: string; decision: ResolvedDecision; answers?: string[][] }
@@ -328,7 +331,7 @@ export type Methods = {
   'server.info': { params: Record<string, never>; result: { session: string; cwd: string; host: string | null; port: number | null; url: string | null; version: string; build?: number; owner?: number | null; serves?: { host: string; port: number; url: string; version: string }[] } };
   /** 이 연결에 세션의 이벤트 스트림을 켠다. since 뒤의 로그를 history 로, 대기 승인을 pending 으로 */
   /** draft 는 웹 입력창 초안 (session.setDraft 로 맡긴 것, 없으면 '') — 다시 붙은 웹이 비어 있는 입력창을 채운다 */
-  /** limit 이 있으면 history 는 끝 한 페이지(되돌린 턴을 빼고 화면 항목 limit 개 안팎, 열린 도구·승인·작업이 없는 turn.start 에서 자른 것)이고 more·summary 가 붙는다 — since 는 보지 않는다.
+  /** limit 이 있으면 history 는 끝 한 페이지(되돌린 턴을 빼고 화면 항목 limit 개 안팎, 열린 도구·승인·작업·질문이 없는 turn.start 에서 자른 것)이고 more·summary 가 붙는다 — since 는 보지 않는다.
    *  옛 core 는 limit 을 모르고 전체를 보낸다 (summary 없음) (ticket slcode-history-paging, 2026-10-17).
    *  limit 응답의 prompts 는 되돌린 턴을 뺀 기록 전체의 요청 목록 — 웹 왼쪽 목록이 아직 받지 않은 옛 요청도 보인다 (ticket slcode-prompt-outline) */
   'session.attach': { params: { id: string; since?: number; limit?: number }; result: { info: SessionInfo; history: LoggedEvent[]; pending: ApprovalRequest[]; draft: string; queue: QueueItem[]; more?: boolean; summary?: HistorySummary; prompts?: OutlineItem[] } };
@@ -414,6 +417,8 @@ export type Methods = {
   'session.rewind': { params: { id: string; seq: number }; result: { ok: true } };
   /** 웹 입력창 history·Esc 두 번 되돌리기 창의 목록 (ticket slcode-input-history-arrows, slcode-rewind-esc-picker) */
   'session.prompts': { params: { id: string }; result: PromptTurn[] };
+  /** 비동기 질문에 순서대로 답한다. 이미 처리 중이거나 처리한 요청이면 ok: false */
+  'session.answer': { params: { id: string; requestId: string; answers: string[] }; result: { ok: boolean } };
   /** remember 는 벤더 제안 규칙을 세션 한정으로 기억 (영구 설정 파일에 쓰지 않는다). AskUserQuestion 은 updatedInput.answers */
   'session.approve': { params: { id: string; requestId: string; decision: ApprovalDecision; remember?: boolean; updatedInput?: Record<string, unknown>; message?: string; interrupt?: boolean; answers?: string[][] }; result: { ok: boolean } };
   /** 대기 승인 cancel 뒤 벤더 프로세스 종료 — 프로세스도 내려간다 (Ctrl-C 와 같다). 로그는 남는다 */
