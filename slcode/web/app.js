@@ -785,7 +785,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   const usage = { turns: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
   let costBase = 0, costLast = 0, costKnown = false; // SDK total_cost_usd 는 프로세스 누계 — --resume 뒤 0 부터 다시 시작하므로 줄어드는 경계에서 기준선에 합친다
   let status = null; // session.status — 브랜치·플랜 리밋·커밋하지 않은 변경. attach 와 turn.end, 요약 패널을 열 때 (폴링 없음)
-  // 요약 패널의 '소스' 중 웹 (ticket slcode-side-panel-polish) — 그린 기록의 WebSearch·WebFetch(벤더 중립 이름). toolUseId → { seq, search, text }.
+  // 요약 패널의 '소스' 중 웹 (ticket slcode-side-panel-polish) — 그린 기록의 WebSearch·WebFetch. toolUseId → { seq, url, text }.
   // ponytail: 화면이 받은 기록만 센다 — 아주 긴 세션의 아직 받지 않은 앞 페이지는 빠진다. 첨부는 서버가 기록 전체에서 주는 지난 요청 목록(outline)에서
   const webSrc = new Map();
   function tally(ev) { // 사용량 누계 — 옛 턴은 그리기 전에 미리 센다
@@ -1247,20 +1247,38 @@ export function mountAgentFront(root, transport, opts = {}) {
   const quoteBtns = (text) => [iconBtn('quote', '채팅에 인용', () => addQuote(text)), iconBtn('quoteDual', otherQuote(), () => opts.dual.quote(current, text))];
   // 도구 줄 (ticket slcode-tool-card-polish, 사용자 2026-11-25) — 도구 아이콘(실행 중 깜박)·화면 이름·인자 한 줄, 실패면 줄 오른쪽 끝에 빨간 'exit N'·'실패'. 다른 MCP 는 흐린 '서버 · ' 뒤에 도구.
   // 펼치면 아는 도구는 정돈된 입력(tools.js toolView), 오른쪽 위 단추로 JSON 원문(입력·결과 라벨)과 오간다. 모르는 도구는 JSON 그대로. input 이 없으면(task 카드) 입력 칸이 없다
-  function toolCard(name, arg, input, ic = toolIcon(name)) {
-    const t = toolName(name), view = input === undefined ? null : toolView(h, name, input);
-    const detail = h('div', { class: 'detail' });
-    if (input !== undefined) {
-      const raw = h('div', { class: 'raw' }, h('div', { class: 'lbl' }, '입력'), h('pre', {}, JSON.stringify(input, null, 2)));
-      if (view) {
-        const tg = h('button', { class: 'rawtg', title: 'JSON 원문', 'aria-label': 'JSON 원문', 'aria-pressed': 'false', onclick: () => tg.setAttribute('aria-pressed', detail.classList.toggle('showraw')) }, icon('raw'));
-        detail.append(tg, h('div', { class: 'tv' }, ...view.nodes), raw);
-      } else detail.append(raw);
-    }
-    const d = h('details', { class: `tool running${view?.quiet ? ' quiet' : ''}` }, h('summary', {}, h('span', { class: 'ic' }, icon(ic)),
-      h('span', { class: 'name' }, t.server ? h('span', { class: 'srv' }, `${t.server} · `) : null, t.name), h('span', { class: 'arg' }, arg)), detail);
+  function toolCard(name, arg = '', ic = toolIcon(name)) {
+    const t = toolName(name), detail = h('div', { class: 'detail' }), preview = h('span', { class: 'arg' }, arg);
+    const d = h('details', { class: 'tool running' }, h('summary', {}, h('span', { class: 'ic' }, icon(ic)),
+      h('span', { class: 'name' }, t.server ? h('span', { class: 'srv' }, `${t.server} · `) : null, t.name), preview), detail);
     d._detail = detail;
+    d._arg = preview;
     return d;
+  }
+  // 완료 때 입력이 바뀌어도 카드의 펼침 상태와 훅·하위 도구는 그대로 둔다.
+  function toolInput(d, name, input) {
+    const detail = d._detail, arg = toolArg(name, input);
+    if (d._tool) detail.querySelectorAll(':scope > :is(.rawtg, .tv, .raw)').forEach((n) => n.remove());
+    d._tool = { name, input };
+    d._arg.textContent = arg;
+    if (input === undefined || (name === 'WebSearch' && !arg)) return;
+    const view = toolView(h, name, input);
+    d.classList.toggle('quiet', !!view?.quiet);
+    const raw = h('div', { class: 'raw' }, h('div', { class: 'lbl' }, '입력'), h('pre', {}, JSON.stringify(input, null, 2)));
+    if (view) {
+      const tg = h('button', { class: 'rawtg', title: 'JSON 원문', 'aria-label': 'JSON 원문', 'aria-pressed': String(detail.classList.contains('showraw')), onclick: () => tg.setAttribute('aria-pressed', detail.classList.toggle('showraw')) }, icon('raw'));
+      detail.prepend(tg, h('div', { class: 'tv' }, ...view.nodes), raw);
+    } else detail.prepend(raw);
+  }
+  function webSource(id, d) {
+    const { name, input } = d._tool;
+    if (name !== 'WebSearch' && name !== 'WebFetch') return;
+    const text = name === 'WebFetch' ? input?.url : d._arg.textContent;
+    if (!text) return;
+    webSrc.set(id, { seq: Number(d.dataset.seq), url: input.url, text });
+    if (replaying) return;
+    if (el.classList.contains('side-open')) renderSide();
+    if (srcDlg.open) openSources();
   }
   function editName() {
     if (!current) return;
@@ -1817,12 +1835,10 @@ export function mountAgentFront(root, transport, opts = {}) {
         const sc = scopeOf(ev.parent);
         if (!ev.parent) setBusy(ev.name === 'Agent' ? '에이전트 실행 중' : `${toolLabel(ev.name)} 실행 중`);
         endText(sc);
-        const d = push(toolCard(ev.name, toolArg(ev.name, ev.input), ev.input), sc);
-        d._tool = { name: ev.name, input: ev.input }; // task 행이 띄운 도구로 갈래를 정한다 (taskRow)
-        if (ev.name === 'WebSearch' || ev.name === 'WebFetch') {
-          webSrc.set(ev.toolUseId, { seq: e.seq, search: ev.name === 'WebSearch', text: String((ev.name === 'WebSearch' ? ev.input?.query : ev.input?.url) ?? '') });
-          if (!replaying && el.classList.contains('side-open')) renderSide();
-        }
+        const d = toolCard(ev.name);
+        toolInput(d, ev.name, ev.input);
+        push(d, sc);
+        webSource(ev.toolUseId, d);
         tools.set(ev.toolUseId, d);
         if (!ev.parent && isToolCall(d)) toolStart(d, e.at);
         if (ev.parent) toolParent.set(ev.toolUseId, ev.parent);
@@ -1832,7 +1848,7 @@ export function mountAgentFront(root, transport, opts = {}) {
         // 서브에이전트 작업 — 띄운 Agent 도구 카드 안에 상태 줄 + 중첩 피드. 도구 카드가 없으면(백그라운드 등) 독립 카드
         let d = ev.toolUseId && tools.get(ev.toolUseId);
         if (!d) {
-          d = push(toolCard(ev.agentType ?? 'task', ev.description, undefined, 'bot'));
+          d = push(toolCard(ev.agentType ?? 'task', ev.description, 'bot'));
           if (ev.toolUseId) tools.set(ev.toolUseId, d);
         }
         if (ev.toolUseId) scopeOf(ev.toolUseId); else if (!d._task) { d._task = h('div', { class: 'tstat' }); d._detail.append(d._task); }
@@ -1853,7 +1869,13 @@ export function mountAgentFront(root, transport, opts = {}) {
       case 'tool.end': {
         const d = tools.get(ev.toolUseId);
         if (!ev.parent) setBusy('작업 중');
-        if (d) { d.classList.remove('running'); d.classList.add(ev.ok ? 'ok' : 'err'); if (!ev.ok) d.querySelector(':scope > summary > .arg').after(h('span', { class: 'fail' }, failLabel(ev.summary)));
+        if (d) {
+          if (ev.input !== undefined && d._tool) {
+            toolInput(d, d._tool.name, ev.input);
+            webSource(ev.toolUseId, d);
+          }
+          d.classList.remove('running'); d.classList.add(ev.ok ? 'ok' : 'err');
+          if (!ev.ok) d._arg.after(h('span', { class: 'fail' }, failLabel(ev.summary)));
           const run = d.parentElement?.closest('.tool.run'); if (run) paintRun(run);
           // Antigravity 는 MCP 도구의 결과를 보내지 않는다 — 결과가 빈 성공은 결과 칸을 그리지 않는다 (ticket slcode-antigravity-vendor, 사용자 2026-11-29 B안)
           if (ev.summary || !ev.ok || (info?.vendor ?? ready?.vendor) !== 'antigravity') d._detail.append(h('div', { class: 'res' }, h('div', { class: `lbl${ev.ok ? '' : ' err'}` }, ev.ok ? '결과' : '오류'), h('pre', {}, ev.summary || '—')));
@@ -2662,7 +2684,7 @@ export function mountAgentFront(root, transport, opts = {}) {
     const sideChat = info?.parent?.kind === 'pair' ? null : sec('사이드 채팅', null,
       h('button', { class: `row go${pair ? '' : ' dim'}`, onclick: () => { closePeek(); openSide(); } }, icon('chat'), h('span', { class: 'v' }, pair ? famName(pair) : '사이드챗 열기')));
     // 소스 — 이 대화에 보낸 첨부(새것부터 셋)와 웹 검색·페이지 읽기 수. + 는 입력창의 파일 첨부, '모두 보기' 는 전체 목록 창
-    const files = sourceFiles(), webs = [...webSrc.values()], nSearch = webs.filter((w) => w.search).length;
+    const files = sourceFiles(), webs = [...webSrc.values()], nSearch = webs.filter((w) => !w.url).length;
     const sources = sec('소스', iconBtn('plus', '파일 첨부', () => { closePeek(); filePick.click(); }),
       ...files.slice(-3).reverse().map((f) => h('button', { class: 'row go', title: f.name, onclick: () => { closePeek(); void goPrompt(f.seq); } }, icon('file'), h('span', { class: 'v' }, f.name))),
       webs.length ? h('button', { class: 'row go', onclick: openSources }, icon('globe'), h('span', { class: 'v' }, [nSearch ? `웹 검색 ${nSearch}` : null, webs.length - nSearch ? `웹 페이지 ${webs.length - nSearch}` : null].filter(Boolean).join(' · '))) : null,
@@ -2705,17 +2727,17 @@ export function mountAgentFront(root, transport, opts = {}) {
   srcDlg.addEventListener('click', (e) => { if (e.target === srcDlg) srcDlg.close(); });
   el.append(srcDlg);
   function openSources() {
-    const files = sourceFiles(), webs = [...webSrc.entries()];
+    const files = sourceFiles(), webs = [...webSrc.entries()].sort((a, b) => a[1].seq - b[1].seq);
     const toCard = (id) => { const d = tools.get(id); if (d?.isConnected) { srcDlg.close(); closePeek(); d.scrollIntoView({ block: 'center' }); } };
     srcDlg.replaceChildren(h('div', { class: 'hd' }, h('h3', {}, '소스'), iconBtn('x', '닫기', () => srcDlg.close())),
       h('div', { class: 'list' },
         files.length ? h('h4', {}, `첨부 ${files.length}`) : null,
         ...files.map((f) => h('button', { class: 'it', title: f.name, onclick: () => { srcDlg.close(); closePeek(); void goPrompt(f.seq); } }, icon('file'), h('span', { class: 'n' }, f.name))),
         webs.length ? h('h4', {}, `웹 ${webs.length}`) : null,
-        ...webs.map(([id, w]) => (w.search || !/^https?:/.test(w.text)
-          ? h('button', { class: 'it', title: w.text, onclick: () => toCard(id) }, icon(w.search ? 'search' : 'globe'), h('span', { class: 'n' }, w.text || '—'))
-          : linkItem({ href: w.text, label: '' })))));
-    srcDlg.showModal();
+        ...webs.map(([id, w]) => (/^https?:/.test(w.url)
+          ? linkItem({ href: w.url, label: w.text === w.url ? '' : w.text })
+          : h('button', { class: 'it', title: w.text, onclick: () => toCard(id) }, icon(w.url ? 'globe' : 'search'), h('span', { class: 'n' }, w.text))))));
+    if (!srcDlg.open) srcDlg.showModal();
   }
 
   // ---- 이력: 마지막 몇 턴만 먼저 그리고, 위로 올리면 앞 턴을 붙인다 (사용자 2026-10-04, 이력 2759건에 1.2s)

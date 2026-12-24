@@ -90,7 +90,16 @@ export function toolOf(item: any): { name: string; input: unknown } | null {
     case 'fileChange': return { name: 'Edit', input: { changes: (item.changes ?? []).map((c: any) => ({ path: c.path, kind: c.kind })) } };
     case 'mcpToolCall': return { name: `mcp:${item.server}/${item.tool}`, input: item.arguments ?? {} };
     case 'dynamicToolCall': return { name: item.tool, input: item.arguments ?? {} };
-    case 'webSearch': return { name: 'WebSearch', input: { query: item.query ?? item.action?.query ?? '' } };
+    case 'webSearch': {
+      // 복수 검색의 item.query는 첫 검색어에서 잘린다. 페이지 작업의 실제 입력도 action에 있다.
+      const a = item.action;
+      const queries = a?.type === 'search' && a.queries?.filter((q: string) => q.trim());
+      if (queries?.length) return { name: 'WebSearch', input: { queries } };
+      if (a?.type === 'openPage' && a.url) return { name: 'WebSearch', input: { url: a.url } };
+      if (a?.type === 'findInPage' && a.url) return { name: 'WebSearch', input: { url: a.url, pattern: a.pattern } };
+      const query = a?.query?.trim() || item.query?.trim();
+      return { name: 'WebSearch', input: query ? { query } : null };
+    }
     case 'imageView': return { name: 'Read', input: { path: item.path } };
     default: return null;
   }
@@ -352,8 +361,11 @@ export class CodexSession extends AgentSession {
       }
       case 'item/completed': {
         const it = p.item; const t = toolOf(it);
-        if (t) { const res = toolResult(it); this.emit({ kind: 'tool.end', toolUseId: it.id, ok: res.ok, summary: res.summary }, r); }
-        else if (it?.type === 'agentMessage' && it.text && !this.streamed.has(it.id)) this.emit({ kind: 'text.delta', text: it.text }, r); // 델타 없이 완성본만 온 경우
+        if (t) {
+          // Codex 웹 작업은 시작할 때 action이 other이고 완료할 때 실제 입력이 온다.
+          const input = it.type === 'webSearch' && t.input ? { input: t.input } : {};
+          this.emit({ kind: 'tool.end', toolUseId: it.id, ...toolResult(it), ...input }, r);
+        } else if (it?.type === 'agentMessage' && it.text && !this.streamed.has(it.id)) this.emit({ kind: 'text.delta', text: it.text }, r); // 델타 없이 완성본만 온 경우
         else if (it?.type === 'contextCompaction') { this.emit({ kind: 'context.compacted', trigger: this.compacting ? 'manual' : 'auto', preTokens: null }, r); this.compacting = false; }
         else if (it?.type === 'collabAgentToolCall') this.emit(collabTask(it, 'ended'), r);
         return;

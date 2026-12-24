@@ -99,6 +99,31 @@ test('codex: initialize→thread/start→turn/start, 델타·도구·승인(acce
   await h2.close('test'); 
 });
 
+test('codex: 웹 작업의 완료 입력은 실시간 이벤트와 저장 기록에서 같고 빈 입력은 생략한다', async (t) => {
+  process.env.SLCODE_GRACE_SECS = '1';
+  process.env.SLCODE_CODEX_BIN = `${process.execPath} ${FAKE}`;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'slcode-codex-'));
+  const h = await serveSession({ dir, cwd: dir, vendor: 'codex', web: false });
+  t.after(() => h.close('test'));
+  const c = await connectSession(h.sock), id = h.session.id;
+  t.after(() => c.close());
+  await c.request('session.attach', { id });
+  const ends: any[] = [];
+  const finished = new Promise<void>((resolve) => c.onEvent((m) => {
+    if (m.event !== 'session.event') return;
+    const ev = (m.params as any).ev;
+    if (ev.kind === 'tool.end') ends.push(ev);
+    if (ev.kind === 'turn.end') resolve();
+  }));
+  await c.request('session.send', { id, text: 'web-search' });
+  await Promise.race([finished, deadline(60000, 'web-search timeout')]);
+  assert.equal(ends.length, 7);
+  assert.ok(!('input' in ends.find((e) => e.toolUseId === 'web-0')));
+  assert.deepEqual(ends.find((e) => e.toolUseId === 'web-2').input, { queries: ['서울 날씨', '부산 날씨'] });
+  const recorded = EventLog.open(corePaths(dir).sessionsDir, id)!.all.map((e) => e.ev);
+  assert.deepEqual(recorded.filter((e) => e.kind === 'tool.end'), ends);
+});
+
 test('codex: 인증 실패 턴 — 재시도 알림은 오류 줄로 남기지 않고, 마지막 오류는 turn.end(ok false, errorKind auth) 하나로 (ticket slcode-auth-error-shown-as-answer)', async () => {
   process.env.SLCODE_GRACE_SECS = '1';
   process.env.SLCODE_CODEX_BIN = `${process.execPath} ${FAKE}`;

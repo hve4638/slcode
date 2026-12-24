@@ -103,6 +103,27 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
         notify('turn/completed', { threadId: thread.id, turn: { id: 't-1', status: 'completed', error: null, durationMs: 1, items: [] } });
         return;
       }
+      if (text === 'web-search') { // codex-cli 0.177.3 — 웹 작업은 완료 때 검색어·주소가 온다. 시작과 다른 순서로 끝낸다
+        const items = [
+          { query: '', action: { type: 'other' } }, // 완료에 입력이 없어도 시작 검색어를 유지한다
+          { query: '한강 수위', action: { type: 'search', query: '한강 수위', queries: null } },
+          { query: '서울 날씨…', action: { type: 'search', query: '서울 날씨', queries: ['서울 날씨', '부산 날씨'] } },
+          { query: 'open', action: { type: 'openPage', url: 'https://example.org/weather' } },
+          { query: 'find', action: { type: 'findInPage', url: 'https://example.org/forecast', pattern: '강수량' } },
+          { query: '', action: { type: 'search', query: '일출 시간', queries: [] } },
+          { query: '내일 미세먼지', action: { type: 'search', query: null, queries: null } },
+        ].map((it, i) => ({ type: 'webSearch', id: `web-${i}`, ...it }));
+        const send = (method, item) => notify(method, { threadId: thread.id, turnId: 't-1', item });
+        const initial = ['처음부터 있는 검색어', '한강'];
+        for (const [i, item] of items.entries()) send('item/started', { ...item, query: initial[i] ?? '', action: { type: 'other' } });
+        const finish = () => {
+          if (process.env.FAKE_CODEX_WEB_WAIT && !fs.existsSync(process.env.FAKE_CODEX_WEB_WAIT)) return setTimeout(finish, 30);
+          for (const item of items.reverse()) send('item/completed', item);
+          notify('turn/completed', { threadId: thread.id, turn: { id: 't-1', status: 'completed', error: null, items: [] } });
+        };
+        finish();
+        return;
+      }
       if (text === 'tools') { // 도구 줄 (toolCard.test.ts) — 명령 성공·실패, 파일 변경, 다른 MCP 도구를 승인 없이 차례로
         const items = [
           { type: 'commandExecution', id: 'cx-ok', command: 'echo hi', cwd: thread.cwd, status: 'completed', exitCode: 0, aggregatedOutput: 'hi' },

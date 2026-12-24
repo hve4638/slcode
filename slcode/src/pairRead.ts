@@ -70,6 +70,12 @@ function renderTurn(t: Turn, after: number, detail: boolean, self: string, side:
     if (!l) { const name = toolName.get(id) ?? '?'; l = { text: `  ${toolLabel(name)}`, kind: 'other' }; toolLine.set(id, l); lines.push(l); }
     return l;
   };
+  const showInput = (id: string, name: string, input: unknown) => {
+    const sub = subTools.has(id), arg = firstLine(toolArg(name, input));
+    const l = lineFor(id);
+    l.text = `${sub ? '    ↳ ' : '  '}${toolLabel(name)}${arg ? ` ${arg}` : ''}`;
+    if (detail && !isReadPair(name)) l.text += `\n${sub ? '      ' : '    '}input: ${JSON.stringify(input)}`;
+  };
   const delta = (kind: 'text' | 'thinking', text: string) => {
     const last = lines[lines.length - 1];
     if (last?.kind === kind) last.text += text;
@@ -86,15 +92,10 @@ function renderTurn(t: Turn, after: number, detail: boolean, self: string, side:
       case 'turn.start': lines.push({ text: startLine(ev, self), kind: 'other' }); break;
       case 'text.delta': if (!parent) delta('text', ev.text); break;
       case 'thinking.delta': if (detail && !parent) delta('thinking', ev.text); break;
-      case 'tool.start': {
-        const arg = firstLine(toolArg(ev.name, ev.input));
-        const l: Line = { text: `${parent ? '    ↳ ' : '  '}${toolLabel(ev.name)}${arg ? ` ${arg}` : ''}`, kind: 'other' };
-        if (detail && !isReadPair(ev.name)) l.text += `\n${parent ? '      ' : '    '}input: ${JSON.stringify(ev.input)}`;
-        toolLine.set(ev.toolUseId, l); lines.push(l);
-        break;
-      }
+      case 'tool.start': showInput(ev.toolUseId, ev.name, ev.input); break;
       case 'tool.end': {
         const name = toolName.get(ev.toolUseId) ?? '';
+        if (ev.input !== undefined && name) showInput(ev.toolUseId, name, ev.input);
         if (!ev.ok) { const l = lineFor(ev.toolUseId); const rest = ev.summary.replace(/^Exit code \d+\s*\n?/, ''); l.text = withTail(l.text, ` ✗ ${failLabel(ev.summary)}${firstLine(rest) ? ` · ${firstLine(rest)}` : ''}`); }
         else if (detail && !isReadPair(name) && !name.endsWith('AskUserQuestion') && ev.summary.trim()) {
           const pad = subTools.has(ev.toolUseId) ? '      ' : '    ';

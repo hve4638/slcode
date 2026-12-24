@@ -231,7 +231,8 @@ export type CoreEventBody =
   | { kind: 'text.delta'; text: string; parent?: string }
   | { kind: 'thinking.delta'; text: string; parent?: string }
   | { kind: 'tool.start'; toolUseId: string; name: string; input: unknown; parent?: string }
-  | { kind: 'tool.end'; toolUseId: string; ok: boolean; summary: string; parent?: string }
+  /** input은 완료 때 확정된 입력이다. 생략하면 같은 toolUseId의 시작 입력을 유지한다. */
+  | { kind: 'tool.end'; toolUseId: string; ok: boolean; summary: string; input?: unknown; parent?: string }
   | TaskEvent
   /** 비동기 질문은 승인이나 턴의 수명과 무관하다. 같은 제목도 순서로 구분한다. */
   | { kind: 'question.asked'; requestId: string; questions: { title: string; options: string[] | null }[] }

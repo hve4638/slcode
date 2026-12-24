@@ -8,6 +8,7 @@ import path from 'node:path';
 import { EventLog } from '../src/eventLog.ts';
 import { claudeEvents, codexEvents, pullHistory } from '../src/history.ts';
 import type { CoreEvent } from '../src/protocol.ts';
+import { toolArg } from '../web/tools.js';
 
 const FIX = path.join(import.meta.dirname, 'fixtures');
 const CID = 'eca2ea0c-cd14-4216-b88c-558435351e88';
@@ -78,6 +79,19 @@ test('claudeEvents: SDK 가 주는 꼴 — compact 요약·로컬 명령·슬래
   assert.equal(out[13].durationMs, 3000);
   assert.deepEqual(out[15].uuid, 'a4', '작업 알림 턴은 말풍선 없이 응답만');
   assert.deepEqual([out[17].ok, out[17].error, out[17].errorKind], [false, 'Not logged in · Please run /login', 'auth'], '인증 실패 문구는 답변이 아니라 실패 (ticket slcode-auth-error-shown-as-answer)');
+});
+
+test('codexEvents: 가져온 웹 작업은 완료된 action의 전체 검색어·주소·찾을 문자열을 처음부터 표시한다', () => {
+  const items = [
+    { type: 'webSearch', id: 'a', query: '서울…', action: { type: 'search', query: '서울', queries: ['서울', '부산'] } },
+    { type: 'webSearch', id: 'b', query: '', action: { type: 'openPage', url: 'https://example.org' } },
+    { type: 'webSearch', id: 'c', query: '', action: { type: 'findInPage', url: 'https://example.org', pattern: '날씨' } },
+    { type: 'webSearch', id: 'd', query: '', action: { type: 'search', query: '강수량', queries: [] } },
+    { type: 'webSearch', id: 'e', query: '일몰', action: null },
+  ];
+  const events = codexEvents([{ id: 'turn', status: 'completed', items }]);
+  assert.deepEqual(events.flatMap(({ ev }) => ev.kind === 'tool.start' ? [toolArg(ev.name, ev.input)] : []),
+    ['서울 · 부산', 'https://example.org', '날씨 · https://example.org', '강수량', '일몰']);
 });
 
 test('codexEvents: 실제 기록 — 턴마다 turn.start·도구 짝·turn.end(uuid 는 turn id), 진행 중 턴은 미룬다', () => {

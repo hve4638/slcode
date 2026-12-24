@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { failLabel, lineDiff, toolIcon, toolLabel, toolName, toolView } from '../web/tools.js';
+import { failLabel, lineDiff, toolArg, toolIcon, toolLabel, toolName, toolView } from '../web/tools.js';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const tmp = (p: string) => fs.mkdtempSync(path.join(os.tmpdir(), p));
@@ -36,6 +36,16 @@ test('도구 이름 — slcode MCP 는 앞머리 없이, 다른 MCP 는 서버�
 test('줄 diff — 같은 줄은 그대로, 지운 줄이 더한 줄보다 먼저', () => {
   assert.deepEqual(lineDiff('a\nb\nc', 'a\nB\nc\nd'), [[' ', 'a'], ['-', 'b'], ['+', 'B'], [' ', 'c'], ['+', 'd']]);
   assert.deepEqual(lineDiff('', 'x'), [['-', ''], ['+', 'x']]);
+});
+
+test('WebSearch는 빈 미리보기를 숨기고 Claude의 검색어와 허용 도메인을 그대로 보인다', () => {
+  assert.equal(toolArg('WebSearch', { query: '' }), '');
+  assert.equal(toolArg('WebSearch', { queries: ['서울', '부산'] }), '서울 · 부산');
+  assert.equal(toolArg('WebSearch', { url: 'https://example.org', pattern: '강수량' }), '강수량 · https://example.org');
+  const input = { mode: 'auto', query: '한강 수위', allowed_domains: ['example.org'] };
+  assert.equal(toolArg('WebSearch', input), '한강 수위');
+  const h = (_tag: string, _a: object, ...children: string[]) => children.join(' ');
+  assert.deepEqual(toolView(h, 'WebSearch', input)?.nodes, ['한강 수위', '허용 도메인 example.org']);
 });
 
 test('펼친 모양 — 아는 도구만, 입력이 예상과 다르거나 다른 MCP 면 null(JSON 원문)', () => {
@@ -301,4 +311,63 @@ test('웹: Codex 명령·파일 변경·MCP 줄도 같은 아이콘·이름·펼
     for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
     Object.assign(process.env, saved);
   }
+});
+
+test('웹: Codex 웹 검색 일곱 건이 역순으로 끝나도 카드·묶음·열어 둔 소스에 입력이 남고 기록을 다시 열어도 같다', { skip: !chrome && 'chrome 없음', timeout: 120000 }, async (t) => {
+  const b = await openChrome(chrome!).catch((e: Error) => e);
+  if (b instanceof Error) { t.skip(b.message); return; }
+  t.after(() => b.close());
+  const dir = tmp('slcode-web-'), cwd = tmp('slcode-work-'), gate = path.join(cwd, 'finish');
+  const { serveSession } = await import('../src/serve.ts');
+  const { connectSession } = await import('../src/client.ts');
+  const { writeSettings } = await import('../src/settings.ts');
+  writeSettings(dir, 'web', { hideTools: true });
+  const env = { SLCODE_CODEX_BIN: `${process.execPath} ${path.resolve(import.meta.dirname, 'fixtures', 'fake-codex.mjs')}`, FAKE_CODEX_WEB_WAIT: gate };
+  const saved = { ...process.env };
+  Object.assign(process.env, env, { SLCODE_GRACE_SECS: '1', HOME: tmp('slcode-home-') });
+  t.after(() => { for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k]; Object.assign(process.env, saved); });
+  let h = await serveSession({ dir, cwd, vendor: 'codex' });
+  t.after(() => h.close('test'));
+  const id = h.session.id, c = await connectSession(h.sock);
+  t.after(() => c.close());
+  await c.request('session.attach', { id });
+  const open = async () => {
+    await b.send('Page.navigate', { url: h.url });
+    await b.until(`document.querySelector('.pill')?.textContent === '대기'`, '화면');
+    await b.ev(`document.querySelector('.side-tg[aria-expanded=false]')?.click()`);
+  };
+  const cards = `[...document.querySelectorAll('.feed .tool.run .inner > .tool')]`;
+  const args = `${cards}.map(d => d.querySelector('summary .arg').textContent)`;
+  const sources = `[...document.querySelectorAll('.srcdlg[open] .n')].map(n => n.textContent)`;
+  const showSources = `[...document.querySelectorAll('.side .row')].find(r => r.textContent.includes('웹 검색')).click()`;
+  await open();
+  await c.request('session.send', { id, text: 'web-search' });
+  await b.until(`${cards}.length === 7`, '도구 시작');
+  assert.deepEqual(await b.ev(args), ['처음부터 있는 검색어', '한강', '', '', '', '', '']);
+  assert.equal(await b.ev(`${cards}[2].querySelector('.raw')`), null, '입력이 비었을 때는 원문에도 빈 검색어를 표시하지 않는다');
+  await b.ev(`document.querySelector('.tool.run').open = true; ${cards}[2].open = true; ${showSources}`);
+  assert.deepEqual(await b.ev(sources), ['처음부터 있는 검색어', '한강']);
+  fs.writeFileSync(gate, '');
+  await b.until(`${cards}.every(d => d.classList.contains('ok'))`, '도구 완료');
+  assert.equal(await b.ev(`${cards}[2].open`), true);
+  assert.equal(await b.ev(`${cards}[0].querySelector('.tv').textContent`), '처음부터 있는 검색어', '완료에 입력이 없으면 시작 입력을 유지한다');
+  const expected = ['처음부터 있는 검색어', '한강 수위', '서울 날씨 · 부산 날씨', 'https://example.org/weather', '강수량 · https://example.org/forecast', '일출 시간', '내일 미세먼지'];
+  const check = async () => {
+    assert.deepEqual(await b.ev(args), expected);
+    assert.equal(await b.ev(`document.querySelector('.tool.run > summary .name').textContent`), 'Tools (7)');
+    assert.equal(await b.ev(`document.querySelector('.tool.run > summary .arg').textContent`), 'WebSearch  내일 미세먼지');
+    assert.match(await b.ev(`${cards}[2].querySelector('.tv').textContent`), /부산 날씨/);
+    assert.match(await b.ev(`${cards}[4].querySelector('.raw pre').textContent`), /강수량/);
+    assert.match(await b.ev(`document.querySelector('.side').textContent`), /웹 검색 5 · 웹 페이지 2/);
+    assert.deepEqual(await b.ev(sources), expected.map((s) => s.replace(/^https?:\/\//, '')));
+    assert.deepEqual(await b.ev(`[...document.querySelectorAll('.srcdlg a')].map(a => a.href)`), ['https://example.org/weather', 'https://example.org/forecast']);
+  };
+  await check();
+  await b.send('Page.navigate', { url: 'about:blank' });
+  c.close();
+  await h.close('test');
+  h = await serveSession({ dir, cwd, resume: id });
+  await open();
+  await b.ev(showSources);
+  await check();
 });

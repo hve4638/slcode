@@ -31,6 +31,10 @@ export const failLabel = (summary) => { const m = /^Exit code (\d+)/.exec(summar
 const ARG_KEYS = ['command', 'file_path', 'notebook_path', 'pattern', 'path', 'query', 'url', 'description'];
 export function toolArg(name, input) {
   if (!input || typeof input !== 'object') return '';
+  if (name === 'WebSearch') {
+    if (input.url) return [input.pattern, input.url].filter(Boolean).join(' · ');
+    return input.queries?.join?.(' · ') || str(input.query) || '';
+  }
   for (const k of ARG_KEYS) if (input[k] && typeof input[k] === 'string') return input[k];
   if (Array.isArray(input.questions)) return input.questions.map((q) => q?.question).filter(Boolean).join(' · ');
   if (Array.isArray(input.changes)) return input.changes.map((c) => c?.path).filter(Boolean).join(' · '); // Codex 파일 변경(codex.ts toolOf)
@@ -111,6 +115,8 @@ export function toolView(h, name, input) {
       if (!str(i.url)) return null;
       return { nodes: [path(i.url), note(i.prompt)] };
     case 'WebSearch':
+      if (str(i.url)) return { nodes: [path(i.url), kv([['찾기', i.pattern]])] };
+      if (Array.isArray(i.queries) && i.queries.length) return { nodes: i.queries.map(cmd) };
       if (!str(i.query)) return null;
       return { nodes: [cmd(i.query), kv([['허용 도메인', i.allowed_domains?.join?.(', ')], ['제외 도메인', i.blocked_domains?.join?.(', ')]])] };
     case 'TodoWrite':

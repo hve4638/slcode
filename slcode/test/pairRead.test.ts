@@ -21,6 +21,17 @@ const tool = (id: string, name: string, input: unknown, parent?: string) => ev({
 const done = (id: string, ok: boolean, summary: string, parent?: string) => ev({ kind: 'tool.end', toolUseId: id, ok, summary, ...(parent ? { parent } : {}) });
 const turn = (text: string, answer: string) => [start(text), say(answer), end()];
 
+test('웹 검색의 완료 입력은 같은 도구 줄에 표시하고 시작을 이미 읽은 짝에게도 전달한다', () => {
+  const events = [start('날씨'), tool('w', 'WebSearch', null)];
+  const reader = new PairReader('pppp0001');
+  reader.read(MAIN, events);
+  events.push(ev({ kind: 'tool.end', toolUseId: 'w', ok: true, summary: 'completed', input: { query: '서울 날씨' } }), end());
+  assert.match(reader.read(MAIN, events).text, /WebSearch 서울 날씨/);
+  const detail = reader.read(MAIN, events, { detail: true }).text;
+  assert.equal(detail.match(/WebSearch/g)?.length, 1);
+  assert.match(detail, /WebSearch 서울 날씨\n    input: {"query":"서울 날씨"}/);
+});
+
 test('정리본: 사용자 말·글은 그대로, 도구는 한 줄, 실패는 ✗, 질문은 고른 답, 생각·서브에이전트 안·성공 결과는 뺀다', () => {
   seq = 0;
   const events = [
