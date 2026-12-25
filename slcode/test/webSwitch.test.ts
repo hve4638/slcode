@@ -81,6 +81,47 @@ async function openChrome(bin: string) {
   }
 }
 
+test('컨텍스트 편집은 저장 전까지 취소할 수 있고 범위를 누르면 바로 저장한다', { skip: !chrome && 'chrome 없음' }, async t => {
+  const b = await openChrome(chrome!).catch((e: Error) => e);
+  if (b instanceof Error) { t.skip(b.message); return; }
+  t.after(() => b.close());
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'slcode-context-ui-'));
+  const model = 'fake-model';
+  fs.writeFileSync(path.join(dir, 'models_cache.json'), JSON.stringify({ models: [{ slug: model, context_window: 272000, max_context_window: 872000 }] }));
+  const saved = process.env;
+  process.env = { ...saved, CODEX_HOME: dir, SLCODE_CODEX_BIN: `${process.execPath} ${path.join(import.meta.dirname, 'fixtures', 'fake-codex.mjs')}` };
+  t.after(() => { process.env = saved; });
+  const h = await serveSession({ dir, cwd: dir, vendor: 'codex', model, inspect: false });
+  t.after(() => h.close('test'));
+  const c = await connectSession(h.sock);
+  t.after(() => c.close());
+  const view = async () => (await c.request('session.models', { id: h.session.id })).contextWindow;
+  await b.send('Page.navigate', { url: h.url });
+  await b.until("document.querySelector('button.model')?.offsetWidth", '모델 선택기');
+  await b.ev("document.querySelector('button.model').click()");
+  await b.until("document.querySelector('.ctx-gauge')?.offsetWidth", '게이지');
+  await b.ev("document.querySelector('.ctx-gauge').click()");
+  const edit = (n: number) => b.ev(`{ const s = document.querySelector('.ctx-edit input'); s.value = ${n}; s.dispatchEvent(new Event('input')); s.dispatchEvent(new Event('change')); }`);
+  const q = (selector: string) => `document.querySelector('.ctx-edit ${selector}')`;
+  await edit(700000);
+  assert.deepEqual((await view())?.scopes, {});
+  await b.ev(`${q('.ctx-revert')}.click()`);
+  assert.equal(await b.ev(`${q('strong')}.textContent`), '450k');
+  await edit(650000);
+  const y = `${q('input')}.getBoundingClientRect().y`;
+  const before = await b.ev(y);
+  await b.ev(`${q('.ctx-scope-toggle')}.click()`);
+  await b.until(`${q('.ctx-scopes:popover-open')}?.getBoundingClientRect().x > 0`, '저장 범위 메뉴');
+  assert.equal(await b.ev(y), before);
+  await b.ev(`${q('.ctx-scopes button:nth-child(2) span')}.click()`);
+  await b.until(`${q('[role=status]')}.textContent.includes('GPT 계열만 650k')`, '계열에 저장');
+  assert.deepEqual((await view())?.scopes, { family: 722223 });
+  await edit(700000);
+  await b.ev(`${q('.ctx-save button')}.click()`);
+  await b.until(`${q('[role=status]')}.textContent.includes('이 모델만 700k')`, '현재 모델에 저장');
+  assert.deepEqual((await view())?.scopes, { family: 722223, model: 777778 });
+});
+
 test('웹 세션 전환: 페이지를 새로 읽지 않고 바뀌고, 숨은 화면은 키 입력·포커스·활동 신호에 끼어들지 않는다', { skip: !chrome && 'chrome 없음' }, async (t) => {
   // 세션보다 먼저 띄운다 — 못 뜨면 열어 둔 core·연결 없이 건너뛴다 (CI 에서 열린 연결이 남아 파일이 끝나지 않았다)
   const b = await openChrome(chrome!).catch((e: Error) => e);

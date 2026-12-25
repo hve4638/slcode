@@ -1,3 +1,4 @@
+import { codexWindows, windowTokens, selectedWindow, WindowSettings } from './contextWindow'
 import { missingSession } from './handoff'
 import { ApprovalRequest, Attachment, CoreError, ERR, LimitWindow } from './protocol'
 import { AgentSession } from './base'
@@ -29,7 +30,7 @@ export fn estimateCostUsd(model, u) -> Float? {
   role: 공식 가격표(USD / 1M 토큰: 입력·캐시 입력·출력, 캐시 쓰기는 입력의 1.25배)로 토큰 수의 비용 추정. inputTokens 는 캐시 읽기·쓰기 포함. 272K 할증은 셈하지 않는다. 표에 없는 모델은 null (사용자 2026-10-09)
 }
 export class CodexSession {
-  role: AgentSession 구현 — 자식 프로세스 수명 = 세션 수명(inspect 토글의 reopen 만 같은 thread 로 갈아 띄운다). 옵션 args 는 app-server 에 덧붙일 인자(inspect 의 -c openai_base_url), onConfig 는 initialize 뒤 thread 를 열기 전에 한 번 사용자가 정한 openai_base_url(config/read 의 userBaseUrl, 못 읽으면 null) — ticket slcode-inspect-codex. turn 이 진행 중이면 send 는 큐에 넣어 turn/completed 뒤 다음 turn/start 로 (Claude 의 streaming input 과 같은 겉모습)
+  role: 공식 모델의 thread를 시작하거나 이어받을 때 현재 Codex 홈에서 확인한 모델 기본과 최대 사이로 제한한 창 크기(압축 시작 시점의 기본값은 450k)를 config.model_context_window로 준다. AgentSession 구현 — 자식 프로세스 수명 = 세션 수명(inspect 토글의 reopen 만 같은 thread 로 갈아 띄운다). 옵션 args 는 app-server 에 덧붙일 인자(inspect 의 -c openai_base_url), onConfig 는 initialize 뒤 thread 를 열기 전에 한 번 사용자가 정한 openai_base_url(config/read 의 userBaseUrl, 못 읽으면 null) — ticket slcode-inspect-codex. turn 이 진행 중이면 send 는 큐에 넣어 turn/completed 뒤 다음 turn/start 로 (Claude 의 streaming input 과 같은 겉모습)
   export fn send(text, origin, attachments, handoff) {
     role: turn.start 이벤트(AgentSession.turnStart — 턴 중이면 큐에 두었다가 turn/completed 뒤 꺼낼 때) 뒤 turn/start — 이미지는 data URL 로 image 입력, 그 밖 첨부는 본문 인라인 핸드오프 글은 벤더 입력에만 붙이고 turn.start 와 대기 목록에는 원문을 남긴다. 사용자 글의 첫 낱말이 /<플러그인>:<skill> 이면 원문과 인자를 그대로 두고 현재 목록의 name·path 로 skill 입력을 더한다.
   }
@@ -78,7 +79,13 @@ export class CodexSession {
   export fn emitPlugins(body) {
     role: plugins.reloaded 를 기록에 — core 가 다시 싣기 뒤에 부른다
   }
-  export fn reopen(args) {
+  export fn windowInfo() {
+    role: 공식 모델의 허용 범위와 실제 표시 비율을 돌려준다.
+  }
+  export fn windowChanged(windows) -> Bool {
+    role: 모델이나 모델별·계열별·전역 설정을 바꿔서 지금 thread에 적용한 컨텍스트 창과 다른 값이 필요한가
+  }
+  export fn reopen(args, contextWindows) {
     role: app-server 를 같은 thread 로 인자만 바꿔 다시 띄운다(inspect 토글, ticket slcode-inspect-codex) — idle·줄 선 턴 없음일 때만, 옛 프로세스가 내려간 뒤 새로 띄워 thread/resume. 내리는 사이 닫혔으면 띄우지 않는다. 옛 프로세스의 줄·exit 은 무시한다
   }
   export fn close(reason, quiet) {

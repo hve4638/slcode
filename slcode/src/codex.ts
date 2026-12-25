@@ -3,6 +3,7 @@
 // 알림을 protocol.ts 의 벤더 중립 이벤트로 정규화하고, 서버→클라이언트 요청(승인·질문)을 approval.requested 로 낸다.
 // 권한 모드는 Codex 의 approvalPolicy·sandboxPolicy 로 턴마다 넘긴다 (t3code 선례 안: on-request/workspace-write 가 기본).
 import { missingSession } from './handoff.js';
+import { codexWindows, windowTokens, selectedWindow, type WindowSettings } from './contextWindow.js';
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -18,6 +19,8 @@ import { codexRollout } from './vendor.js';
 
 export type CodexOptions = {
   log: EventLog;
+  /** 공식 모델의 범위별 컨텍스트 상한. custom provider의 한도는 args로 들어온다. */
+  contextWindows?: WindowSettings;
   checkModel?: boolean;
   permissionMode?: string | null;
   raw?: boolean;
@@ -220,6 +223,8 @@ export class CodexSession extends AgentSession {
   private prevTotal: TokenCounts | null = null;
   private lastLimits: any = null;
   private modelList: any[] | null = null; // model/list 는 한 번만 — 목록은 세션 중 바뀌지 않는다
+  private windows: ReturnType<typeof codexWindows> = new Map();
+  private windowUp?: number;
   private streamed = new Set<string>();
   private ready: Promise<void>;
   private opts: CodexOptions;
@@ -254,17 +259,11 @@ export class CodexSession extends AgentSession {
     try {
       const init = await this.request('initialize', INIT);
       this.notify('initialized', {});
-      if (this.opts.onConfig) {
-        let base: string | null = null;
-        try { base = userBaseUrl((await this.request('config/read', { includeLayers: true, cwd: this.cwd }))?.layers); } catch {}
-        this.opts.onConfig(base);
+      let config: { layers?: unknown; config?: { model?: string; model_provider?: string } } | undefined;
+      if (this.opts.onConfig || !this.model) {
+        try { config = await this.request('config/read', { includeLayers: true, cwd: this.cwd }); } catch {}
+        this.opts.onConfig?.(userBaseUrl(config?.layers));
       }
-      // 에이전트 플러그인 skill — 프로세스에 걸리는 값이라 다시 띄우면(reopen) 다시 건다. 못 걸어도 세션은 뜬다
-      if (this.opts.skillRoots?.size) {
-        try { await this.request('skills/extraRoots/set', { extraRoots: [...this.opts.skillRoots.keys()] }); }
-        catch (e) { this.notice(`플러그인 skill 을 싣지 못했습니다: ${(e as Error).message}`); }
-      }
-      const developerInstructions = [this.opts.slcode ?? SLCODE_PROMPT, this.opts.family, this.opts.instructions?.trim()].filter(Boolean).join('\n\n');
       if (this.opts.checkModel && this.model) {
         await this.loadModels();
         if (this.modelList && !this.listed().models.some((m) => m.value === this.model)) {
@@ -274,8 +273,29 @@ export class CodexSession extends AgentSession {
         }
         this.opts.checkModel = false;
       }
+      this.windows.clear();
+      if (!this.log.meta.provider && (!config?.config?.model_provider || config.config.model_provider === 'openai')) {
+        const env = this.opts.env ?? process.env;
+        const home = env.CODEX_HOME || path.join(env.HOME || os.homedir(), '.codex');
+        this.windows = codexWindows(home);
+      }
+      // 명시하지 않은 모델은 설정, 그 뒤 model/list의 기본 모델 순으로 본다. 모델 선택 자체는 Codex에 맡긴다.
+      let target = this.model ?? config?.config?.model;
+      if (!target && this.windows.size) {
+        await this.loadModels();
+        const def = this.modelList?.find((m) => m.isDefault);
+        target = def?.model ?? def?.id;
+      }
+      this.windowUp = this.windowFor(target, this.opts.contextWindows);
+      // 에이전트 플러그인 skill — 프로세스에 걸리는 값이라 다시 띄우면(reopen) 다시 건다. 못 걸어도 세션은 뜬다
+      if (this.opts.skillRoots?.size) {
+        try { await this.request('skills/extraRoots/set', { extraRoots: [...this.opts.skillRoots.keys()] }); }
+        catch (e) { this.notice(`플러그인 skill 을 싣지 못했습니다: ${(e as Error).message}`); }
+      }
+      const developerInstructions = [this.opts.slcode ?? SLCODE_PROMPT, this.opts.family, this.opts.instructions?.trim()].filter(Boolean).join('\n\n');
       const pol = policyOf(this.mode);
-      const base = { cwd: this.cwd, approvalPolicy: pol.approvalPolicy, approvalsReviewer: pol.approvalsReviewer, sandbox: sandboxModeOf(this.mode), ...(this.model ? { model: this.model } : {}) };
+      const base = { cwd: this.cwd, approvalPolicy: pol.approvalPolicy, approvalsReviewer: pol.approvalsReviewer, sandbox: sandboxModeOf(this.mode), ...(this.model ? { model: this.model } : {}),
+        ...(this.windowUp ? { config: { model_context_window: this.windowUp } } : {}) };
       let r: any = null;
       if (this.threadId) {
         // rollout 이 지워졌으면(not found) 새 thread 로 — t3code 와 같은 대체 (codex-ref §2)
@@ -610,6 +630,19 @@ export class CodexSession extends AgentSession {
     this.log.updateMeta({ effort: null });
   }
   async setModel(model: string) { this.model = model; this.log.updateMeta({ model }); }
+  private windowFor(model: string | undefined, windows?: WindowSettings) {
+    if (!model) return;
+    const range = this.windows.get(model);
+    return range ? windowTokens('codex', range, selectedWindow(windows, model)) : undefined;
+  }
+  windowInfo() {
+    const model = this.model;
+    const range = model && this.windows.get(model);
+    return model && range ? { model, ...range } : null;
+  }
+  windowChanged(windows = this.opts.contextWindows) {
+    return this.state === 'idle' && this.model !== null && this.windowFor(this.model, windows) !== this.windowUp;
+  }
   async setEffort(effort: string) { this.effort = effort; this.log.updateMeta({ effort }); }
   async setMode(mode: string) { this.mode = mode; this.log.updateMeta({ permissionMode: mode }); }
   // extra root 의 skill 은 pluginId 가 null 이다. <root>/<skill>/SKILL.md 경로로 현재 세션의 플러그인만 고른다 (codex-cli 0.177.3).
@@ -661,12 +694,12 @@ export class CodexSession extends AgentSession {
   get queued(): number { return this.queue.length; }
 
   /** app-server 를 같은 thread 로 인자만 바꿔 다시 띄운다 — inspect 토글 (ticket slcode-inspect-codex). thread/resume 으로 잇는다 */
-  async reopen(args: string[]) {
+  async reopen(args: string[], contextWindows = this.opts.contextWindows) {
     if (this.state !== 'idle' && this.state !== 'starting') throw new Error('reopen needs an idle session');
     if (this.queue.length) throw new Error('reopen needs an idle session with no queued turn');
     await this.ready.catch(() => {});
     if (this.ended) return;
-    this.opts = { ...this.opts, args };
+    this.opts = { ...this.opts, args, contextWindows };
     const old = this.proc;
     this.proc = null;
     for (const w of this.waits.values()) w.rej(new Error('codex restarted')); this.waits.clear();

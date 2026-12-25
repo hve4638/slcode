@@ -34,6 +34,7 @@ export const FILES = {
   providers: 'providers.json',
   /** 벤더별 마지막 모델 목록 — 모델 메뉴의 벤더 토글이 곧바로 그린다 (modelCache.ts, ticket slcode-model-switch-wait) */
   models: 'models.json',
+  contextWindows: 'context-windows',
   startupDefaults: 'startup-defaults.json',
 } as const;
 
@@ -312,6 +313,13 @@ export type ScopedLimit = LimitWindow & { name: string };
 /** 플랜 리밋 — scoped 는 모델별 한도(Claude 만, Codex 는 빈 배열). 옛 core 의 답엔 scoped 가 없다 */
 export type Limits = { fiveHour: LimitWindow | null; sevenDay: LimitWindow | null; scoped: ScopedLimit[] } | null;
 
+export type WindowScope = 'model' | 'family' | 'global';
+export type ContextWindowInfo = {
+  model: string; min: number; max: number; percent: number; tokens: number; defaultTokens: number; autoCompact: boolean;
+  /** 각 범위에 저장한 값을 현재 벤더의 창 크기로 표시한다. tokens에만 현재 모델의 한도를 적용한다. */
+  scopes: Partial<Record<WindowScope, number>>;
+};
+
 export type Methods = {
   /** 첫 요청. UDS 는 소켓 권한(0600)이 곧 인증이라 토큰을 보지 않는다. 루프백 밖 호스트의 웹은 serve 가 remote 를 붙여 넘기고 core 가 토큰을 검사한다.
    *  그 전까지 serve 는 다른 요청을 막고 core 의 프레임을 넘기지 않는다 */
@@ -346,7 +354,9 @@ export type Methods = {
   /** 벤더가 고를 수 있는 모델 목록과 지금 모델·effort */
   /** provider·providers (ticket slcode-custom-provider) — provider 는 custom 세션의 지금 프로바이더, providers 는 모델 메뉴의 custom 칸에 보일 프로바이더들.
    *  custom 세션의 models 는 프로바이더에 저장한 모델이고, 기능 표시에 effort 가 없으면 efforts 가 비어 있다 */
-  'session.models': { params: { id: string }; result: { current: string | null; effort: string | null; models: { value: string; resolvedModel?: string; displayName: string; description: string; efforts?: string[] }[]; provider?: { id: string; name: string } | null; providers?: { id: string; name: string; vendor: Vendor; models: string[] }[]; cached?: Partial<Record<Vendor, { value: string; resolvedModel?: string; displayName: string; description: string; efforts?: string[] }[]>> } };
+  'session.models': { params: { id: string }; result: { contextWindow?: ContextWindowInfo; current: string | null; effort: string | null; models: { value: string; resolvedModel?: string; displayName: string; description: string; efforts?: string[] }[]; provider?: { id: string; name: string } | null; providers?: { id: string; name: string; vendor: Vendor; models: string[] }[]; cached?: Partial<Record<Vendor, { value: string; resolvedModel?: string; displayName: string; description: string; efforts?: string[] }[]>> } };
+  /** 공식 모델의 창 크기. null은 지정한 범위의 설정만 해제한다. */
+  'session.setContextWindow': { params: { id: string; model: string; scope: WindowScope; tokens: number | null }; result: ContextWindowInfo };
   /** 다른 공식 벤더(Claude·Codex)의 목록을 기한(1시간)과 상관없이 곧바로 다시 받아 cached 를 덮어쓴 뒤 session.models 와 같은 답 — 모델 메뉴의 ↻ (ticket model-cache-stale) */
   'session.refreshModels': { params: { id: string }; result: Methods['session.models']['result'] };
   // setModel·setEffort·setVendor·setMode의 remember는 화면에서 직접 선택할 때만 보낸다.

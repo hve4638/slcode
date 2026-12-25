@@ -8,6 +8,7 @@ import { extractLinks, linkLabel } from './links.js';
 import { setVisualRequest, splitVisuals, visualCard } from './visual.js';
 import { skillBodyHtml, skillLang, skillLangMenu, skillLangOf, skillLangTabs } from './skilldoc.js';
 import { DEFAULTS, applySettings, closeOnBackdrop, ctxLevel, glyph, h, settingsDialog } from './settings.js';
+import { windowEditor, windowLabel, windowScale } from './contextWindow.js';
 import { inspectDialog } from './inspect.js';
 import { rawView } from './raw.js';
 import { activityPanel } from './activity.js';
@@ -187,7 +188,53 @@ export function mountAgentFront(root, transport, opts = {}) {
   const vendorSeg = h('div', { class: 'vendor' });
   // ↻ — 기억해 둔 다른 벤더의 목록을 곧바로 다시 받는다 (session.refreshModels, ticket model-cache-stale 사용자 2026-12-16 안 A: 벤더 토글 줄 끝). 목록은 1시간이 지나면 새 세션이 뒤에서 다시 받는다
   const refreshBtn = h('button', { class: 'again', title: '모델 목록 새로 받기', 'aria-label': '모델 목록 새로 받기', onclick: () => void refreshModels() }, glyph('refresh'));
+  const gauge = h('button', { class: 'again ctx-gauge', onclick: editWindow }, glyph('gauge'));
   const vendorRow = h('div', { class: 'vendorrow' }, vendorSeg, refreshBtn);
+  let editingWindow = false;
+  function editWindow() {
+    const info = models?.contextWindow;
+    if (!info || switching || !current) return;
+    const id = current, expanded = !!modelMenu.querySelector('.more.open');
+    const back = () => {
+      editingWindow = false;
+      modelMenu.style.width = '';
+      renderModels();
+      if (expanded) modelMenu.querySelector('.more')?.classList.add('open');
+      gauge.focus({ preventScroll: true });
+    };
+    const save = async (scope, tokens) => {
+      try {
+        const updated = await rpc('session.setContextWindow', { id, model: info.model, scope, tokens });
+        if (current === id && models?.contextWindow?.model === info.model) {
+          models.contextWindow = updated;
+          if (!editingWindow) paintVendor();
+        }
+        return updated;
+      } catch (e) {
+        push(h('div', { class: 'meta err' }, e.message));
+        if (current === id) void loadModels();
+      }
+    };
+    editingWindow = true;
+    modelMenu.style.width = modelMenu.offsetWidth + 'px';
+    const editor = windowEditor(info, vendorNow(), status?.context?.tokens, back, save);
+    modelMenu.replaceChildren(editor);
+    modelMenu.scrollTop = 0;
+    editor.querySelector('.ctx-back').focus({ preventScroll: true });
+  }
+  modelMenu.addEventListener('keydown', (e) => {
+    if (editingWindow && e.key === 'Escape') {
+      e.preventDefault(); e.stopPropagation();
+      modelMenu.querySelector('.ctx-back').click();
+    }
+  });
+  modelMenu.addEventListener('beforetoggle', (e) => {
+    if (editingWindow && e.newState === 'closed') {
+      editingWindow = false;
+      modelMenu.style.width = '';
+      renderModels();
+    }
+  });
   async function refreshModels() {
     if (switching || refreshBtn.disabled || !current) return;
     const sid = current;
@@ -212,6 +259,14 @@ export function mountAgentFront(root, transport, opts = {}) {
   closeOnBackdrop(prvDlg);
   const vendorLocked = () => busyNow || info?.locked || switching;
   function paintVendor() {
+    gauge.remove();
+    const info = models?.contextWindow;
+    if (info && info.max > info.min && !switching && tabNow() === vendorNow() && !models.provider) {
+      const scale = windowScale(info, vendorNow());
+      gauge.title = scale.label + ' ' + windowLabel(scale.current);
+      gauge.setAttribute('aria-label', gauge.title + ' 변경');
+      refreshBtn.before(gauge);
+    }
     const cur = switching ? (switching.custom ? 'custom' : switching.vendor) : tabNow(), locked = !!vendorLocked();
     vendorSeg.classList.toggle('locked', locked);
     vendorSeg.title = busyNow ? '진행 중인 작업이 끝나면 벤더를 바꿀 수 있습니다' : switching ? `${switching.name} 로 바꾸는 중…` : '';
@@ -3154,6 +3209,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   const needsLogin = (r) => r.loggedIn === false || (!r.installed && r.loggedIn !== true);
   const loginKnown = new Map(); // 벤더 → session.loginInfo 의 답 ({installed, loggedIn, command, typed?}). 로그인을 마치면 지운다
   function renderModels() {
+    if (editingWindow) return;
     // 다른 벤더 칸을 보는 중 — 그 벤더의 기억해 둔 목록을 그리고, 고르면 그 벤더로 바꾼다 (showVendor)
     const peek = !switching && segTab && segTab !== 'custom' && segTab !== vendorNow() ? segTab : null;
     const src = peek ? { ...models, current: null, effort: null, models: models.cached?.[peek] ?? [], provider: null } : models;
@@ -3203,6 +3259,7 @@ export function mountAgentFront(root, transport, opts = {}) {
       for (const b of modelMenu.querySelectorAll('.item[aria-checked]')) b.setAttribute('aria-checked', String(b === e.currentTarget));
       modelName = m.displayName; modelKey = keyOf(m); paintModel(); renderSide();
       if (switching) { switching.pick = m; return; } // 새 벤더가 뜬 뒤 switchVendor 가 넣는다
+      gauge.disabled = true;
       rpc('session.setModel', { id: current, remember: true, model: m.value }).then(loadModels).catch((e) => push(h('div', { class: 'meta err' }, e.message)));
     } }, m.displayName);
     const more = h('div', { class: 'more' }, ...rest.map(item));

@@ -1,3 +1,4 @@
+import { DEFAULT_WINDOW, claudeWindow, claudeWindowModel, windowTokens, selectedWindow, WindowSettings } from './contextWindow'
 import { rebuild } from './handoff'
 import { AgentHookEvent, ApprovalRequest, Attachment, CoreEvent } from './protocol'
 import { EventLog, unrewound } from './eventLog'
@@ -22,7 +23,7 @@ export class ClaudeSession {
     role: SDK는 실행 인자로 준 모델을 지원 목록에 더한다. 전역에서 기억한 모델은 인자에서 빼고 목록을 먼저 받아 첫 입력 전에 적용한다. 사라진 모델이면 기본값을 유지한다.
   }
   export fn setModel(model) {
-    role: SDK setModel — 다음 턴부터. meta.model 에 남겨 복원 때 options.model 로 넘긴다
+    role: 공식 모델의 자동 압축 시작 시점은 450k가 기본이고 모델 한도 안에서 고른다. 200k를 넘긴 Claude 4.6은 시작과 전환 때만 SDK에 [1m]을 붙인다. meta.model은 사용자가 고른 이름을 유지한다. custom provider는 자체 한도를 따른다.
   }
   export fn limits() {
     role: 플랜 리밋 창(5시간·7일 %·리셋 시각) — SDK usage_EXPERIMENTAL(get_usage, 0.3.282 실험 메서드)의 rate_limits 만 골라 LimitWindow 로. 모델별 주간 한도는 model_scoped(이름·%·리셋 시각)를 scoped 로 — seven_day_sonnet·seven_day_opus 는 읽지 않는다(Max 계정에서 비어 오고 Fable 만 model_scoped 에 온다, 2026-11-13 실측, ticket slcode-model-scoped-limits). 벤더 미기동·플랜 없음·오류면 null. 한 번에 1.5초쯤이라 폴링하지 않는다
@@ -66,7 +67,13 @@ export class ClaudeSession {
   export fn queued() -> Int {
     role: 보냈지만 아직 어느 턴도 받지 않은 메시지 수 — idle 경계에서도 다음 턴이 줄 서 있을 수 있다. 턴이 끝나면(result) 그 턴이 받은 메시지를 모두 뺀다(SDK 의 user_message_uuids — 턴 끝에 줄 서 한 턴으로 합쳐진 것과 도구 결과와 함께 들어간 것까지). 하나씩 빼면 합쳐진 턴마다 하나가 남아 core 가 계속 턴 중으로 보고 사람 메시지를 대기에 묶어 뒀다 (ticket slcode-queue-while-idle, 2026-12-02)
   }
-  export fn reopen(env, connection) {
+  export fn windowInfo() {
+    role: SDK가 푼 실제 모델과 1M 비활성화를 반영해 범위를 구한다.
+  }
+  export fn windowChanged(windows) -> Bool {
+    role: 모델, 계열, 전역 설정을 반영한 현재 모델의 상한이 SDK 기동 때와 달라졌는가
+  }
+  export fn reopen(env, connection, contextWindows) {
     role: custom provider 세션이면 connection(새 주소 — inspect proxy 를 켜고 끈 값)도 바꾼다. idle(또는 첫 프롬프트 전 starting)이고 줄 선 턴이 없을 때만(있으면 옛 프로세스와 함께 사라져 turn.end 가 오지 않는다 — 리뷰 2026-10-19) — 큐를 먼저 새로 바꾸고(내려가는 사이 온 프롬프트는 새 프로세스가 받는다) 생성기를 닫고(restarting) 기다린 뒤, 그사이 닫혔으면 그만두고 아니면 같은 벤더 세션으로 run 을 env 만 바꿔 재기동한다. inspect 토글이 쓴다 (ticket slcode-inspect-proxy). 세션 한정 승인 규칙(remember)은 rewind 처럼 잃는다
   }
   export fn reloadPlugins() {

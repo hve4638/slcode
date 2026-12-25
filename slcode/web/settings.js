@@ -30,6 +30,9 @@ const GLYPHS = {
   undo: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>', // rotate-ccw
   term: '<path d="M12 19h8"/><path d="m4 17 6-6-6-6"/>', // lucide terminal — 터미널 창의 줄인 알약 (term.js)
   external: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>', // lucide external-link — 터미널 창의 주소 메뉴
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5v.1"/>',
+  warning: '<path d="M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3Z"/><path d="M12 9v4M12 17v.1"/>',
+  gauge: '<path d="M3.9 18a10 10 0 1 1 16.2 0M12 12l5-5M7 18h10"/><circle cx="12" cy="12" r="1.5"/>',
   refresh: '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>', // lucide rotate-cw — 로그인 상태 다시 확인 (app.js loginRow)
   copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>', // lucide copy
 };

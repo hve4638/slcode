@@ -651,6 +651,46 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .menu.acf-models .vendorrow .again:disabled { cursor: default; }
 .acf .menu.acf-models .vendorrow .again svg.gi { width: 14px; height: 14px; stroke-width: 1.75; }
 .acf .menu.acf-models .vendorrow .again.spin svg.gi { animation: acf-spin .8s linear infinite; }
+.acf .menu.acf-models .vendorrow .ctx-gauge svg.gi { width: 17px; height: 17px; }
+.acf .acf-models .ctx-edit { padding: 0 7px 7px; }
+.acf .acf-models .ctx-head { position: relative; display: flex; align-items: center; justify-content: space-between; }
+.acf .acf-models button.ctx-help { display: grid; place-items: center; width: 32px; height: 32px; margin-right: -6px; padding: 0; border: 0; background: transparent; color: var(--acf-muted); }
+.acf .acf-models .ctx-help svg.gi { width: 16px; height: 16px; }
+.acf .acf-models .ctx-tip { display: none; position: absolute; top: 100%; right: 0; z-index: 2; padding: 9px 11px; border-radius: 8px; background: var(--acf-fg); color: var(--acf-panel); font-size: 12px; white-space: normal; word-break: keep-all; }
+.acf .acf-models .ctx-help:is(:focus-visible,[aria-expanded=true]) + .ctx-tip { display: block; }
+@media (hover: hover) { .acf .acf-models .ctx-help:hover + .ctx-tip { display: block; } }
+.acf .acf-models button.ctx-back { display: flex; align-items: center; gap: 5px; padding: 6px 7px; margin-left: -7px; border: 0; background: transparent; border-radius: 6px; font-weight: 600; }
+.acf .acf-models :is(.ctx-back,.ctx-help):hover { background: var(--acf-soft); }
+.acf .acf-models .ctx-back svg.gi { width: 16px; height: 16px; }
+.acf .acf-models .ctx-edit :is(.ctx-value,.ctx-ends,.ctx-info) { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-variant-numeric: tabular-nums; }
+.acf .acf-models .ctx-value { margin: 4px 0 10px; padding-top: 10px; border-top: 1px solid var(--acf-line); font-size: 13px; }
+.acf .acf-models .ctx-value span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acf .acf-models .ctx-value strong { font-size: 16px; color: var(--acf-accent); }
+.acf .acf-models .ctx-modes { display: flex; gap: 6px; }
+.acf .acf-models .ctx-modes button { flex: 1; padding: 6px 0; font-size: 13px; border-color: transparent; background: var(--acf-soft); }
+.acf .acf-models .ctx-modes button:hover { color: var(--acf-accent); }
+.acf .acf-models .ctx-modes [aria-pressed=true] { color: var(--acf-accent); border-color: var(--acf-accent); background: var(--acf-panel); }
+.acf .acf-models .ctx-edit .track { margin: 12px 0 4px; }
+.acf .acf-models :is(.ctx-ends,.ctx-info) { color: var(--acf-muted); font-size: 12px; word-break: keep-all; white-space: normal; }
+.acf .acf-models .ctx-ends { margin-bottom: 10px; }
+.acf .acf-models .ctx-info { padding: 2px 0; }
+.acf .acf-models .ctx-info > span { color: var(--acf-fg); }
+.acf .acf-models .ctx-estimate { display: inline-flex; align-items: center; gap: 5px; }
+.acf .acf-models .ctx-alert { display: flex; visibility: hidden; }
+.acf .acf-models .ctx-alert svg.gi { width: 14px; height: 14px; }
+.acf .acf-models .ctx-info .ctx-warn { color: var(--acf-warn); }
+.acf .acf-models .ctx-warn .ctx-alert { visibility: visible; }
+.acf .acf-models .ctx-actions { display: grid; grid-template-columns: 1fr 1.25fr; gap: 8px; border-top: 1px solid var(--acf-line); margin-top: 8px; padding-top: 11px; }
+.acf .acf-models .ctx-save { display: grid; grid-template-columns: 1fr 36px; border: 1px solid color-mix(in srgb, var(--acf-fg) 26%, transparent); border-radius: 8px; }
+.acf .acf-models .ctx-actions button { font-size: 13px; padding: 0; border: 0; background: transparent; color: var(--acf-fg); user-select: none; }
+.acf .acf-models .ctx-actions button:hover:not(:disabled), .acf .acf-models .ctx-actions [aria-expanded=true] { background: var(--acf-soft); }
+.acf .acf-models .ctx-actions button:disabled { opacity: .45; cursor: default; }
+.acf .acf-models .ctx-save button { height: 34px; border-radius: 7px 0 0 7px; font-weight: 500; }
+.acf .acf-models .ctx-save .ctx-scope-toggle { display: grid; place-items: center; border-radius: 0 7px 7px 0; border-left: 1px solid color-mix(in srgb, var(--acf-fg) 21%, transparent); }
+.acf .acf-models .ctx-scope-toggle svg.gi { width: 16px; height: 16px; transform: rotate(90deg); }
+.acf .acf-models .ctx-scopes { position: fixed; inset: auto; margin: 0; box-sizing: border-box; width: min(176px, 100vw - 12px); max-height: calc(100dvh - 12px); padding: 5px; border: 1px solid var(--acf-line); border-radius: 11px; box-shadow: 0 6px 20px var(--acf-shadow); background: var(--acf-panel); color: var(--acf-fg); font: inherit; }
+.acf .acf-models .ctx-scopes button { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 0 9px; height: 36px; }
+.acf .acf-models .ctx-scopes span { font-size: 12px; color: var(--acf-muted); font-variant-numeric: tabular-nums; }
 .acf .menu.acf-models .vendor .seg { flex: 1 1 0; display: inline-flex; align-items: center; justify-content: center; border: 0; padding: 6px 0; border-radius: 6px; background: transparent; color: var(--acf-muted); }
 /* 칸은 단색 아이콘만, 네 칸 폭이 같고 고른 칸은 배경으로 구별한다 (ticket vendor-toggle-brand-color) */
 .acf .menu.acf-models .vendor .seg svg { width: 15px; height: 15px; flex: none; fill: currentColor; }
@@ -663,13 +703,13 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .menu.acf-models .note { padding: 7px 10px; color: var(--acf-muted); }
 .acf .menu.acf-models .effort { border-top: 1px solid var(--acf-line); margin-top: 4px; padding: 10px 8px 8px; }
 .acf .menu.acf-models .effort .lbl { text-align: center; text-transform: capitalize; font-size: 15px; margin-bottom: 10px; }
-.acf .menu.acf-models .effort .track { position: relative; height: 32px; }
-.acf .menu.acf-models .effort input[type=range] { position: absolute; inset: 0; width: 100%; margin: 0; -webkit-appearance: none; appearance: none; background: transparent; cursor: pointer; z-index: 1; }
-.acf .menu.acf-models .effort input[type=range]::-webkit-slider-runnable-track { height: 32px; border-radius: 16px; background: linear-gradient(to right, var(--acf-fill) var(--p), var(--acf-soft) var(--p)); }
-.acf .menu.acf-models .effort input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 32px; height: 32px; border-radius: 50%; background: #fff; border: 0; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
-.acf .menu.acf-models .effort input[type=range]::-moz-range-track { height: 32px; border-radius: 16px; background: var(--acf-soft); }
-.acf .menu.acf-models .effort input[type=range]::-moz-range-progress { height: 32px; border-radius: 16px; background: var(--acf-fill); }
-.acf .menu.acf-models .effort input[type=range]::-moz-range-thumb { width: 32px; height: 32px; border-radius: 50%; background: #fff; border: 0; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
+.acf .menu.acf-models .track { position: relative; height: 32px; }
+.acf .menu.acf-models .track input[type=range] { position: absolute; inset: 0; width: 100%; margin: 0; -webkit-appearance: none; appearance: none; background: transparent; cursor: pointer; z-index: 1; }
+.acf .menu.acf-models .track input[type=range]::-webkit-slider-runnable-track { height: 32px; border-radius: 16px; background: linear-gradient(to right, var(--acf-fill) var(--p), var(--acf-soft) var(--p)); }
+.acf .menu.acf-models .track input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 32px; height: 32px; border-radius: 50%; background: #fff; border: 0; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
+.acf .menu.acf-models .track input[type=range]::-moz-range-track { height: 32px; border-radius: 16px; background: var(--acf-soft); }
+.acf .menu.acf-models .track input[type=range]::-moz-range-progress { height: 32px; border-radius: 16px; background: var(--acf-fill); }
+.acf .menu.acf-models .track input[type=range]::-moz-range-thumb { width: 32px; height: 32px; border-radius: 50%; background: #fff; border: 0; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
 /* 단계 점: 트랙 위에 n 개, 엄지 폭만큼 안쪽으로 */
 .acf .menu.acf-models .effort .track i { position: absolute; top: 14px; width: 4px; height: 4px; border-radius: 50%; background: var(--acf-muted); opacity: .6; pointer-events: none; z-index: 2; }
 :is(.acf, .ppanel) .menu { position: fixed; margin: 0; inset: auto; min-width: 220px; max-height: 70vh; overflow-y: auto; padding: 6px; border: 1px solid var(--acf-line); border-radius: 12px; background: var(--acf-panel); color: var(--acf-fg); box-shadow: 0 8px 24px var(--acf-shadow); font: 14px/1.4 var(--acf-sans); }

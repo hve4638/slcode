@@ -13,6 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
+import { readWindows, writeWindow, windowTokens, selectedWindow, type WindowSettings, type WindowRange } from './contextWindow.js';
 import { ClaudeSession } from './session.js';
 import { CodexSession, codexRunnable } from './codex.js';
 import { AcpSession, acpRunnable, acpVendor } from './acp.js';
@@ -517,14 +518,16 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   // Claude 가 묻지 않는 것(팀원 도구·BackgroundStop·flow 도구·ReadPair)은 모드와 상관없이 허락한다 — BackgroundRun 은 Bash 처럼 모드대로
   // slcode.tools 를 끈 세션(bare)은 slcode MCP 서버를 싣지 않는다 — 팀 지시는 CLI 꼴 (ticket slcode-profile-builtin-revamp, 사용자 2026-12-04)
   const acpAllow = [...(canTeam ? TEAM_TOOL_NAMES : []), BG_STOP_TOOL, ...FLOW_TOOL_NAMES, PAIR_TOOL_NAME].map((n) => n.replace(/^mcp__slcode__/, 'mcp:slcode/')); // acp.acpTool 의 이름 꼴
+  const windowVendor = codex ? 'codex' : 'claude';
+  const currentWindows = (): WindowSettings => provider || acp ? {} : readWindows(P.dir, windowVendor);
   const session: AgentSession = acp
     ? new AcpSession({ log: logFile, vendor: acp, env, checkModel, permissionMode: opts.permissionMode ?? logFile.meta.permissionMode, raw: opts.raw, family, slcode: slcodeText, autoAllow: acpAllow,
       mcpServers: !uo.tools ? [] : [{ name: 'slcode', command: process.execPath, args: [path.join(PKG, 'dist', 'mcpMain.js'), JSON.stringify({ cli: path.join(PKG, 'dist', 'cli.js'), cwd, team: canTeam })],
         env: Object.entries(env).filter((e): e is [string, string] => typeof e[1] === 'string').map(([name, value]) => ({ name, value })) }] })
     : codex
-    ? new CodexSession({ log: logFile, env: codexEnv(), checkModel, permissionMode: opts.permissionMode ?? logFile.meta.permissionMode, raw: opts.raw, args: firstArgs, onConfig: (base) => gotBase(base), skillRoots: skillRoots(agentLoaded), instructions: agent?.append ?? '', context: instructionText(prepared), family, slcode: slcodeText })
+    ? new CodexSession({ log: logFile, contextWindows: currentWindows(), env: codexEnv(), checkModel, permissionMode: opts.permissionMode ?? logFile.meta.permissionMode, raw: opts.raw, args: firstArgs, onConfig: (base) => gotBase(base), skillRoots: skillRoots(agentLoaded), instructions: agent?.append ?? '', context: instructionText(prepared), family, slcode: slcodeText })
     : new ClaudeSession({
-      log: logFile, env: firstEnv, checkModel, resume: logFile.meta.vendorSessionId, permissionMode: opts.permissionMode ?? logFile.meta.permissionMode, raw: opts.raw, ...(agent ? { agent } : {}),
+      log: logFile, contextWindows: currentWindows(), env: firstEnv, checkModel, resume: logFile.meta.vendorSessionId, permissionMode: opts.permissionMode ?? logFile.meta.permissionMode, raw: opts.raw, ...(agent ? { agent } : {}),
       ...(firstConn && provider ? { connection: firstConn, thinking: claudeThinking(provider) } : {}), ...(load ? { load } : {}), ...(prompt ? { prompt } : {}), ...(hooks ? { hooks: hooks.sdkHooks() } : {}),
       family, slcode: slcodeText, units: uo,
       // MCP 서버 slcode — 도구는 이 판의 CLI 를 부른다. 팀원 도구(Subagent·ContinueSubagent)는 팀원을 만들 수 있는 세션에만, Agent 도구처럼 승인을 묻지 않는다 (사용자 2026-11-08).
@@ -534,6 +537,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       allowedTools: [...(canTeam ? TEAM_TOOL_NAMES : []), BG_STOP_TOOL, ...FLOW_TOOL_NAMES, PAIR_TOOL_NAME] } : {}),
       ...(parentId && team()?.endWithAnswer ? { noAsk: true } : {}),
     });
+  const official = !provider && (session instanceof ClaudeSession || session instanceof CodexSession) ? session : null;
   // 연 표지를 열 때의 훅 기록보다 먼저 — 화면은 이것을 만나면 마지막 턴 뒤의 앞선 열 때 알림(바꾸기 전 프로필·벤더의 것 등)을 지운다
   session.opened(openSource);
   for (const ev of hookQueue ?? []) (session as ClaudeSession).emitHook(ev);
@@ -613,18 +617,21 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     broadcast('session.changed', s.info());
   }
   /** 벤더를 같은 대화로 지금 env·인자로 다시 띄운다 (idle 일 때만) */
-  async function reopenVendor() {
+  async function reopenVendor(windows = currentWindows()) {
     const s = session as ClaudeSession | CodexSession, key = limitsNow();
-    if (s instanceof CodexSession) await s.reopen(await vendorArgs()); else await s.reopen(await vendorEnv(), await connection());
+    if (s instanceof CodexSession) await s.reopen(await vendorArgs(), windows); else await s.reopen(await vendorEnv(), await connection(), windows);
     limitsUp = key;
   }
   /** 모델의 토큰 한도가 띄운 값과 다르면 다시 띄운다 (ticket slcode-provider-token-limits) — 한도는 벤더 env·인자라 떠 있는 동안 바뀌지 않는다.
-   *  사람이 보낸 턴을 넘기기 직전에 본다: 모델을 바꾸거나 창에서 고친 뒤 다음 턴부터 맞는다. 못 띄우면 지금 프로세스로 보낸다 */
-  async function freshLimits() {
-    if (!provider || switching || limitsNow() === limitsUp) return;
+   *  공식 모델은 다른 세션에서 고친 상한도 다음 입력에 적용한다. 진행 중인 턴은 끊지 않는다. */
+  async function freshLimits(windows = currentWindows()) {
+    if (switching) return;
+    if (provider ? limitsNow() === limitsUp : !official?.windowChanged(windows)) return;
     switching = true;
-    try { await reopenVendor(); } catch (e) { log(`token limits not applied: ${(e as Error).message}`); }
-    finally { switching = false; }
+    try { await reopenVendor(windows); } catch (e) {
+      if (official) throw new CoreError(ERR.badRequest, '컨텍스트 상한을 적용하지 못했습니다. ' + (e as Error).message);
+      log(`token limits not applied: ${(e as Error).message}`);
+    } finally { switching = false; }
   }
   /** 1st party 감시 (사용자 결정 2026-10-19) — 내부 플래그가 듣지 않는다. 이 SDK 버전을 기록해 새 세션은 inspect 없이 시작하게 하고,
    *  이 세션은 지금 턴이 끝나 idle 이 되면 proxy 없이 다시 띄운다 */
@@ -681,6 +688,15 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   const webs = () => [...conns].flatMap((c) => (c.web ? [c.web] : []));
   /** 모델 목록을 미리 받을 때 뺄 벤더 — 공식 벤더 세션이면 지금 벤더(그 목록은 session.models 가 남긴다), custom 세션이면 없음 */
   const otherThan = (): Vendor | null => (provider ? null : logFile.meta.vendor ?? 'claude');
+  function windowView(info: WindowRange & { model: string; percent: number }) {
+    const settings = currentWindows();
+    return {
+      ...info, defaultTokens: windowTokens(windowVendor, info),
+      tokens: windowTokens(windowVendor, info, selectedWindow(settings, info.model)),
+      autoCompact: !claude || uo.settings.autoCompactEnabled !== false,
+      scopes: { model: settings.models?.[info.model], family: settings.family, global: settings.global },
+    };
+  }
   /** session.models 의 답 — custom provider (ticket slcode-custom-provider): 모델 메뉴의 custom 칸에 보일 프로바이더들을 늘 함께. custom 세션의 목록은 그 프로바이더에 저장한 모델(지금 값)이다 */
   async function modelsView(s: AgentSession): Promise<Methods['session.models']['result']> {
     const providers = readProviders(P.dir).map((x) => ({ id: x.id, name: x.name, vendor: x.vendor, models: x.models }));
@@ -689,7 +705,9 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     if (!provider) {
       const r = await s.models();
       saveModels(P.dir, vendor, env, r.models);
-      return { ...r, provider: null, providers, cached: cachedModels(P.dir, env, vendor) };
+      const info = official?.windowInfo();
+      const contextWindow = info ? windowView(info) : undefined;
+      return { ...r, contextWindow, provider: null, providers, cached: cachedModels(P.dir, env, vendor) };
     }
     const now = getProvider(P.dir, provider.id) ?? provider;
     const efforts = now.features.effort ? (codex ? ['low', 'medium', 'high'] : CLAUDE_EFFORTS) : [];
@@ -829,15 +847,15 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       // 기다리는 명령 뒤에, 턴 중이면 idle 까지 core 가 쥐고 있다가 하나씩 한 턴으로 (ticket slcode-queued-message-bubble, 사용자 결정 2026-11-08)
       const ref = typeof p.ref === 'string' ? p.ref : undefined;
       if (!mail && (waiting.length || draining || busy())) { waiting.push({ id: randomUUID(), text: p.text, att, ref, origin }); queueChanged(); if (!origin) activity.sent(); return { ok: true, state: s.state }; }
-      if (!mail && logFile.meta.handoff?.pending) {
+      if (!mail) {
         draining = true;
         try {
           await freshLimits();
           nextRef = ref ?? null;
-          await sendInput(p.text, origin, att, true);
+          if (logFile.meta.handoff?.pending) await sendInput(p.text, origin, att, true);
+          else s.send(p.text, origin, att);
         } finally { draining = false; drainWaiting(); flushMail(); }
       } else {
-        if (!mail) await freshLimits();
         nextRef = ref ?? null;
         s.send(p.text, origin, att);
       }
@@ -850,6 +868,17 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       const s = mine(p?.id);
       await prefetchModels(P.dir, env, cwd, otherThan(), prefetching.signal, true);
       return modelsView(s);
+    },
+    'session.setContextWindow': (_c, p) => {
+      mine(p?.id);
+      const info = official?.windowInfo();
+      if (!info || p.model !== info.model) throw new CoreError(ERR.badRequest, '현재 모델의 컨텍스트 상한을 다시 확인해 주세요.');
+      if (p.tokens !== null && (!Number.isSafeInteger(p.tokens) || p.tokens < info.min || p.tokens > info.max)) {
+        throw new CoreError(ERR.badRequest, `컨텍스트 상한은 ${info.min}~${info.max} 토큰 범위에서 고를 수 있습니다.`);
+      }
+      if (p.scope !== 'model' && p.scope !== 'family' && p.scope !== 'global') throw new CoreError(ERR.badRequest, '저장 범위를 확인해 주세요.');
+      writeWindow(P.dir, windowVendor, info.model, p.scope, p.tokens);
+      return windowView(info);
     },
     'session.setModel': async (_c, p) => {
       if (typeof p?.model !== 'string' || !p.model) throw new CoreError(ERR.badRequest, 'model required');
@@ -1386,7 +1415,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     return sendMail(P.sessionsDir, parentId, { from: sid, kind, body, ...(re ? { re } : {}) }).then(() => {}, (e) => log(`could not tell the leader (${kind}): ${(e as Error).message}`));
   }
   /** 리더가 지시하는 메서드 — 잠긴 동안 리더 밖의 연결은 거절, 끊은 뒤에는 리더를 거절 */
-  const LOCKED_METHODS = new Set(['session.send', 'session.interrupt', 'session.unqueue', 'session.setModel', 'session.setEffort', 'session.setVendor', 'session.setProfile', 'session.setSystemPrompt', 'session.setConfig', 'session.setMode', 'session.rewind']);
+  const LOCKED_METHODS = new Set(['session.send', 'session.interrupt', 'session.unqueue', 'session.setModel', 'session.setContextWindow', 'session.setEffort', 'session.setVendor', 'session.setProfile', 'session.setSystemPrompt', 'session.setConfig', 'session.setMode', 'session.rewind']);
   function gate(conn: Conn, method: string) {
     if (!parentId) return;
     if (LOCKED_METHODS.has(method) && locked() && !conn.parent) throw new CoreError(ERR.locked, lockedWhy());
@@ -1635,7 +1664,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
           if ('cmd' in w) await hooks!.runCommand(w.cmd.plugin, w.cmd.name, w.args, { cwd });
           else {
             nextRef = w.ref ?? null;
-            try { await sendInput(w.text, w.origin, w.att); }
+            try { if (!provider) await freshLimits(); await sendInput(w.text, w.origin, w.att); }
             catch (e) { giveBack([w]); session.notice((e as Error).message); }
           }
         }
@@ -1645,7 +1674,17 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   const mailCalm = () => session.state === 'idle' || session.state === 'starting';
   // 밀린 것(lazy): idle(첫 프롬프트 전 starting 포함)이고 벤더에 줄 선 턴이 없으면 즉시, 아니면 다음 idle 에. 여러 통은 한 턴으로 (사용자 결정 2026-09-27)
   function flushMail() {
-    if (closed || !pending.length || busy() || (draining && logFile.meta.handoff?.pending)) return;
+    if (closed || !pending.length || busy() || (draining && (switching || logFile.meta.handoff?.pending))) return;
+    const windows = currentWindows();
+    if (!draining && !switching && official?.windowChanged(windows)) {
+      draining = true;
+      void freshLimits(windows).catch(e => session.notice(e.message)).finally(() => {
+        draining = false;
+        if (!closed && !busy() && pending.length) deliverMail(pending.splice(0));
+        drainWaiting();
+      });
+      return;
+    }
     deliverMail(pending.splice(0));
   }
   function deliverMail(batch: Mail[]) {

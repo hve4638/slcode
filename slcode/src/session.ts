@@ -2,6 +2,7 @@
 // SDK 메시지를 protocol.ts 의 벤더 중립 이벤트로 정규화해 EventLog 에 남기고 구독자에게 낸다.
 // 승인(canUseTool)은 Deferred 로 무기한 기다린다 — interrupt·close·프로세스 종료만 cancelled 로 푼다 (사용자 결정 2026-09-26).
 import { rebuild } from './handoff.js';
+import { DEFAULT_WINDOW, claudeWindow, claudeWindowModel, windowTokens, selectedWindow, type WindowSettings } from './contextWindow.js';
 import { query, type Options, type Query, type SDKMessage, type SDKSystemMessage, type SDKUserMessage, type PermissionResult, type PermissionUpdate } from '@anthropic-ai/claude-agent-sdk';
 import { captureOriginal, captureSystem, type Capture, type SystemCapture } from './promptCapture.js';
 import { randomUUID } from 'node:crypto';
@@ -67,6 +68,8 @@ export function buildContent(text: string, attachments: Attachment[] = []): stri
 
 export type SessionOptions = {
   log: EventLog;
+  /** 공식 모델의 범위별 자동 압축 창. 기본 압축 시점은 모델 허용 범위 안에서 450k. */
+  contextWindows?: WindowSettings;
   checkModel?: boolean;
   /** 벤더 세션 id 로 이어받기 (복원·벤더 CLI 에서 넘어온 세션) */
   resume?: string | null;
@@ -176,6 +179,8 @@ export class ClaudeSession extends AgentSession {
     this.input.push({ type: 'user', uuid, message: { role: 'user', content: buildContent(handoff + text, attachments) as any }, parent_tool_use_id: null } as unknown as SDKUserMessage);
   }
 
+  private resolved = new Map<string, string>();
+
   /** 벤더 모델 목록 — SDK 가 init 뒤에 답한다 */
   async models() {
     const list = this.q ? await this.q.supportedModels() : [];
@@ -184,6 +189,7 @@ export class ClaudeSession extends AgentSession {
       const applied = (await (this.q as any).getSettings())?.applied ?? {}; // getSettings 는 0.3.282 의 Query 타입에 없다 (런타임엔 있다)
       this.model ??= applied.model ?? null; this.effort ??= applied.effort ?? null;
     }
+    for (const m of list) if (m.resolvedModel) this.resolved.set(m.value, m.resolvedModel);
     return { current: this.model, effort: this.effort, models: claudeModels(list) };
   }
 
@@ -261,11 +267,42 @@ export class ClaudeSession extends AgentSession {
     } catch { /* 벤더가 내려갔다 — 다음 기동 때 다시 본다 */ }
   }
 
+  private disabled1m() {
+    const key = 'CLAUDE_CODE_DISABLE_1M_CONTEXT';
+    return (this.opts.load?.env?.[key] ?? this.opts.agent?.env?.[key] ?? (this.opts.env ?? process.env)[key]) === '1';
+  }
+  windowInfo() {
+    if (this.opts.connection) return null;
+    const key = this.model ?? 'default';
+    const model = (this.resolved.get(key) ?? key).replace(/\[1m\]$/i, '');
+    if (!model.startsWith('claude-')) return null;
+    return { model, ...claudeWindow(model, this.disabled1m()), percent: 100 };
+  }
+  windowChanged(windows: WindowSettings) {
+    const info = this.windowInfo();
+    if (info) {
+      const applied = (settings?: WindowSettings) => windowTokens('claude', info, selectedWindow(settings, info.model));
+      return applied(windows) !== applied(this.opts.contextWindows);
+    }
+    // 첫 입력 전에 SDK가 기본 모델의 이름을 아직 알려주지 않은 경우
+    return JSON.stringify(windows) !== JSON.stringify(this.opts.contextWindows ?? {});
+  }
+
+  /** 4.6의 1M 변형은 SDK에만 넘긴다. 사용자가 고른 id는 모델 메뉴와 복원에 그대로 쓴다. */
+  private sdkModel(model: string) {
+    if (this.opts.connection) return model;
+    const id = (this.resolved.get(model) ?? model).replace(/\[1m\]$/i, '');
+    const n = windowTokens('claude', claudeWindow(id, this.disabled1m()), selectedWindow(this.opts.contextWindows, id));
+    const selected = claudeWindowModel(id, n);
+    return model.startsWith('claude-') || selected !== id ? selected : model;
+  }
+
   /** 새 세션에서만 첫 입력 전에 고른 모델을 적용한다. */
   async restoreModel() {
     const q = this.q, model = this.log.meta.model;
     if (!q || !model) return;
     const list = await q.supportedModels();
+    for (const m of list) if (m.resolvedModel) this.resolved.set(m.value, m.resolvedModel);
     const hit = list.find((m) => m.value === model) ?? list.find((m) => m.value !== 'default' && m.resolvedModel === model);
     if (hit) await this.setModel(hit.value);
     else {
@@ -278,7 +315,7 @@ export class ClaudeSession extends AgentSession {
 
   /** 다음 턴부터 쓸 모델. meta 에 남겨 복원 때 options.model 로 넘긴다 */
   async setModel(model: string) {
-    await this.q?.setModel(model);
+    await this.q?.setModel(this.sdkModel(model));
     this.model = model;
     this.log.updateMeta({ model });
   }
@@ -358,12 +395,12 @@ export class ClaudeSession extends AgentSession {
   /** 보냈지만 아직 turn.end 가 오지 않은 턴 수 — idle 경계에서도 다음 턴이 줄 서 있을 수 있다 (CLI 가 곧 집어간다) */
   get queued(): number { return this.turnUuids.length; }
 
-  async reopen(env: NodeJS.ProcessEnv, connection?: Record<string, string>) {
+  async reopen(env: NodeJS.ProcessEnv, connection?: Record<string, string>, contextWindows = this.opts.contextWindows) {
     await this.restart;
     if (this.state !== 'idle' && this.state !== 'starting') throw new Error('reopen needs an idle session');
     // 줄 선 턴이 있으면 옛 프로세스와 함께 사라진다 (그 턴의 turn.end 가 오지 않는다) — 그 턴이 끝난 뒤에
     if (this.queued) throw new Error('reopen needs an idle session with no queued turn');
-    this.opts = { ...this.opts, env, ...(connection ? { connection } : {}) };
+    this.opts = { ...this.opts, env, contextWindows, ...(connection ? { connection } : {}) };
     this.restarting = true;
     // 큐를 먼저 바꾼다 — 옛 프로세스가 내려가는 사이에 온 프롬프트는 새 큐에 쌓여 새 프로세스가 받는다 (옛 생성기의 대기자가 삼키지 않게)
     this.input = new AsyncQueue();
@@ -424,7 +461,18 @@ export class ClaudeSession extends AgentSession {
     const permissions = unitPerm ? { permissions: { ...agentPerm, deny: [...(agentPerm?.deny ?? []), ...((unitPerm as { deny: string[] }).deny)] } } : {};
     // 프로필이 끄는 Claude 플러그인(에이전트 플러그인의 export 사본 — profiles.claudeLoad pluginsOff)
     const off = opts.load?.pluginsOff.length ? { enabledPlugins: { ...(opts.agent?.settings?.enabledPlugins as object | undefined), ...Object.fromEntries(opts.load.pluginsOff.map((id) => [id, false])) } } : {};
-    const settings = { ...opts.agent?.settings, ...(excludes.length ? { claudeMdExcludes: excludes } : {}), ...off, remoteControlAtStartup: false, ...unitSettings, ...permissions, ...(conn ? { env: { ...(opts.agent?.settings?.env as object | undefined), ...conn } } : {}) };
+    const settings: Record<string, unknown> = { ...opts.agent?.settings, ...(excludes.length ? { claudeMdExcludes: excludes } : {}), ...off, remoteControlAtStartup: false, ...unitSettings, ...permissions, ...(conn ? { env: { ...(opts.agent?.settings?.env as object | undefined), ...conn } } : {}) };
+    if (!opts.connection) {
+      // SDK가 기본 모델과 별칭을 풀고 실제 모델 한도로 제한한다. 다른 모델로 전환해도 선택값이 섞이지 않게 모델별로 넘긴다.
+      settings.autoCompactWindow = opts.contextWindows?.family ?? opts.contextWindows?.global ?? DEFAULT_WINDOW.claude;
+      if (opts.contextWindows?.models) {
+        const byModel = { ...(settings.modelSettings as Record<string, object> | undefined) };
+        for (const [id, tokens] of Object.entries(opts.contextWindows.models)) {
+          byModel[id] = { ...byModel[id], autoCompactWindow: windowTokens('claude', claudeWindow(id, this.disabled1m()), tokens) };
+        }
+        settings.modelSettings = byModel;
+      }
+    }
     // slcode 고정 지시, 그 뒤에 팀 지시와 에이전트 플러그인의 지시문 (ticket slcode-append-system-prompt·slcode-agent-plugin).
     // slcode 가 읽은 지침 파일은 system prompt 가 아니라 대화 맥락으로 — 세션 폴더의 CLAUDE.md 를 Claude Code 가 추가 폴더의 지침 파일로 읽는다 (ticket instructions-as-reminder)
     const append = [opts.slcode ?? SLCODE_PROMPT, opts.family, opts.agent?.append].filter(Boolean).join('\n\n');
@@ -460,7 +508,7 @@ export class ClaudeSession extends AgentSession {
       env: withUnitEnv(conn
         ? { ...withoutConnection({ ...(opts.env ?? process.env), ...opts.agent?.env, ...opts.load?.env }), ...conn, IS_SANDBOX: '1', CLAUDE_CODE_DISABLE_ARTIFACT: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', ...ctxEnv }
         : { ...(opts.env ?? process.env), ...opts.agent?.env, ...opts.load?.env, IS_SANDBOX: '1', CLAUDE_CODE_DISABLE_ARTIFACT: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', ...ctxEnv }, opts.units?.env),
-      ...(this.log.meta.model ? { model: this.log.meta.model } : {}),
+      ...(this.log.meta.model ? { model: this.sdkModel(this.log.meta.model) } : {}),
     };
   }
 
