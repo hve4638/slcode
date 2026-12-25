@@ -40,8 +40,8 @@ nodes:
         args: [summary, message?]
         guide: >-
           the user told you to land. It merges your commits (worktree only), sends the summary to worker:parent,
-          removes the worktree, and closes this session if it can. If worker:parent is empty, tell the user the
-          work is done first
+          removes the worktree, and closes this session after your final answer if it can.
+          If worker:parent is empty, report directly to the user
       abandon: { to: abandon, args: [reason, key?], guide: the user agreed to drop the work }
   sync:
     run: |
@@ -63,7 +63,7 @@ nodes:
     # worktree 면 합치기 전에 막을 것을 먼저 본다 — 합친 뒤 지우기가 거절되면 부모는 이미 합친 것을 받는다.
     # 이 브랜치에서 갈라진 브랜치가 남았거나(지우면 그 브랜치들이 부모를 잃는다) 커밋하지 않은 변경이 있으면 거절.
     # 보고는 지우기 전에 — 보고가 실패해 work 로 돌아갈 때 폴더가 남아 있게. 다시 land 하면 합칠 것이 없다고 지나간다.
-    # 스스로 닫을 수 없는 세션(사용자가 연 세션·selfEnd 없는 팀원)이면 flow 만 끝난다 — 사용자가 닫는다. 닫기는 조금 늦춰 따로 — flow 가 end 에 닿은 뒤 세션이 닫힌다
+    # 스스로 닫을 수 없는 세션(사용자가 연 세션·selfEnd 없는 팀원)이면 flow 만 끝난다 — 사용자가 닫는다. selfEnd 팀원은 core 가 land 성공 뒤 이번 턴을 마치면 닫는다
     run: |
       if [ -n "$VAR_wt" ]; then
         b=$(git branch --show-current)
@@ -74,7 +74,7 @@ nodes:
       fi
       if [ -n "${VAR_parent:-}" ]; then slcode mail "$VAR_parent" "landed: $ARG_summary" || exit 1; else echo "no parent set, so no report was sent: $ARG_summary"; fi
       if [ -n "$VAR_wt" ]; then slcode team clean-worktree --self || exit 1; fi
-      if [ "${SLCODE_SELF_END:-}" = 1 ]; then setsid -f sh -c 'sleep 1; slcode close "$0"' "$SLCODE_SESSION_ID" >/dev/null 2>&1; else echo "this session stays open (the user opened it, or it was started without selfEnd); the user closes it"; fi
+      if [ "${SLCODE_SELF_END:-}" != 1 ]; then echo "this session stays open (the user opened it, or it was started without selfEnd); the user closes it"; fi
     on: { ok: end, fail: work }
   abandon:
     # worktree 면 지운다 — 잃을 작업이 있으면 clean-worktree 가 거절하고 확인 키를 보인다. 사용자가 허락하면 그 키를 key 로 다시 (wtree destroy 와 같다).

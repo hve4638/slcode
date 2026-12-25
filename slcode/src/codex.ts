@@ -427,6 +427,7 @@ export class CodexSession extends AgentSession {
         this.turnId = null; this.turnPriced = false; this.turnError = null;
         this.log.updateMeta({ updatedAt: Date.now() });
         if (this.state !== 'exited') this.emit({ kind: 'session.state', state: 'idle' });
+        if (this.finalTurn) return;
         const next = this.queue.shift();
         if (next) { this.took(next.key); void this.startTurn(next); }
         return;

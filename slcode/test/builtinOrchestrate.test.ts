@@ -1,4 +1,4 @@
-// 내장 orchestrate 플러그인 (ticket slcode-builtin-orchestrate 2차, 데모판 사용자 2026-11-30) — manifest 와 orchestrator·leader·worker flow 정의, land(부모에게 메일하고 자기 세션을 닫음)를 flow 엔진으로.
+// 내장 orchestrate 플러그인 (ticket slcode-builtin-orchestrate 2차, 데모판 사용자 2026-11-30) — manifest 와 orchestrator·leader·worker flow 정의, land(부모에게 메일하고 닫기는 core 에 맡김)를 flow 엔진으로.
 // land 의 slcode 호출은 PATH 앞의 가짜 slcode 가 받아 적는다
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -36,26 +36,27 @@ async function landRun(name: string, parent: string | null, selfEnd = true, mail
   const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${bin}:${process.env.PATH}`, SLCODE_SESSION_ID: 'self1234' };
   delete env.SLCODE_PARENT_ID; // 보고할 곳은 세션 env 가 아니라 flow 변수 parent
   if (selfEnd) env.SLCODE_SELF_END = '1'; else delete env.SLCODE_SELF_END;
+  const { promise: result, resolve } = Promise.withResolvers<void>();
   const told: string[] = [];
   const noTeam: FlowTeam = { start: async () => { throw new Error('no teammates'); }, close: async () => {} };
-  const f = new Flow({ dir: path.join(root, 'flow'), cwd: root, stateDir: path.join(root, 'state'), env, log: () => {}, team: noTeam, plugins: () => [], tell: (_from, text) => { told.push(text); } });
+  const f = new Flow({ dir: path.join(root, 'flow'), cwd: root, stateDir: path.join(root, 'state'), env, log: () => {}, team: noTeam, plugins: () => [], tell: (_from, text) => { told.push(text); resolve(); } });
   await f.enter(flowFile(name), undefined, parent ? { parent } : {});
   await f.next(name, 'land', { summary: 'did it' });
-  for (let i = 0; i < 120 && !(fs.existsSync(calls) && fs.readFileSync(calls, 'utf8').includes('close')) && !((!selfEnd || mailFails) && told.length); i++) await new Promise((r) => setTimeout(r, 25));
+  await result;
   const out = { calls: fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').trim().split('\n') : [], told, state: f.status().view };
   await f.close();
   return out;
 }
 
-test('worker land: flow 변수 parent 에게 "landed: <요약>" 메일을 보내고 flow 가 끝난 뒤 자기 세션을 닫는다', async () => {
+test('worker land: flow 변수 parent 에게 "landed: <요약>" 메일을 보내고 닫기는 core 에 맡긴다', async () => {
   const r = await landRun('worker', 'lead0001');
-  assert.deepEqual(r.calls, ['mail lead0001 landed: did it', 'close self1234']);
+  assert.deepEqual(r.calls, ['mail lead0001 landed: did it']);
   assert.equal(r.state?.state, 'ended');
 });
 
-test('leader land: worker 와 같은 land — parent 는 claude:<이름> 도 된다. worker 는 parent 가 비었으면 메일 없이 닫기만 한다', async () => {
-  assert.deepEqual((await landRun('leader', 'claude:orchestrator-harness')).calls, ['mail claude:orchestrator-harness landed: did it', 'close self1234']);
-  assert.deepEqual((await landRun('worker', null)).calls, ['close self1234']);
+test('leader land: worker 와 같은 land — parent 는 claude:<이름> 도 된다. worker 는 parent 가 비었으면 메일 없이 끝난다', async () => {
+  assert.deepEqual((await landRun('leader', 'claude:orchestrator-harness')).calls, ['mail claude:orchestrator-harness landed: did it']);
+  assert.deepEqual((await landRun('worker', null)).calls, []);
 });
 
 test('land: 스스로 닫을 수 없는 세션(SLCODE_SELF_END 없음 — 사용자가 연 세션·selfEnd 없는 팀원)은 보고만 하고 flow 를 끝낸다 — 세션은 사용자가 닫는다 (ticket slcode-orchestrate-role-switch)', async () => {
@@ -162,18 +163,19 @@ async function scriptRun(name: string, vars: Record<string, string>, cwd?: strin
   const bin = path.join(root, 'bin'), calls = path.join(root, 'calls');
   fs.mkdirSync(bin);
   fs.writeFileSync(path.join(bin, 'slcode'), `#!/bin/sh\nfor a in "$@"; do printf '%s|' "$a" >> ${calls}; done\necho >> ${calls}\n${fail ? `case "$*" in ${fail}*) echo "refused: $*" >&2; exit 1;; esac\n` : ''}case "$*" in "orchestrate merge"*) printf '%s\\n' '${merged}';; esac\n`, { mode: 0o755 });
+  const { promise: result, resolve } = Promise.withResolvers<void>();
   const env: NodeJS.ProcessEnv = { ...GIT_ENV, PATH: `${bin}:${process.env.PATH}`, SLCODE_SESSION_ID: 'self1234', SLCODE_SELF_END: '1' };
   const told: string[] = [];
   const noTeam: FlowTeam = { start: async () => { throw new Error('no teammates'); }, close: async () => {} };
-  const f = new Flow({ dir: path.join(root, 'flow'), cwd: cwd ?? root, stateDir: path.join(root, 'state'), env, log: () => {}, team: noTeam, plugins: () => [], tell: (_from, text) => { told.push(text); } });
+  const f = new Flow({ dir: path.join(root, 'flow'), cwd: cwd ?? root, stateDir: path.join(root, 'state'), env, log: () => {}, team: noTeam, plugins: () => [], tell: (_from, text) => { told.push(text); resolve(); } });
   await f.enter(flowFile(name), undefined, vars);
   const read = () => (fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').trim().split('\n').filter(Boolean) : []);
-  // 닫기는 1초 늦춰 따로 돈다 (land·abandon 스크립트)
+  // abandon 만 스크립트에서 1초 늦춰 닫는다
   const settle = async () => { for (let i = 0; i < 160 && !read().some((c) => c.startsWith('close|')); i++) await new Promise((r) => setTimeout(r, 25)); };
   const output = () => (f.status().view?.runs ?? []).map((x) => fs.readFileSync(x.log, 'utf8')).join('');
   // land·abandon 은 동기 노드가 아니라 select 가 기다리지 않는다 — 실패하면 일하던 노드로 돌아가며 메시지가 온다
-  const failed = async () => { for (let i = 0; i < 160 && !told.length; i++) await new Promise((r) => setTimeout(r, 25)); return { node: f.status().view?.node, text: told.join('\n') + output() }; };
-  return { f, root, calls: read, told, settle, output, failed };
+  const failed = async () => { await result; return { node: f.status().view?.node, text: told.join('\n') + output() }; };
+  return { f, root, calls: read, told, result, settle, output, failed };
 }
 
 /** main 에 커밋 하나인 repo 와 그 위의 worktree (팀원이 일하는 곳) */
@@ -191,7 +193,7 @@ function repoWithWorktree(): { work: string; wt: string } {
 
 test('등록 tool 의 dir·wt: dir 은 없으면 만들고 --cwd 로, wt 는 --worktree 와 팀원 flow 의 wt=true 로. 둘 다 주면 띄우지 않고 일하던 노드로', async () => {
   for (const [name, exit, flow, back] of [['orchestrator', 'leader', 'leader', 'orchestrate'], ['orchestrator', 'worker', 'worker', 'orchestrate'], ['leader', 'worker', 'worker', 'lead']]) {
-    const vars = name === 'leader' ? { parent: 'orch0001' } : {};
+    const vars: Record<string, string> = name === 'leader' ? { parent: 'orch0001' } : {};
     let r = await scriptRun(name, vars);
     const dir = path.join(r.root, 'new', 'place');
     await r.f.tool(name, exit, { name: 'NX', instructions: 'go', dir });
@@ -227,13 +229,13 @@ test('worktree 가 아닌 팀원: sync·merge 는 할 것이 없다고만 하고
   }
 });
 
-test('worktree 팀원의 land: 합치고(worker squash, leader no-ff) → 보고 → worktree 정리 → 닫기. 커밋하지 않은 변경이나 이 브랜치에서 갈라진 브랜치가 있으면 아무것도 하지 않고 일하던 노드로', async () => {
+test('worktree 팀원의 land: 합치고(worker squash, leader no-ff) → 보고 → worktree 정리. 커밋하지 않은 변경이나 이 브랜치에서 갈라진 브랜치가 있으면 아무것도 하지 않고 일하던 노드로', async () => {
   for (const [name, node] of [['worker', 'work'], ['leader', 'lead']]) {
     const { work, wt } = repoWithWorktree();
     let r = await scriptRun(name, { parent: 'p1', wt: 'true' }, wt);
     await r.f.next(name, 'land', { summary: 'done', message: 'feat: x' });
-    await r.settle();
-    assert.deepEqual(r.calls(), [`orchestrate|merge|${name}|--|feat: x|`, 'mail|p1|landed: done|', 'team|clean-worktree|--self|', 'close|self1234|'], name);
+    await r.result;
+    assert.deepEqual(r.calls(), [`orchestrate|merge|${name}|--|feat: x|`, 'mail|p1|landed: done|', 'team|clean-worktree|--self|'], name);
     await r.f.close();
     // 커밋하지 않은 변경
     fs.writeFileSync(path.join(wt, 'wip.txt'), 'x\n');

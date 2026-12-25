@@ -29,7 +29,7 @@ export class AgentSession {
   export fn send(text, origin, attachments, handoff) {
     role: 벤더별 입력. 핸드오프는 벤더에 보내는 글에만 붙인다.
   }
-  role: 추상. emit 은 session.state 면 state 를 갱신하고 raw 가 켜져 있으면 벤더 원문을 실어 로그에 남기며 구독자에게 낸다. 구독자가 받는 중에 낸 이벤트는 지금 이벤트를 모든 구독자에게 낸 뒤에 낸다 — 구독자는 기록과 같은 순서로 받는다(state 는 emit 때 바로 바뀐다). core 가 idle 에 밀린 메일을 넣으면 카드가 running 다음에 idle 을 받던 문제 (ticket slcode-notify-ask-running)
+  role: finalTurn은 core가 이번 턴 이후 세션을 닫을 때 표시한다. 추상. emit 은 session.state 면 state 를 갱신하고 raw 가 켜져 있으면 벤더 원문을 실어 로그에 남기며 구독자에게 낸다. 구독자가 받는 중에 낸 이벤트는 지금 이벤트를 모든 구독자에게 낸 뒤에 낸다 — 구독자는 기록과 같은 순서로 받는다(state 는 emit 때 바로 바뀐다). core 가 idle 에 밀린 메일을 넣으면 카드가 running 다음에 idle 을 받던 문제 (ticket slcode-notify-ask-running)
   export fn info() -> SessionInfo {
     role: meta + state + live + seq
   }

@@ -93,7 +93,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       if (process.env.FAKE_CODEX_FLOW_CMD && /You work on node \[|take an exit|^<slcode-flow-enter:/.test(text)) {
         execFile('bash', ['-c', process.env.FAKE_CODEX_FLOW_CMD], (e, stdout, stderr) => {
           notify('item/agentMessage/delta', { threadId: thread.id, turnId: 't-1', itemId: 'msg-1', delta: `${stdout}${stderr}` });
-          notify('turn/completed', { threadId: thread.id, turn: { id: 't-1', status: 'completed', error: null, durationMs: 1, items: [] } });
+          notify('turn/completed', { threadId: thread.id, turn: { id: 't-1', status: e ? 'failed' : 'completed', error: e ? { message: e.message } : null, durationMs: 1, items: [] } });
         });
         return;
       }

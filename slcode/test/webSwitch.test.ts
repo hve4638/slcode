@@ -545,6 +545,18 @@ async function openTestCard(t: TestContext) {
   return { b, mount };
 }
 
+test('카드: land 성공은 일반 안내로, 실패는 오류로 표시한다', { skip: !chrome && 'chrome 없음' }, async (t) => {
+  const card = await openTestCard(t);
+  if (!card) return;
+  const { b, mount } = card;
+  await mount();
+  const messages = ['land 처리가 완료됐습니다. 이번 턴이 끝나면 세션이 종료됩니다.', 'land 실패'];
+  await b.ev(`emit(...${JSON.stringify(messages.map(message => ({ kind: 'error', message })))})`);
+  await b.until(`document.querySelector('.col .meta.err')?.textContent === 'land 실패'`, 'land 실패 표시');
+  assert.deepEqual(await b.ev(`[...document.querySelectorAll('.col .notice, .col .meta.err')].map(n => [n.className, n.textContent])`),
+    [['notice', messages[0]], ['meta err', messages[1]]]);
+});
+
 test('카드: allow-scripts 안에서 비동기 질문에 답한다', { skip: !chrome && 'chrome 없음' }, async (t) => {
   const card = await openTestCard(t);
   if (!card) return;

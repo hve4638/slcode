@@ -81,6 +81,8 @@ export abstract class AgentSession {
   readonly id: string;
   readonly log: EventLog;
   state: SessionState = 'starting';
+  /** 이번 턴이 끝나면 core 가 닫는다. 벤더 큐에서도 다음 턴을 시작하지 않는다 */
+  finalTurn = false;
   protected seq: number;
   protected listeners = new Set<(e: LoggedEvent) => void>();
   protected readonly rawOn: boolean;

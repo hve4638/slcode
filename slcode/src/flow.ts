@@ -66,7 +66,7 @@ type Result = { view: FlowView; decided?: string; wait?: boolean; trail?: FlowTr
 /** 붙잡은 next — view 는 풀릴 때 돌려줄 친 노드의 view */
 /** tool 의 답 — call 이면 끝난 결과, wait 면 5분이 지나거나 끊겨 먼저 답했다(결과는 메시지로). 둘 다 없으면 leave 로 멈췄다 */
 type ToolResult = { view: FlowView; call?: FlowCall; wait?: boolean; tool?: string };
-type Hold = { view: FlowView; decided?: string; resolve: (r: Result) => void; timer: NodeJS.Timeout; off: () => void };
+type Hold = { view: FlowView; decided?: string; resolve: (r: Result) => void; timer?: NodeJS.Timeout; off: () => void };
 /** 찾아 읽은 flow — start 에 그대로 넘긴다 */
 export type Prepared = { name: string; file: string; def: FlowDef };
 export type TeamNode = Extract<FlowNode, { kind: 'team' }>;
@@ -112,6 +112,8 @@ export class Flow {
     plugins: () => FlowPlugin[];
     /** 지나온 길을 메인에게 — from 은 flow:<이름> */
     tell: (from: string, text: string) => void;
+    /** 성공하면 세션을 마칠 선만 결과까지 기다린다. end 를 저장한 뒤 호출해 마지막 답변 안내를 받는다 */
+    finalExit?: (file: string, flow: string, exit: string) => (() => string) | undefined;
     /** 동기 노드·tool 을 기다리는 상한 — 시험만 바꾼다 */
     syncWaitMs?: number; toolWaitMs?: number; toolStepLimit?: number;
   }) {
@@ -327,23 +329,25 @@ export class Flow {
     return { view: this.view(st)!, call: c };
   }
 
-  private go(st: FlowState, to: string, from: string, label: string) {
-    this.advance(st, to, from, label).catch((err) => { this.release(); this.o.log(`flow ${st.flow}: after ${label}: ${(err as Error).message}`); });
+  private go(st: FlowState, to: string, from: string, label: string, finish?: () => string) {
+    this.advance(st, to, from, label, finish).catch((err) => { this.release(); this.o.log(`flow ${st.flow}: after ${label}: ${(err as Error).message}`); });
   }
 
   /** 메인이 고른 길(또는 start)을 이어 간다. 바로 뒤가 sync 스크립트 노드면 답을 붙잡고, 아니면 곧 wait 로 */
   private walk(st: FlowState, to: string, from: string, label: string, decided: string | undefined, signal?: AbortSignal): Promise<Result> {
     const view = this.view(st)!, next = st.def.nodes[to];
     const r: Result = { view, ...(decided !== undefined ? { decided } : {}), wait: true };
-    if (next.kind !== 'script' || !next.sync) { this.go(st, to, from, label); return Promise.resolve(r); }
+    const finish = decided === undefined ? undefined : this.o.finalExit?.(st.file, st.flow, decided);
+    if (next.kind !== 'script' || (!next.sync && !finish)) { this.go(st, to, from, label); return Promise.resolve(r); }
     this.release();
     const held = new Promise<Result>((resolve) => {
       const onAbort = () => this.release();
       signal?.addEventListener('abort', onAbort, { once: true });
-      this.hold = { view, ...(decided !== undefined ? { decided } : {}), resolve, timer: setTimeout(onAbort, this.o.syncWaitMs ?? SYNC_WAIT_MS), off: () => signal?.removeEventListener('abort', onAbort) };
+      const timer = finish ? undefined : setTimeout(onAbort, this.o.syncWaitMs ?? SYNC_WAIT_MS);
+      this.hold = { view, ...(decided !== undefined ? { decided } : {}), resolve, timer, off: () => signal?.removeEventListener('abort', onAbort) };
     });
     if (signal?.aborted) this.release();
-    this.go(st, to, from, label);
+    this.go(st, to, from, label, finish);
     return held;
   }
 
@@ -363,7 +367,7 @@ export class Flow {
 
   /** to 에 들어가 스크립트 노드를 차례로 실행하고 에이전트·팀원 노드·끝에서 멈춘다. 노드에 들어가는 횟수는 세지 않는다 (ticket slcode-orchestrate-rules, 사용자 결정 2026-12-04 — 방문 한도를 없애고 대신하는 안전장치도 두지 않는다). from 은 이번 걸음을 시작한 노드, label 은 고른 선.
    *  메인에게 할 일이 생기는 곳(에이전트 노드·끝·막힘)에서 멈추면 지나온 길을 메인에게 보낸다. 끝났는데 바깥 flow 가 있으면 빼고 바깥으로 돌아간다 */
-  private async advance(st: FlowState, to: string, from: string, label: string): Promise<void> {
+  private async advance(st: FlowState, to: string, from: string, label: string, finish?: () => string): Promise<void> {
     for (let target = to; ;) {
       const n = st.def.nodes[target];
       if (n.kind === 'agent') {
@@ -383,7 +387,7 @@ export class Flow {
         break;
       }
       if (n.kind === 'end') { st.node = target; st.state = 'ended'; this.o.log(`flow ${st.flow} ended`); break; }
-      if (!n.sync) this.release(); // sync 가 아닌 스크립트 — 기다리던 next 를 푼다
+      if (!n.sync && !finish) this.release(); // sync 가 아닌 스크립트 — 기다리던 next 를 푼다
       const seq = ++this.seq;
       st.node = target; st.state = 'running';
       const step = await this.run(st, target, n.run, from, seq);
@@ -406,12 +410,14 @@ export class Flow {
     this.write();
     this.o.onChange?.(last);
     if (back) this.o.onChange?.(this.view()); // 바깥 flow 로 (ticket slcode-flow-stack)
+    const finalGuide = st.state === 'ended' ? finish?.() : undefined;
     this.o.onIdle?.();
     if (!t || !mainTurn) return;
     // 붙잡은 next 가 있으면 메시지 대신 그 답으로 (동기 노드)
     const h = this.take(), v = this.view(st)!, b = back ? this.view()! : undefined;
+    if (finalGuide) v.guide = finalGuide;
     if (h) h.resolve({ view: v, ...(h.decided !== undefined ? { decided: h.decided } : {}), trail: t, ...(b ? { back: b } : {}) });
-    else this.o.tell(`flow:${st.flow}`, trailText(st.flow, t, v, b));
+    else if (!finalGuide) this.o.tell(`flow:${st.flow}`, trailText(st.flow, t, v, b));
   }
 
   private run(st: FlowState, node: string, command: string, from: string, seq: number): Promise<{ node: string; command: string; code: number | null; signal?: string | null; log: string }> {
@@ -590,7 +596,7 @@ export function flowText(r: { view: FlowView | null; decided?: string; wait?: bo
   if (r.call) return toolText(v.flow, r.call);
   if (r.wait && r.tool !== undefined) return `[${v.node}] tool ${r.tool} is still running. Its result comes to this session as a message. End your turn now.`;
   // 동기 노드만 지나 멈췄다 — 메시지로 갈 글을 그대로 (ticket slcode-builtin-orchestrate)
-  if (r.trail) return trailText(v.flow, r.trail, v, r.back);
+  if (r.trail) return trailText(v.flow, r.trail, v, r.back) + (v.state === 'ended' && v.guide ? `\n${v.guide}` : '');
   const text = viewText(r, v, self, tagGuide);
   // 바깥 flow 가 기다리는 것을 맨 위의 글 끝에 (사용자 결정 2026-11-29)
   const going = v.state === 'waiting' || v.state === 'running' || v.state === 'blocked';

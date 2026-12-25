@@ -24,6 +24,9 @@ import { failLabel, toolArg, toolIcon, toolLabel, toolName, toolView } from './t
 // 플러그인에 묻는 요청 번호 — 문서에 하나. 카드 안 사이드챗 칸은 두 화면이 같은 창의 message 로 답을 받는다 (ticket card-side-pane)
 let hostSeq = 0;
 
+// core.ts의 session.notice도 error 이벤트로 온다. land 성공 안내만 일반 안내로 표시한다.
+const LAND_NOTICE = 'land 처리가 완료됐습니다. 이번 턴이 끝나면 세션이 종료됩니다.';
+
 export const STATE_LABEL = { starting: '시작 중', idle: '대기', running: '실행 중', requires_action: '응답 필요', exited: '종료', disconnected: '연결 끊김' };
 const fmtTok = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(n % 1e6 ? 1 : 0)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
 
@@ -2001,7 +2004,7 @@ export function mountAgentFront(root, transport, opts = {}) {
         break;
       }
       case 'agent.command': endText(); commandRun(ev, e.at, live); if (live && ev.phase !== 'attached') hist.add(e.seq, `/${ev.name}${ev.args ? ` ${ev.args}` : ''}`); break;
-      case 'error': endText(); push(h('div', { class: 'meta err' }, ev.message)); break;
+      case 'error': endText(); push(h('div', { class: ev.message === LAND_NOTICE ? 'notice' : 'meta err' }, ev.message)); break;
       case 'review': {
         endText();
         const what = [`AI 검토 ${REVIEW[ev.decision] ?? ev.decision}`, ev.risk && `위험 ${RISK[ev.risk] ?? ev.risk}`, ev.action, ev.rationale].filter(Boolean).join(' · ');

@@ -507,6 +507,7 @@ export class AcpSession extends AgentSession {
     this.log.updateMeta({ updatedAt: Date.now() });
     if (this.ended) return;
     this.emit({ kind: 'session.state', state: 'idle' });
+    if (this.finalTurn) return;
     const next = this.queue.shift();
     if (next) { this.took(next.key); void this.startTurn(next.text, next.attachments); }
   }

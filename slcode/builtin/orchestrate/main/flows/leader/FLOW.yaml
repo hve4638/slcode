@@ -68,7 +68,7 @@ nodes:
         args: [summary, message?]
         guide: >-
           the user told you to land. It merges your commits (worktree only), sends the summary to leader:parent,
-          removes the worktree, and closes this session if it can
+          removes the worktree, and closes this session after your final answer if it can
       abandon: { to: abandon, args: [reason, key?], guide: the user agreed to drop the work }
   start-worker:
     # dir 은 없으면 만든다. wt 면 이 checkout 의 HEAD 에서 worktree 를 만들고(브랜치 이름은 -n 에서) 팀원 flow 의 wt 를 true 로 (사용자 2026-12-03)
@@ -103,7 +103,7 @@ nodes:
       fi
       if [ -n "${VAR_parent:-}" ]; then slcode mail "$VAR_parent" "landed: $ARG_summary" || exit 1; else echo "no parent set, so no report was sent: $ARG_summary"; fi
       if [ -n "$VAR_wt" ]; then slcode team clean-worktree --self || exit 1; fi
-      if [ "${SLCODE_SELF_END:-}" = 1 ]; then setsid -f sh -c 'sleep 1; slcode close "$0"' "$SLCODE_SESSION_ID" >/dev/null 2>&1; else echo "this session stays open (the user opened it, or it was started without selfEnd); the user closes it"; fi
+      if [ "${SLCODE_SELF_END:-}" != 1 ]; then echo "this session stays open (the user opened it, or it was started without selfEnd); the user closes it"; fi
     on: { ok: end, fail: lead }
   abandon:
     run: |

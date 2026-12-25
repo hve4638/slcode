@@ -301,6 +301,23 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     },
     plugins: () => flowPlugins(),
     tell: (from, text) => take(newMail({ from, to: sid, kind: 'flow', body: text })),
+    finalExit: (file, name, exit) => {
+      if (exit !== 'land' || (name !== 'worker' && name !== 'leader') || !team()?.selfEnd || session.finalTurn) return;
+      // 같은 이름의 프로젝트 flow 나 설치한 orchestrate 가 내장판을 가릴 수 있다.
+      const source = path.join(BUILTIN_DIR, 'orchestrate', 'main', 'flows', name, 'FLOW.yaml');
+      const linked = path.join(linksDir, SESSION_LINKS, 'orchestrate', 'flows', name, 'FLOW.yaml');
+      if (file !== source && file !== linked) return;
+      if (file === linked && !sessionCandidates(P.dir, BUILTIN_DIR).some(c => c.name === 'orchestrate' && c.builtin)) return;
+      return () => {
+        session.finalTurn = true;
+        // clean-worktree --self 가 다른 프로세스에서 남긴 removedAt 을 턴 끝의 meta 쓰기가 덮지 않게 한다.
+        const wt = logFile.meta.worktree && sessionMeta(P.sessionsDir, sid)?.worktree;
+        if (wt?.removedAt) logFile.meta.worktree = wt;
+        session.notice('land 처리가 완료됐습니다. 이번 턴이 끝나면 세션이 종료됩니다.');
+        if (calmForCommand()) setImmediate(closeAfterLand); // 이미 턴이 끝났으면 next 응답을 먼저 보낸다
+        return 'Land succeeded. Give the user your final answer now. This session closes when this turn ends.';
+      };
+    },
     onChange: (view) => { if (!closed) broadcast('session.flow', { id: sid, view }); }, // 화면의 flow 알약 (ticket slcode-flow-status-line)
   });
   // flow 의 팀원 노드를 맡은 팀원 — slcode flow next·status 는 리더의 flow 로 넘긴다. 판정한 턴이 끝나 쉬면 닫는다 (사용자 결정 2026-11-28)
@@ -850,7 +867,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
         }
       }
       if (typeof p.text !== 'string' || (!p.text.trim() && !att.length)) throw new CoreError(ERR.badRequest, 'text or attachments required');
-      if (closed) throw new CoreError(ERR.notLive, `session ${sid} is closing`); // 답하고 닫히는 팀원 — 리더 core 가 닫힌 뒤 다시 띄워 다시 보낸다
+      if (closed || (mail && session.finalTurn)) throw new CoreError(ERR.notLive, `session ${sid} is closing`); // 답하고 닫히는 팀원 — 리더 core 가 닫힌 뒤 다시 띄워 다시 보낸다
       for (const a of att) if (typeof a?.name !== 'string' || typeof a.mediaType !== 'string' || typeof a.data !== 'string') throw new CoreError(ERR.badRequest, 'attachment {name, mediaType, data}');
       // 기다리는 명령 뒤에, 턴 중이면 idle 까지 core 가 쥐고 있다가 하나씩 한 턴으로 (ticket slcode-queued-message-bubble, 사용자 결정 2026-11-08)
       const ref = typeof p.ref === 'string' ? p.ref : undefined;
@@ -1494,7 +1511,8 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     if (parentId) reportToParent(e);
     if (parentId && e.ev.kind === 'turn.start') { turnRef = nextRef; nextRef = null; }
     if (parentId && e.ev.kind === 'turn.end') answered = true;
-    if (e.ev.kind === 'session.state' && e.ev.state === 'idle') { maybeEndWithAnswer(); maybeEndDecided(); }
+    if (e.ev.kind === 'turn.end' && session.finalTurn) closeAfterLand();
+    if (e.ev.kind === 'session.state' && e.ev.state === 'idle' && !session.finalTurn) { maybeEndWithAnswer(); maybeEndDecided(); }
     if (e.ev.kind === 'turn.end' && logFile.meta.handoff?.pending?.started) {
       const h = logFile.meta.handoff;
       const rejected = !e.ev.ok && !e.ev.interrupted && (!e.ev.uuid || e.ev.errorKind === 'auth');
@@ -1525,6 +1543,10 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   // 기동 직후의 idle(다시 띄운 직후 포함)에는 닫지 않는다 — 턴이 끝난 뒤의 idle 만. 리더가 다시 시키면 리더 core 가 다시 띄운다(Children.reopen)
   let answered = false;
   let reported: Promise<void> = Promise.resolve();
+  // 중단·오류도 이번 턴의 끝이다. 구독자에게 turn.end 를 전하고 기존 부모 보고까지 마친 뒤 카드가 아는 종료 사유로 닫는다.
+  function closeAfterLand() {
+    void reported.then(() => close(team()?.endWithAnswer ? ANSWERED : 'closed by client'));
+  }
   /** 리더의 기다림 표지 — nextRef 는 지금 넣는 지시의 것, turnRef 는 그 지시가 연 턴의 것 (turn.start 에서 옮긴다). 턴 중에 보낸 지시는 큐에서 기다리므로
    *  지금 턴의 답이 그 지시의 답으로 가지 않게 한다 (ticket slcode-team-agent) */
   let nextRef: string | null = null, turnRef: string | null = null;
@@ -1631,7 +1653,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     if ((m.kind === 'closed' || m.kind === 'unlocked') && endWaits(m.from, `(${m.kind === 'closed' ? body : `the user cut teammate ${m.from} loose before it answered`})`)) return;
     // fast(기본, ticket slcode-team-agent 사용자 2026-11-07) — 턴 중이어도 바로 넣는다. Claude 는 다음 도구 결과와 함께 같은 턴에, Codex 는 지금 턴 뒤에 줄 선다.
     // lazy 는 밀려 있다가 idle 에 한 턴으로
-    if (!m.lazy && busy()) { deliverMail([m]); return; }
+    if (!session.finalTurn && !m.lazy && busy()) { deliverMail([m]); return; }
     pending.push(m);
     flushMail();
   }
@@ -1647,7 +1669,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   const calmForCommand = () => session.state === 'idle' || session.state === 'starting';
   /** 턴이 돌거나 벤더에 넣은 메시지가 남았다 — 첫 프롬프트 전 starting 에 넣은 것은 state 를 바꾸지 않는다.
    *  Codex·ACP 는 턴이 끝나면 idle 을 알린 뒤에 제 큐를 꺼낸다 — 그 idle 에 넣으면 줄 선 턴과 겹쳐 두 턴이 함께 시작됐다 (ticket mail-card-at-consume) */
-  const busy = () => !calmForCommand() || session.queued > 0;
+  const busy = () => session.finalTurn || !calmForCommand() || session.queued > 0;
   // 벤더에 넣었지만 아직 읽지 않은 것(메시지)이 앞에 — 벤더 쪽에 먼저 서 있다. 빼낼 수는 없다 (ticket mail-card-at-consume, 사용자 2026-12-06)
   const queueItems = (): QueueItem[] => [...session.unread().map((u): QueueItem => ({ id: u.id, kind: u.origin === 'mail' ? 'mail' : 'message', text: u.text })),
     ...waiting.map((w): QueueItem => ('cmd' in w ? { id: w.id, kind: 'command', text: waitingInput(w).text } : { id: w.id, kind: 'message', text: w.text, ...(w.att.length ? { attachments: w.att.length } : {}) }))];
@@ -1758,7 +1780,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   /** 돌고 있는 background task — 끝날 때까지 교체를 미룬다 */
   const bg = new Set<string>();
   /** 내려도 잃는 것이 초안뿐인 때 — 진행 턴·대기 승인·줄 선 턴·밀린 메시지·대기 ask·background task·inspect 토글·도는 flow 스크립트가 없다 */
-  const calm = () => !closed && !switching && session.state === 'idle' && !session.pendingApprovals().length
+  const calm = () => !closed && !session.finalTurn && !switching && session.state === 'idle' && !session.pendingApprovals().length
     && !(session instanceof ClaudeSession && session.queued) && !pending.length && !asks.size && !bg.size && !waiting.length && !draining && !flow.running;
   function maybeRetire() {
     if (!retire || retiring || !calm()) return;
