@@ -156,7 +156,9 @@ test('웹: 도구 줄은 도구 아이콘·화면 이름을 보이고, 펼치면
   Object.assign(process.env, { HOME: tmp('slcode-toolcard-home-'), ANTHROPIC_API_KEY: 'sk-ant-api03-FAKEKEYFAKEKEY', ANTHROPIC_BASE_URL: api.url, SLCODE_GRACE_SECS: '1' });
   const { serveSession } = await import('../src/serve.ts');
   const { connectSession } = await import('../src/client.ts');
-  const h = await serveSession({ dir: tmp('slcode-toolcard-'), cwd, web: true, permissionMode: 'bypassPermissions' });
+  const dir = tmp('slcode-toolcard-');
+  await (await import('../src/profiles.ts')).addProfile('edits', 'default', dir, ['claude.tool:Edit=on']);
+  const h = await serveSession({ dir, profile: 'edits', cwd, web: true, permissionMode: 'bypassPermissions' });
   const c = await connectSession(h.sock);
   const id = h.session.id;
   let ended = false;
