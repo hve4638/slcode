@@ -574,8 +574,8 @@ test('worktree: team new --worktree [이름] 은 리더 HEAD 에서 <이름> 브
   assert.match(kidInstr, new RegExp(`git worktree of your own: ${wa}, on branch feat-a, made from commit ${head.slice(0, 12)} of ${work} \\(branch main\\)`));
   assert.match(kidInstr, /slcode team clean-worktree --self/);
   assert.doesNotMatch(kidInstr, /merges the branch|do not merge/, '누가 합치는지는 지시하지 않는다');
-  assert.match(instr()[0], /--worktree \[name\]/);
-  assert.match(instr()[0], /slcode team clean-worktree <name or id>/);
+  assert.match(instr()[0], /slcode --help for team/);
+  assert.doesNotMatch(instr()[0], /slcode team clean-worktree <name or id>/);
   assert.doesNotMatch(instr()[0], /merge the branch/);
 
   const again = await cli(dir, lid, ['team', 'new', '--worktree', 'feat-a', '-t', '--', 'no-call'], {}, undefined, work);

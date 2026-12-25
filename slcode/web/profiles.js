@@ -120,14 +120,15 @@ export function profilesPanel(call, { openPrompt, previewDialog, h } = {}) {
     ctl);
 
   // ---------- 세션 구성 창에 건네는 조각 ----------
-  /** 일반 탭 — 쓸 system prompt (맨 위 "벤더 기본" 은 아무것도 덮어쓰지 않는다, 사용자 2026-11-21) */
+  /** 일반 탭 — 이름으로 고른 프롬프트가 없으면 프로필의 기본 지시를 쓴다 */
   function general(r) {
+    const compact = r.name === 'default';
     const cur = r.profile.prompt ?? '', chosen = S.prompts.find((x) => x.name === cur);
     return el('div', { class: 'prpanel prpart' },
       el('section', {}, el('h3', {}, 'system prompt'),
-        row({ label: '쓸 프롬프트', desc: chosen ? chosen.description || null : '벤더의 기본 프롬프트가 사용됩니다.',
+        row({ label: '쓸 프롬프트', desc: chosen ? chosen.description || null : compact ? 'Claude와 Codex는 시작할 때 짧은 지시 전체를 받습니다. 프롬프트 탭에는 설정 가능한 전체 원문이 보입니다.' : '벤더의 기본 프롬프트가 사용됩니다.',
           ctl: [el('select', { class: 'val', 'aria-label': '쓸 프롬프트', onchange: (e) => void (e.target.value ? set(r, `system-prompt=${e.target.value}`) : unset(r, 'system-prompt')) },
-            el('option', { value: '', selected: !cur }, '벤더 기본'),
+            el('option', { value: '', selected: !cur }, compact ? 'slcode 기본' : '벤더 기본'),
             S.prompts.map((x) => el('option', { value: x.name, selected: x.name === cur }, x.name))),
           el('button', { class: 'btn', onclick: () => openPrompt?.(chosen?.name ?? null) }, '편집')] })),
       childPart(r));

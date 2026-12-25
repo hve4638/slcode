@@ -28,7 +28,7 @@ export type ClaudeLoadSpec = { user: boolean; project: boolean; userMd: boolean;
 export type Units = Record<string, UnitValue>;
 /** plugins 는 플러그인별 싣기(on)와 part·옵션 값(on 이 없으면 rest 를 따른다), rest 는 plugins 에서 on 을 정하지 않은 플러그인(나중에 설치한 것 포함)을 실을지 —
  *  세션에 싣는 쪽(slcode-plugin agentPlugins.PluginLayer)이 이 꼴을 받는다.
- *  prompt 는 고른 system prompt 의 이름 (promptLibrary.ts, ticket slcode-prompt-library) — 없으면 벤더 기본(Claude Code 가 만드는 그대로, 덮어쓰지 않는다).
+ *  prompt 는 고른 system prompt 의 이름 (promptLibrary.ts, ticket slcode-prompt-library) — 없으면 프로필 기본값(default는 짧은 지시, 나머지는 벤더 기본).
  *  0.6.x 의 claude.{user,…,prompt} 는 읽지 않는다 — units 의 claude.user 등과 prompt 로 옮겼다(0.x 구판 호환 없음, 사용자 2026-12-02) */
 export type Profile = PluginLayer & { prompt?: string; units?: Units; child?: ChildPolicy };
 export const DEFAULT_PROFILE = 'default';
@@ -41,6 +41,10 @@ export const DEFAULT_PROFILE = 'default';
 // 늘 끄는 auto memory 도 claude.memory 켬으로 끄기 env 를 지워 설정에 맡긴다(설정이 없으면 Claude 기본, 켬)
 const DEFAULT_TRIM: Units = {
   'claude.contextFiles': 'claude-first', 'claude.attribution': false,
+  // 내장 스킬의 자동 안내만 숨긴다. 플러그인 스킬과 직접 입력한 슬래시 명령은 남긴다.
+  'claude.builtinSkills': false,
+  // 편집은 셸로 한다. 동적 루프만 끄고 고정 시각·주기 예약은 남긴다 (ticket default-profile-overhaul).
+  ...Object.fromEntries(['Edit', 'Write', 'NotebookEdit', 'ScheduleWakeup'].map((t) => [`claude.tool:${t}`, false])),
   // plan 모드는 slcode 권한 모드에 없고, ReportFindings 는 화면이 그리지 않으며, DesignSync·RemoteTrigger 는 claude.ai 계정 기능
   ...Object.fromEntries(['EnterPlanMode', 'ExitPlanMode', 'ReportFindings', 'DesignSync', 'RemoteTrigger'].map((t) => [`claude.tool:${t}`, false])),
   // default 가 읽지 않는 설정·CLAUDE.md·스킬 폴더를 고치거나, Claude Code 터미널·claude.ai 전용이거나, 꺼 둔 Agent·EnterWorktree 로 도는 스킬
@@ -65,7 +69,7 @@ export function loadSpec(u: Units = {}): ClaudeLoadSpec {
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 /** profile set 의 항목 키 — <키>=on|off(값을 고르는 항목은 그 값). 마디는 kebab 으로도 받는다(claude.user-md = claude.userMd) */
 const unitKeyOf = (key: string): string | null => { const k = key.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase()); return isUnitKey(k) ? k : null; };
-/** profile set 의 system prompt 키 — system-prompt=<프롬프트 이름>, --unset system-prompt 는 벤더 기본으로 */
+/** profile set 의 system prompt 키 — system-prompt=<프롬프트 이름>, --unset system-prompt 는 프로필 기본값으로 */
 const PROMPT_KEY = 'system-prompt';
 
 const clone = (p: Profile): Profile => JSON.parse(JSON.stringify(p));

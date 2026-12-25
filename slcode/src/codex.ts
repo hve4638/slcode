@@ -33,6 +33,8 @@ export type CodexOptions = {
   onConfig?: (openaiBaseUrl: string | null) => void;
   /** skills/extraRoots/set 으로 건 skill 폴더 → 에이전트 플러그인 이름 */
   skillRoots?: Map<string, string>;
+  /** default 프로필의 짧은 기본 지시. 새 thread에만 보낸다. */
+  baseInstructions?: string;
   /** 에이전트 플러그인의 지시문 — 새 thread 의 developerInstructions 에서 SLCODE_PROMPT 뒤에 */
   instructions?: string;
   /** 추가 지침 파일의 글 (contextFiles.extraFiles, ticket custom-context-files) — 새 thread 의 첫 턴 전에 user 역할 메시지로 넣는다(thread/inject_items) */
@@ -293,6 +295,7 @@ export class CodexSession extends AgentSession {
         catch (e) { this.notice(`플러그인 skill 을 싣지 못했습니다: ${(e as Error).message}`); }
       }
       const developerInstructions = [this.opts.slcode ?? SLCODE_PROMPT, this.opts.family, this.opts.instructions?.trim()].filter(Boolean).join('\n\n');
+      const instructions = { baseInstructions: this.opts.baseInstructions, developerInstructions };
       const pol = policyOf(this.mode);
       const base = { cwd: this.cwd, approvalPolicy: pol.approvalPolicy, approvalsReviewer: pol.approvalsReviewer, sandbox: sandboxModeOf(this.mode), ...(this.model ? { model: this.model } : {}),
         ...(this.windowUp ? { config: { model_context_window: this.windowUp } } : {}) };
@@ -310,12 +313,12 @@ export class CodexSession extends AgentSession {
         }
       }
       // slcode import --fork — 원본은 두고 갈라 낸 새 thread 로 (원본이 없으면 새 thread 로 대체하지 않고 실패)
-      // slcode 고정 지시는 새 thread 에만 — developer 메시지로 덧붙는다, 기본 프롬프트(baseInstructions)는 그대로 (ticket slcode-append-system-prompt, 사용자 결정 2026-10-17: 새 세션부터).
+      // slcode 고정 지시는 새 thread 에만 — default는 기본 지시도 교체한다 (ticket slcode-append-system-prompt, 사용자 결정 2026-10-17: 새 세션부터).
       // 에이전트 플러그인의 지시문은 그 뒤에 (ticket slcode-agent-plugin-codex)
       // slcode fork 의 복제 지점(meta.forkAt)이 있으면 그 turn 까지만
-      if (!r && this.log.meta.forkFrom) r = await this.request('thread/fork', { threadId: this.log.meta.forkFrom, ...base, developerInstructions, excludeTurns: true, ...(this.log.meta.forkAt ? { lastTurnId: this.log.meta.forkAt } : {}) });
+      if (!r && this.log.meta.forkFrom) r = await this.request('thread/fork', { threadId: this.log.meta.forkFrom, ...base, ...instructions, excludeTurns: true, ...(this.log.meta.forkAt ? { lastTurnId: this.log.meta.forkAt } : {}) });
       const fresh = !r;
-      r ??= await this.request('thread/start', { ...base, developerInstructions });
+      r ??= await this.request('thread/start', { ...base, ...instructions });
       // 추가 지침 파일 — developer 역할(developerInstructions)이 아니라 Codex 가 AGENTS.md 를 싣는 것과 같은 user 역할 메시지로. 대화 기록(rollout)에 남아 resume 에도 있고,
       // 압축 뒤에도 user 메시지로 남는다(codex-cli 0.172 실측 2026-12-12). 화면 알림은 오지 않는다. 새 thread 면 넣고, resume·fork 면 rollout 에 같은 글이 없을 때만
       // (글이 바뀌었다 — 일반 Claude Code 의 CLAUDE.md 와 같은 규칙, 사용자 2026-12-13). rollout 을 찾지 못하면 넣지 않는다. 못 넣어도 세션은 뜬다

@@ -25,7 +25,7 @@ import { corePaths, ensureDir, readOrCreateToken, sessionDir } from './paths.js'
 import { formatMail, newMail, parseMails, sendMail, sessionMeta } from './mail.js';
 import { CLAUDE_PREFIX, peerDir, peerName, startPeer } from './claudePeer.js';
 import { ANSWERED, Children, teamOf, teamOptionsError } from './children.js';
-import { familyPrompt, SLCODE_PROMPT } from './prompt.js';
+import { DEFAULT_BASE_PROMPT, DEFAULT_CODEX_PROMPT, DEFAULT_SLCODE_PROMPT, familyPrompt, SLCODE_PROMPT } from './prompt.js';
 import { listAgents, modelVendor } from './teamAgents.js';
 import { FLOW_TOOL_NAMES, PAIR_TOOL_NAME, TEAM_TOOL_NAMES, slcodeMcp, slcodeToolDocs } from './teamTools.js';
 import { enterText, Flow, FLOW_DIR, flowText, startVars, type Prepared } from './flow.js';
@@ -393,7 +393,13 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   // 기동 때 값으로 싣고, 저장만 해 둔 값(세션 구성 창의 '저장')은 다음 기동에 — 적용 대기는 지금 meta·프로필로 다시 구한 값과 견준다(session.units)
   const unitsOf = (p: Profile): Units => ({ ...p.units, ...logFile.meta.units });
   const units = unitsOf(prof.profile), uo = unitOptions(units, claude), spec = loadSpec(units);
-  const slcodeText = dropSections(SLCODE_PROMPT, uo.sections);
+  const compact = !acp && prof.name === DEFAULT_PROFILE;
+  const slcodeFull = compact ? DEFAULT_SLCODE_PROMPT : SLCODE_PROMPT;
+  const slcodeText = dropSections(slcodeFull, uo.sections);
+  // 명시한 판이나 직접 절을 뺀 Claude Code 글이 우선이다. 짧은 글은 이미 고정돼 있어 벤더 원문을 받지 않는다.
+  let basePrompt: string | undefined;
+  if (compact && codex) basePrompt = DEFAULT_CODEX_PROMPT;
+  else if (compact && !logFile.meta.prompt && (!uo.pin || !uo.sys.length)) basePrompt = DEFAULT_BASE_PROMPT;
   /** 프롬프트 칸 항목이 이 실행에서 켜져 있는가 — env 는 넘기는 값('1' 이면 꺼짐), 로드 키는 로드 설정, slcode 절은 뺐는지. 줄 하나가 항목인 것(skill 등)은 적힌 값, 없으면 켜짐.
    *  l 은 ClaudeSession.loaded — bare(항목을 얹기 전) 값을 주면 항목의 기본 */
   const unitNow = (k: string, u: UnitDef, l: ReturnType<ClaudeSession['loaded']> | null, bare = false): boolean | string | null => {
@@ -465,7 +471,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     try { entering = flow.prepare(opts.flow); startVars(entering, opts.flowVars); } catch (e) { EventLog.remove(P.sessionsDir, logFile.meta.id); throw e; }
   }
   // system prompt (ticket slcode-prompt-library, 사용자 2026-11-19) — 세션에 적힌 판의 저장 원본에 그 판의 설정을 입혀 보낸다. Claude Code 를 다시 돌리지 않는다:
-  // 모델별 문단은 가져올 때 고른 모델의 것이다. 판이 없거나 원본이 없으면 벤더 기본으로 띄우고 사유를 남긴다. 적힌 것이 없으면 벤더 기본 — SDK 에 덮어쓰지 않는다
+  // 모델별 문단은 가져올 때 고른 모델의 것이다. 판이 없거나 원본이 없으면 벤더 기본으로 띄우고 사유를 남긴다.
   let prompt: string[] | undefined, promptFailed: string | null = null;
   // 프롬프트 고정 (pinnedPrompt.ts, 사용자 2026-12-02 B안) — 받아 둔 글이 지금 항목·모델로 받은 것이면 그 글을. 없거나 낡았으면 이번에는 Claude Code 기본으로 띄우고 첫 턴 뒤에 받는다
   let pinWanted: string | null = null, pinCutsLost = false, pinGit: string | null = null;
@@ -474,6 +480,8 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   if (claude && logFile.meta.prompt) {
     const r = sessionPrompt(P.dir, logFile.meta.prompt, pinAt);
     if ('why' in r) promptFailed = r.why; else prompt = promptOption(r.blocks);
+  } else if (claude && basePrompt) {
+    prompt = [basePrompt];
   } else if (claude && uo.pin) { // slcode.pin 을 끈 세션(bare)은 고정하지 않고 받아 둔 글도 쓰지 않는다 — Claude Code 기본 글 (ticket slcode-profile-builtin-revamp)
     const basis = pinBasis({ env: uo.env, settings: uo.settings, spec, model: logFile.meta.model ?? null });
     const got = readPinned(logFile.dir);
@@ -512,7 +520,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   // worktree 의 가른 브랜치 (git config slcodeparent) — 지시문의 사실 (ticket slcode-team-worktree-self)
   const wtNow = logFile.meta.worktree, wtParent = wtNow && !wtNow.removedAt ? parentBranch(wtNow) : null;
   // 팀 지시 — Codex 는 팀원 도구가 없다 (tools false). ACP 세션은 stdio MCP 서버(mcpMain)로 같은 도구를 받는다
-  const familyFull = familyPrompt({ team: canTeam, leader: parentId, options: team(), tools: !codex && canTeam && uo.tools, agent: logFile.meta.agent, pair: logFile.meta.parent?.kind === 'pair' ? logFile.meta.parent.id : null, pairTool: !codex && uo.tools ? (acp ? 'slcode MCP server' : PAIR_TOOL_NAME) : null, agents: canTeam ? listAgents(cwd, P.dir) : [], flows: listFlows(cwd, P.dir, flowPlugins()).filter((f) => !f.hidden && !f.error), worktree: logFile.meta.worktree, parentBranch: wtParent, ...(acp ? { subagentTool: 'mcp_slcode_Subagent' } : {}) });
+  const familyFull = familyPrompt({ compact, team: canTeam, leader: parentId, options: team(), tools: !codex && canTeam && uo.tools, agent: logFile.meta.agent, pair: logFile.meta.parent?.kind === 'pair' ? logFile.meta.parent.id : null, pairTool: !codex && uo.tools ? (acp ? 'slcode MCP server' : PAIR_TOOL_NAME) : null, agents: canTeam ? listAgents(cwd, P.dir) : [], flows: listFlows(cwd, P.dir, flowPlugins()).filter((f) => !f.hidden && !f.error), worktree: logFile.meta.worktree, parentBranch: wtParent, ...(acp ? { subagentTool: 'mcp_slcode_Subagent' } : {}) });
   const family = dropSections(familyFull, uo.sections);
   // ACP 세션의 slcode 도구 — 에이전트가 이 판의 dist/mcpMain.js 를 stdio MCP 서버로 띄운다. 모델이 보는 도구 이름은 mcp_slcode_<도구>(agy 1.5.16) 또는 call_mcp_tool 의 ServerName·ToolName(1.5.28) — 자동 허락은 acp.acpTool 이 맞춘 mcp:slcode/<도구> 로 비교한다.
   // Claude 가 묻지 않는 것(팀원 도구·BackgroundStop·flow 도구·ReadPair)은 모드와 상관없이 허락한다 — BackgroundRun 은 Bash 처럼 모드대로
@@ -525,7 +533,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       mcpServers: !uo.tools ? [] : [{ name: 'slcode', command: process.execPath, args: [path.join(PKG, 'dist', 'mcpMain.js'), JSON.stringify({ cli: path.join(PKG, 'dist', 'cli.js'), cwd, team: canTeam })],
         env: Object.entries(env).filter((e): e is [string, string] => typeof e[1] === 'string').map(([name, value]) => ({ name, value })) }] })
     : codex
-    ? new CodexSession({ log: logFile, contextWindows: currentWindows(), env: codexEnv(), checkModel, permissionMode: opts.permissionMode ?? logFile.meta.permissionMode, raw: opts.raw, args: firstArgs, onConfig: (base) => gotBase(base), skillRoots: skillRoots(agentLoaded), instructions: agent?.append ?? '', context: instructionText(prepared), family, slcode: slcodeText })
+    ? new CodexSession({ baseInstructions: basePrompt, log: logFile, contextWindows: currentWindows(), env: codexEnv(), checkModel, permissionMode: opts.permissionMode ?? logFile.meta.permissionMode, raw: opts.raw, args: firstArgs, onConfig: (base) => gotBase(base), skillRoots: skillRoots(agentLoaded), instructions: agent?.append ?? '', context: instructionText(prepared), family, slcode: slcodeText })
     : new ClaudeSession({
       log: logFile, contextWindows: currentWindows(), env: firstEnv, checkModel, resume: logFile.meta.vendorSessionId, permissionMode: opts.permissionMode ?? logFile.meta.permissionMode, raw: opts.raw, ...(agent ? { agent } : {}),
       ...(firstConn && provider ? { connection: firstConn, thinking: claudeThinking(provider) } : {}), ...(load ? { load } : {}), ...(prompt ? { prompt } : {}), ...(hooks ? { hooks: hooks.sdkHooks() } : {}),
@@ -1081,6 +1089,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       const s = mine(p?.id);
       const cur = logFile.meta.prompt;
       const ours = [
+        ...(basePrompt ? [{ source: 'slcode' as const, text: basePrompt }] : []),
         { source: 'slcode' as const, text: slcodeText }, { source: 'team' as const, text: family }, { source: 'plugin' as const, text: agent?.append ?? '' },
         // 프로필 프롬프트의 글만 'prompt' — 고정한 글은 Claude Code 의 글이고, 끝에 붙인 git 상태만 slcode 것
         ...(logFile.meta.prompt ? prompt ?? [] : []).filter((t) => t !== SYSTEM_PROMPT_DYNAMIC_BOUNDARY).map((text) => ({ source: 'prompt' as const, text })),
@@ -1092,7 +1101,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
         try { const { system, context } = await s.systemPreview(); return { blocks: labelSystem(system, ours).map(tag), context }; }
         catch (e) { throw new CoreError(ERR.badRequest, (e as Error).message); }
       }
-      if (s instanceof CodexSession) return { blocks: [{ source: 'vendor', text: null }, ...ours.filter((o) => o.source !== 'prompt' && o.text.trim()).map((o) => ({ source: o.source, text: o.text.trim() }))], context: prepared.length ? [instructionText(prepared)] : [] };
+      if (s instanceof CodexSession) return { blocks: [...(basePrompt ? [] : [{ source: 'vendor' as const, text: null }]), ...ours.filter((o) => o.source !== 'prompt' && o.text.trim()).map((o) => ({ source: o.source, text: o.text.trim() }))], context: prepared.length ? [instructionText(prepared)] : [] };
       try { const { system, context } = await (s as ClaudeSession).systemPreview(); return { blocks: labelSystem(system, ours).map(tag), context }; }
       catch (e) { throw new CoreError(ERR.badRequest, (e as Error).message); }
     },
@@ -1120,7 +1129,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       const u = typeof p?.unit === 'string' ? unitDef(p.unit) : null;
       if (!u) throw new CoreError(ERR.badRequest, `unknown item: ${p?.unit}`);
       if ('section' in u) {
-        const text = slcodeSection(u.section) || slcodeSection(u.section, familyFull); // slcode 절이거나 팀 지시의 절
+        const text = slcodeSection(u.section, slcodeFull) || slcodeSection(u.section, familyFull); // slcode 절이거나 팀 지시의 절
         return { now: !uo.sections.includes(u.section), on: text ? [{ where: 'system', text }] : [], off: [] };
       }
       // slcode 도구 — 서버를 싣지 않았어도 도구 설명을 그대로 보인다 (ACP 의 이름은 mcp_slcode_<도구>). 프롬프트 고정은 글을 바꾸지 않는다
@@ -1177,7 +1186,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       if (retire || retiring) throw new CoreError(ERR.badRequest, 'this core is already being replaced');
       if (owner && !owner.follows) throw new CoreError(ERR.badRequest, 'the session owner cannot follow a core replacement (an older slcode started it)');
       logFile.updateMeta({ prompt: next });
-      log(`system prompt set to ${next ? `${next.name} v${next.version}` : 'the vendor default'} — replacing this core`);
+      log(`system prompt set to ${next ? `${next.name} v${next.version}` : 'the profile default'} — replacing this core`);
       retire = { conn, pkg: PKG };
       maybeRetire();
       return { ok: true };

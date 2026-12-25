@@ -84,8 +84,8 @@ test('claude: session.units 는 지금 값을, session.unitEffect 는 항목 하
   const { runCore } = await import('../src/core.ts');
   const { connectSession } = await import('../src/client.ts');
   type Eff = { now: boolean | string | null; on: { where: string; text: string }[]; off: { where: string; text: string }[] };
-  // default 는 Claude 사용자·프로젝트 설정을 읽지 않는다(사용자 2026-12-11) — 설정을 읽는 프로필로 띄운다
-  await (await import('../src/profiles.ts')).addProfile('reads', 'default', dir, ['claude.user=on', 'claude.project=on']);
+  // 세션을 연 뒤 추가한 사용자 스킬도 미리 보기에 들어오도록 시작 시점의 허용 목록을 쓰지 않는다.
+  await (await import('../src/profiles.ts')).addProfile('reads', 'default', dir, ['claude.user=on', 'claude.project=on', 'claude.builtin-skills=on']);
   const open = async () => {
     const h = await runCore({ dir, cwd: work, permissionMode: 'bypassPermissions', profile: 'reads' });
     const c = await connectSession(h.sock);
@@ -97,7 +97,7 @@ test('claude: session.units 는 지금 값을, session.unitEffect 는 항목 하
   try {
     // 지금 값은 글을 받지 않고 — slcode 는 auto memory 를 늘 끈다, 프로필 default 는 slcode 와 겹치는 Claude 도구를 막는다 (ticket slcode-profile-builtin-revamp)
     const { units } = await s.c.request('session.units', { id: s.id }) as { units: Record<string, boolean> };
-    assert.equal(Object.keys(units).length, 57, '표의 38 + default 가 막는 도구 줄 9 + 끄는 스킬 줄 10');
+    assert.equal(Object.keys(units).length, 61, '표의 38 + default 가 막는 도구 줄 13 + 끄는 스킬 줄 10');
     assert.equal(units['slcode.autoContextFiles'], true);
     assert.equal(units['claude.memory'], false);
     assert.equal(units['claude.featureFlags'], false, 'default 는 원격 기능 플래그를 끈다 (사용자 2026-12-10)');
@@ -171,8 +171,10 @@ test('claude: 저장한 항목은 다시 띄울 때 실린다 — slcode 절을 
   const { runCore } = await import('../src/core.ts');
   const { connectSession } = await import('../src/client.ts');
   const { EventLog } = await import('../src/eventLog.ts');
+  // 벤더 글을 고정하는 동작은 사용자 프로필에서 확인한다.
+  await (await import('../src/profiles.ts')).addProfile('pinned', 'default', dir, ['claude.tool:Write=on']);
   const open = async (resume?: string) => {
-    const h = await runCore({ dir, cwd: work, permissionMode: 'bypassPermissions', ...(resume ? { resume } : {}) });
+    const h = await runCore({ dir, cwd: work, permissionMode: 'bypassPermissions', ...(resume ? { resume } : { profile: 'pinned' }) });
     const c = await connectSession(h.sock);
     await c.request('core.own', { pid: process.pid });
     await c.request('session.attach', { id: h.session.id });
@@ -225,7 +227,7 @@ test('claude: 저장한 항목은 다시 띄울 때 실린다 — slcode 절을 
   }
 });
 
-test('claude: 프로필 bare 는 slcode 요소를 뺀다 — slcode 절·slcode 도구 없이, Claude Code 도구는 그대로, auto memory 는 끄지 않고 설정에 맡긴다 (ticket slcode-profile-builtin-revamp)', { timeout: 240000 }, async () => {
+for (const profile of ['default', 'bare']) test(`claude: ${profile}의 첫 요청에 실린 지시와 도구`, { timeout: 240000 }, async () => {
   const api = await sharedApi();
   const saved = { ...process.env };
   const home = tmp('home'), dir = tmp('state'), work = tmp('work');
@@ -233,17 +235,31 @@ test('claude: 프로필 bare 는 slcode 요소를 뺀다 — slcode 절·slcode 
   Object.assign(process.env, { HOME: home, ANTHROPIC_API_KEY: 'sk-ant-api03-FAKEKEYFAKEKEY', ANTHROPIC_BASE_URL: api.url, SLCODE_GRACE_SECS: '1' });
   const { runCore } = await import('../src/core.ts');
   const { connectSession } = await import('../src/client.ts');
-  const h = await runCore({ dir, cwd: work, permissionMode: 'bypassPermissions', profile: 'bare' });
+  const h = await runCore({ dir, cwd: work, permissionMode: 'bypassPermissions', profile });
   const c = await connectSession(h.sock);
   try {
     await c.request('core.own', { pid: process.pid });
     await c.request('session.attach', { id: h.session.id });
     const { units } = await c.request('session.units', { id: h.session.id }) as { units: Record<string, boolean> };
-    assert.deepEqual([units['slcode.display'], units['slcode.team'], units['slcode.tools'], units['slcode.pin'], units['claude.memory'], units['claude.agent']], [false, false, false, false, true, true]);
+    if (profile === 'bare') assert.deepEqual([units['slcode.display'], units['slcode.team'], units['slcode.tools'], units['slcode.pin'], units['claude.memory'], units['claude.agent']], [false, false, false, false, true, true]);
     const end = new Promise<void>((r) => c.onEvent((m: any) => { if (m.event === 'session.event' && m.params.ev.kind === 'turn.end') r(); }));
     await c.request('session.send', { id: h.session.id, text: 'one' });
     await end;
     const req = api.reqs.at(-1)!, all = req.system.join('\n');
+    const { DEFAULT_BASE_PROMPT, DEFAULT_SLCODE_PROMPT } = await import('../src/prompt.ts');
+    if (profile === 'default') {
+      assert.ok(all.includes(DEFAULT_BASE_PROMPT) && all.includes(DEFAULT_SLCODE_PROMPT));
+      assert.match(all, /# slcode subagents and teammates\nFor slcode sessions/);
+      // 지연 로드되는 웹 도구는 첫 요청에서 DeferredToolPlaceholder로 보인다. SDK의 전체 목록과 함께 확인한다.
+      const catalog = await c.request('session.catalog', { id: h.session.id }) as { ready: { tools: string[] } };
+      const tools = new Set([...req.tools, ...catalog.ready.tools]);
+      for (const t of ['Edit', 'Write', 'NotebookEdit', 'ScheduleWakeup']) assert.ok(!tools.has(t), t);
+      for (const t of ['Bash', 'Read', 'WebSearch', 'WebFetch', 'mcp__slcode__BackgroundRun', 'mcp__slcode__BackgroundStop', 'mcp__slcode__FlowTool', 'mcp__slcode__FlowNext']) assert.ok(tools.has(t), t);
+      const disp = await c.request('session.unitEffect', { id: h.session.id, unit: 'slcode.display' }) as { on: { text: string }[] };
+      assert.equal(disp.on[0].text, slcodeSection('slcode display', DEFAULT_SLCODE_PROMPT));
+      return;
+    }
+    assert.ok(!all.includes(DEFAULT_BASE_PROMPT));
     assert.ok(!/# slcode /.test(all), 'slcode 절이 없다');
     assert.ok(!req.tools.some((t) => t.startsWith('mcp__slcode__')), JSON.stringify(req.tools));
     assert.ok(req.tools.includes('Agent') && req.tools.includes('Workflow'), 'Claude Code 도구는 그대로');

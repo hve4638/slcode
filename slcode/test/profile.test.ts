@@ -43,10 +43,10 @@ test('기본 제공: default 는 slcode 추천(Claude 설정 읽지 않음, 겹�
   assert.deepEqual(listProfiles(dir).map((r) => [r.name, r.builtin]), [['default', true], ['bare', true]]);
   const def = getProfile('default', dir)!, bare = getProfile('bare', dir)!;
   assert.equal(def.rest, true);
-  assert.deepEqual(loadSpec(def.units), { user: false, project: false, userMd: false, builtinSkills: true, autoContextFiles: true, contextFiles: 'claude-first' },
+  assert.deepEqual(loadSpec(def.units), { user: false, project: false, userMd: false, builtinSkills: false, autoContextFiles: true, contextFiles: 'claude-first' },
     'Claude 사용자·프로젝트 설정은 읽지 않고(사용자 2026-12-11), 프로젝트 지침 파일만 slcode 가 Claude Code 규칙으로 싣는다 (사용자 2026-12-12)');
   const d = unitOptions(def.units!, true);
-  assert.deepEqual([d.disallow, d.env, d.sections, d.tools, d.pin], [['Agent', 'ListAgents', 'SendMessage', 'EnterWorktree', 'ExitWorktree', 'EnterPlanMode', 'ExitPlanMode', 'ReportFindings', 'DesignSync', 'RemoteTrigger'],
+  assert.deepEqual([d.disallow, d.env, d.sections, d.tools, d.pin], [['Agent', 'ListAgents', 'SendMessage', 'EnterWorktree', 'ExitWorktree', 'Edit', 'Write', 'NotebookEdit', 'ScheduleWakeup', 'EnterPlanMode', 'ExitPlanMode', 'ReportFindings', 'DesignSync', 'RemoteTrigger'],
     { CLAUDE_CODE_DISABLE_WORKFLOWS: '1', CLAUDE_CODE_DISABLE_FEATURE_FLAGS: '1' }, [], true, true]);
   assert.deepEqual(d.settings, { attribution: false, skillOverrides: Object.fromEntries(['update-config', 'fewer-permission-prompts', 'init', 'run-skill-generator', 'keybindings-help', 'plugin-authoring', 'doctor', 'design', 'design-sync', 'batch'].map((s) => [s, 'off'])) },
     '커밋 표기 안내와 slcode 에 맞지 않는 내장 스킬을 끈다 (사용자 2026-12-12)');
@@ -135,6 +135,9 @@ test('Claude 로드: 출처는 settingSources 로, CLAUDE.md 만 끄면 claudeMd
   const plug = tmp('plug');
   write(plug, { 'skills/hello/SKILL.md': 'x' });
   const env = { HOME: home };
+  const def = loadSpec(BUILTIN_PROFILES.default.units);
+  assert.deepEqual(claudeLoad(def, cwd, env, []).skills, []);
+  assert.deepEqual(claudeLoad(def, cwd, env, [{ name: 'core', path: plug }]).skills, ['core:hello']);
   const all = { user: true, project: true, userMd: true, builtinSkills: true, autoContextFiles: false, contextFiles: null };
   assert.deepEqual(claudeLoad(all, cwd, env, []), { settingSources: ['user', 'project', 'local'], claudeMdExcludes: [], skills: null, env: {}, pluginsOff: [], instructions: '', files: [], extra: { files: [], text: '', report: [] } });
   assert.deepEqual(claudeLoad({ ...all, user: false, project: false, userMd: false, builtinSkills: false }, cwd, env, [{ name: 'core', path: plug }]),
@@ -167,7 +170,7 @@ test('CLI: profile add·set·list, new --profile 은 없는 이름을 열기 전
   assert.equal(set.code, 0, set.stderr);
   assert.match(set.stdout, /^basic\n  plugins  core\n  claude   user off · project on · builtin skills hidden\n  items    claude\.memory=on slcode\.display=off /m);
   const list = await run(dir, ['profile', 'list']);
-  assert.match(list.stdout, /^default \(built-in\)\n  plugins  all\n  claude   user off · project off · instruction files claude-first · builtin skills shown\n  items    claude\.agent=off claude\.workflow=off /m);
+  assert.match(list.stdout, /^default \(built-in\)\n  plugins  all\n  claude   user off · project off · instruction files claude-first · builtin skills hidden\n  items    claude\.agent=off claude\.workflow=off /m);
   assert.match(list.stdout, /^bare \(built-in\)\n  plugins  none\n  claude   user on · project on · builtin skills shown\n/m);
   const nope = await run(dir, ['new', '.', '--profile', 'nope']);
   assert.equal(nope.code, 2);
@@ -391,6 +394,6 @@ test('화면 요청(profile.*): 웹 api·카드 start-call 이 CLI 와 같은 �
 
 test('요약 줄은 끈 항목을 이름으로 — 도구는 도구 이름, slcode 절은 하나로 묶고 셋 넘으면 외 N (ticket profile-start-friction)', () => {
   const dir = tmp('state');
-  assert.equal(profileSummary(getProfile('default', dir)!), '플러그인 전부 · Claude 설정 끔 · 지침 파일 CLAUDE.md 우선 · 끈 항목 Agent, Workflow, ListAgents 외 20');
+  assert.equal(profileSummary(getProfile('default', dir)!), '플러그인 전부 · Claude 설정 끔 · 지침 파일 CLAUDE.md 우선 · 내장 skill 숨김 · 끈 항목 Agent, Workflow, ListAgents 외 24');
   assert.equal(profileSummary({ plugins: {}, rest: true, units: { 'claude.web': false, 'claude.git': false } }), '플러그인 전부 · Claude 사용자 설정 · 프로젝트 설정 · 끈 항목 WebFetch·WebSearch, git');
 });

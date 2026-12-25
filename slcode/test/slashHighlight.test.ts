@@ -415,8 +415,8 @@ test('웹: 사이드바는 고정 글 줄·활동 기록·"세션 구성" 한 �
   const { serveSession } = await import('../src/serve.ts');
   const { connectSession } = await import('../src/client.ts');
   const sdir = tmp('slcode-side-');
-  // default 는 Claude 사용자·프로젝트 설정을 읽지 않는다(사용자 2026-12-11) — 설정을 읽는 프로필로 띄운다
-  await (await import('../src/profiles.ts')).addProfile('reads', 'default', sdir, ['claude.user=on', 'claude.project=on']);
+  // 스킬 탭에서 사용자 스킬과 내장 스킬을 모두 확인한다.
+  await (await import('../src/profiles.ts')).addProfile('reads', 'default', sdir, ['claude.user=on', 'claude.project=on', 'claude.builtin-skills=on']);
   const h = await serveSession({ dir: sdir, cwd: tmp('slcode-side-work-'), web: true, permissionMode: 'default', profile: 'reads' });
   const c = await connectSession(h.sock);
   try {

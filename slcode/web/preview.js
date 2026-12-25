@@ -345,7 +345,12 @@ export function previewDialog(h, rpc, get, { inline = false } = {}) {
   }
 
   // ---- 세션 탭·고급 설정 탭 (ticket slcode-session-config-session-tab, 사용자 2026-11-30) — 세션 탭은 하네스(벤더를 이 화면에서는 하네스라 부른다, 사용자 2026-11-30)·모델·프로바이더, 프롬프트 출처, 그 밖의 세션 상태를 읽기 전용으로. 켜고 끄는 것은 플러그인·AGENTS.md·고급 설정 탭에
-  const promptText = (sv) => (!sv.prompt || !sv.prompt.name ? `${vendorTag(sv.vendor)} 기본` : sv.prompt.failed ? `${vendorTag(sv.vendor)} 기본 (${sv.prompt.name} 적용 못 함)` : `프로필 프롬프트 ${sv.prompt.name} v${sv.prompt.version}`);
+  function promptText(sv) {
+    if (sv.prompt?.failed) return `${vendorTag(sv.vendor)} 기본 (${sv.prompt.name} 적용 못 함)`;
+    if (sv.prompt?.name) return `프로필 프롬프트 ${sv.prompt.name} v${sv.prompt.version}`;
+    if (sv.profile === 'default' && (sv.vendor === 'claude' || sv.vendor === 'codex')) return '프로필 기본';
+    return `${vendorTag(sv.vendor)} 기본`;
+  }
   const promptNote = (sv) => (sv.prompt?.failed ? sv.prompt.failed : sv.prompt?.name && sv.prompt.latest == null ? '지워진 프롬프트입니다' : sv.prompt?.name && sv.prompt.latest > sv.prompt.version ? `새 판 v${sv.prompt.latest} 이 있습니다` : null);
   // on 은 저장된 값(다음에 뜰 때 실을 것) — 지금 실린 것과 다르면 gone(실려 있지만 빠질 것)·later(아직 안 실림). '저장' 은 다시 띄우지 않으므로 이 상태가 남는다 (사용자 2026-12-02)
   const plugState = (p) => (p.gone ? '다시 띄우면 빠짐' : !p.on ? '꺼짐' : p.later ? '다시 띄우면 실림' : p.stale ? '설정 바뀜' : '켜짐');

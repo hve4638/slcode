@@ -143,8 +143,8 @@ test('claude: session.promptPreview 는 세션이 실제로 보내는 system 과
   const { runCore } = await import('../src/core.ts');
   const { connectSession } = await import('../src/client.ts');
   const { SLCODE_PROMPT } = await import('../src/prompt.ts');
-  // default 는 Claude 사용자·프로젝트 설정을 읽지 않는다(사용자 2026-12-11) — 설정을 읽는 프로필로 띄운다
-  await (await import('../src/profiles.ts')).addProfile('reads', 'default', dir, ['claude.user=on', 'claude.project=on']);
+  // 출처를 구분할 수 있게 사용자·프로젝트 설정과 내장 스킬을 모두 켠다.
+  await (await import('../src/profiles.ts')).addProfile('reads', 'default', dir, ['claude.user=on', 'claude.project=on', 'claude.builtin-skills=on']);
   const h = await runCore({ dir, cwd: work, permissionMode: 'bypassPermissions', profile: 'reads' });
   const c = await connectSession(h.sock);
   await c.request('core.own', { pid: process.pid }); // 테스트가 소유자다 — 소유자가 없으면 core 는 기동 10초 뒤 'owner gone' 으로 닫혀 부하에서 턴이 끊겼다 (ticket slcode-tests-flaky-under-load)

@@ -224,6 +224,8 @@ test('웹 시작 화면의 프로필 창: 세션 구성 창과 같은 탭(첫 �
     // 기본 제공 프로필도 고친다 — 고친 값만 profiles.default 에 남고, 줄의 되돌리기와 ⋮ 메뉴의 되돌리기로 기본 제공 값에 돌아간다 (ticket builtin-profile-edit)
     await b.ev(`[...document.querySelectorAll('.prpage .pitem')].find((x) => x.querySelector('.nm').textContent === 'default').click()`);
     await b.until(`document.querySelector('.prpage .pvd > header .pvlead h2').textContent === 'default'`, 'default');
+    await b.ev(`[...document.querySelectorAll('.pvd .tabs button')].find((x) => x.textContent.startsWith('일반')).click()`);
+    assert.equal(await b.ev(`document.querySelector('.pvd select[aria-label="쓸 프롬프트"] option:checked').textContent`), 'slcode 기본');
     await b.ev(`[...document.querySelectorAll('.pvd .tabs button')].find((x) => x.textContent.startsWith('고급')).click()`);
     await b.ev(`document.querySelector('.uplist[data-page="claude"]')?.click()`); // 첫 쪽이면 Claude 쪽으로
     await b.ev(`(() => { const f = document.querySelector('.ufh'); if (f.getAttribute('aria-expanded') !== 'true') f.click(); })()`); // 펼친 무리는 프로필을 바꿔도 남는다

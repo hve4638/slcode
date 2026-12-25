@@ -2692,13 +2692,14 @@ export function mountAgentFront(root, transport, opts = {}) {
   // 바꾸면 턴이 끝난 뒤 core 가 같은 대화로 다시 뜨고 다음 턴부터 적용된다. 대화 전체가 캐시를 한 번 새로 쓴다. Codex·옛 core 는 없다
   function promptPart() {
     if (!sysp) return null;
+    const fallback = plugs?.profile === 'default' ? '프로필 기본' : '벤더 기본';
     const cur = sysp.current, newer = cur && sysp.latest != null && sysp.latest > cur.version;
     return h('div', { class: 'plugs' },
       // 적용하지 못하고 벤더 기본으로 떴으면 그렇게 보이고 사유는 title 로
-      kv([['쓰는 것', !cur ? '벤더 기본' : sysp.failed ? h('span', { title: sysp.failed }, `벤더 기본 (${cur.name} 적용 못 함)`) : `${cur.name}${sysp.latest == null ? ' (지워짐)' : ''}`],
+      kv([['쓰는 것', !cur ? fallback : sysp.failed ? h('span', { title: sysp.failed }, `벤더 기본 (${cur.name} 적용 못 함)`) : `${cur.name}${sysp.latest == null ? ' (지워짐)' : ''}`],
         ...(newer ? [['새로 저장됨', h('button', { disabled: promptBusy ? '' : null, onclick: () => setSystemPrompt(cur.name) }, promptBusy ? '턴이 끝나면 적용합니다' : '이 세션에 적용')]] : [])]),
       sysp.prompts.length ? h('select', { 'aria-label': '다른 프롬프트로 바꾸기', disabled: promptBusy ? '' : null, onchange: (e) => setSystemPrompt(e.target.value || null) },
-        h('option', { value: '', selected: cur ? null : '' }, '벤더 기본'),
+        h('option', { value: '', selected: cur ? null : '' }, fallback),
         ...sysp.prompts.map((x) => h('option', { value: x.name, selected: cur?.name === x.name ? '' : null }, x.name))) : null);
   }
   // 에이전트 플러그인 — 실은 것과 지금 설정이 다르면 다시 싣기 (다음 턴 전에 적용, 지시문은 새 세션부터). 시작 프로필(ticket slcode-session-profile)은 default 가 아닐 때만 — 실은 플러그인이 없어도(minimal) 보인다

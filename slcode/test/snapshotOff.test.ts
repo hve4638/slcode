@@ -48,7 +48,7 @@ test('claude: 지시문을 고친 뒤 resume 하면 새 판이 시스템 프롬�
   Object.assign(process.env, { HOME: home, ANTHROPIC_API_KEY: 'sk-ant-api03-FAKEKEYFAKEKEY', ANTHROPIC_BASE_URL: api.url, SLCODE_GRACE_SECS: '1' });
   const { runCore } = await import('../src/core.ts');
   const { connectSession } = await import('../src/client.ts');
-  const { SLCODE_PROMPT } = await import('../src/prompt.ts');
+  const { DEFAULT_BASE_PROMPT, DEFAULT_SLCODE_PROMPT } = await import('../src/prompt.ts');
   const plugin = async (text: string) => {
     fs.mkdirSync(path.join(src, 'main', 'instructions'), { recursive: true });
     fs.writeFileSync(path.join(src, 'slcode-plugin.json'), JSON.stringify({ name: 'snap', version: '1.0.0', parts: { main: {} } }));
@@ -81,7 +81,8 @@ test('claude: 지시문을 고친 뒤 resume 하면 새 판이 시스템 프롬�
     for (const s of now) {
       assert.match(s, /SNAP-MARKER-V2/, 'resume 에 지금 지시문');
       assert.doesNotMatch(s, /SNAP-MARKER-V1/, '기록된 옛 지시문은 나가지 않는다');
-      assert.ok(s.includes(JSON.stringify(SLCODE_PROMPT).slice(1, 40)), 'slcode 고정 지시도');
+      assert.ok(s.includes(JSON.stringify(DEFAULT_BASE_PROMPT).slice(1, -1)));
+      assert.ok(s.includes(JSON.stringify(DEFAULT_SLCODE_PROMPT).slice(1, -1)), '짧은 slcode 안내 전체');
     }
     assert.equal(new Set(now).size, 1, '같은 기동 안에서는 시스템 프롬프트가 턴마다 같다 (캐시)');
   } finally {
