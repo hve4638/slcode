@@ -137,6 +137,9 @@ test('claude: session.promptPreview 는 세션이 실제로 보내는 system 과
   fs.mkdirSync(path.join(home, '.claude/agents'), { recursive: true });
   fs.writeFileSync(path.join(home, '.claude/agents/my-agent.md'), '---\nname: my-agent\ndescription: test agent\n---\n\nbody\n');
   fs.writeFileSync(path.join(home, '.claude/CLAUDE.md'), '# mine\n');
+  const projectGuide = path.join(work, '.slcode/AGENTS.md');
+  fs.mkdirSync(path.dirname(projectGuide));
+  fs.writeFileSync(projectGuide, 'MY-PROJECT-GUIDE');
   const { runCore } = await import('../src/core.ts');
   const { connectSession } = await import('../src/client.ts');
   const { SLCODE_PROMPT } = await import('../src/prompt.ts');
@@ -158,7 +161,8 @@ test('claude: session.promptPreview 는 세션이 실제로 보내는 system 과
     const cached = () => Object.values(JSON.parse(fs.readFileSync(path.join(dir, 'list-cache.json'), 'utf8'))) as { at: number }[];
     assert.equal(cached().length, 1, '키 하나로 캐시');
     const at0 = cached()[0].at;
-    const early = await c.request('session.sources', { id }) as { skills: { name: string; source: string }[] };
+    const early = await c.request('session.sources', { id }) as { skills: { name: string; source: string }[]; memory: unknown[] };
+    assert.deepEqual(early.memory, [], '첫 턴 전 캐시에는 지침이 있어도 전달 근거가 없다');
     assert.deepEqual(early.skills.find((k) => k.name === 'my-skill')?.source, 'user', '첫 턴 전 출처');
     assert.equal(fs.existsSync(ran), false, '목록 실행도 훅을 돌리지 않는다');
     // 세션이 실제로 보내는 글과 같다 — 조각을 이으면 받은 system 의 글이 모두 들어 있다(조각 사이 빈 줄만 뺀다).
@@ -189,7 +193,7 @@ test('claude: session.promptPreview 는 세션이 실제로 보내는 system 과
     assert.ok(hk.skills.length > 1, 'Claude Code 내장 스킬도 목록에');
     assert.deepEqual(hk.agents.filter((x) => x.source !== 'builtin'), [{ name: 'my-agent', source: 'user', plugin: null, path: path.join(home, '.claude/agents/my-agent.md') }], '사용자 서브에이전트는 파일, 나머지는 내장');
     assert.ok(hk.agents.some((x) => x.source === 'builtin'), 'Claude Code 내장 서브에이전트');
-    assert.deepEqual(hk.memory, [{ path: path.join(home, '.claude/CLAUDE.md'), source: 'user' }], '첫 메시지에 붙는 지시 파일');
+    assert.deepEqual(hk.memory, [{ path: path.join(home, '.claude/CLAUDE.md'), source: 'user' }, { path: projectGuide, source: 'slcode' }], '첫 메시지에 붙는 지시 파일');
     assert.deepEqual(hk.styles, [{ name: 'my-style', source: 'user', plugin: null, path: path.join(home, '.claude/output-styles/my-style.md') }], 'output style 파일');
   } finally {
     c.close();

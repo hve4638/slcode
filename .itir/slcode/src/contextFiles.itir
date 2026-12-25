@@ -23,3 +23,9 @@ export fn extraFiles(text, cwd, home, known) -> ExtraLoad {
 export fn codexReads(cwd, codexHome) -> Path[] {
   role: Codex 가 스스로 읽는 지침 파일 — <CODEX_HOME>/AGENTS.override.md·AGENTS.md 와 작업 폴더·그 위 폴더의 AGENTS.override.md·AGENTS.md. 추가 지침 파일의 중복 견주기용(Codex 는 git 루트에서 멈추지만 더 위 폴더의 것을 빼도 손해는 그 파일을 싣지 않는 것뿐이다)
 }
+export fn slcodeFiles(cwd, home, known) -> InstructionFile[] {
+  role: 기존 지침 뒤에 홈의 .slcode/AGENTS.md, 가장 가까운 .git 파일이나 폴더가 있는 프로젝트 루트의 .slcode/AGENTS.md 순으로 싣는다. Git 밖이면 작업 폴더만 본다. 프로젝트 파일과 import의 실제 경로는 프로젝트 안으로 제한한다. 이미 고른 파일과 겹치면 건너뛰며 명시적 추가 파일은 이 뒤에 같은 실제 경로로 중복을 가린다.
+}
+export fn codexOrigins(text, cwd, home) -> InstructionFile[] {
+  role: Codex가 기록한 합친 지침 본문을 현재 CODEX_HOME과 Git 루트에서 작업 폴더 사이의 기본 지침 파일로 온전히 설명할 수 있을 때만 경로 후보를 준다. 경로는 항상 추정이다. 글에 적힌 경로는 열지 않는다.
+}

@@ -831,6 +831,17 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .side .sec > .row.dim { color: var(--acf-muted); }
 .acf .side .sec > button.row { border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
 .acf .side .sec > button.row:hover .v { text-decoration: underline; text-underline-offset: 2px; }
+.acf .side .ctx-toggle { display: flex; align-items: center; gap: 6px; width: 100%; padding: 2px 0 4px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.acf .side .ctx-toggle span { font-weight: 400; font-variant-numeric: tabular-nums; }
+.acf .side .ctx-toggle svg { width: 14px; height: 14px; margin-left: auto; stroke: currentColor; stroke-width: 2; fill: none; }
+.acf .side .ctx-toggle[aria-expanded=false] svg { transform: rotate(-90deg); }
+.acf .side .ctx small, .acf .side .ctx-from { font-size: 11.5px; color: var(--acf-muted); }
+.acf .side .ctx > .row .v { white-space: normal; overflow-wrap: anywhere; }
+.acf .side .ctx small { display: block; }
+.acf .side .ctx-from { flex: none; }
+.acf .side .ctx-more { background: none; border: 0; padding: 5px 0; font: inherit; text-align: left; color: var(--acf-muted); cursor: pointer; }
+.acf .side .ctx-more:hover { color: var(--acf-fg); text-decoration: underline; }
+.acf .side .ctx .row:hover { background: var(--acf-soft); border-radius: 4px; }
 .acf .side .sec .diff { display: flex; gap: 6px; flex: none; font: 12px var(--acf-mono); }
 .acf .side .sec .diff .add { color: var(--acf-ok); }
 .acf .side .sec .diff .del { color: var(--acf-err); }
@@ -2023,6 +2034,12 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .pvd .it[aria-current=true] { background: var(--acf-soft); font-weight: 600; }
 .acf .pvd .it .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .acf .pvd .it .sz { font-size: 12px; font-weight: 400; color: var(--acf-muted); white-space: nowrap; }
+.acf .pvd .memory .it[aria-current=true] { font-weight: inherit; }
+.acf .pvd .memory .it .nm, .acf .pvd .memory .it .sz { white-space: normal; overflow-wrap: anywhere; }
+.acf .pvd .memory .it .sz { max-width: 55%; text-align: right; }
+.acf .memory .pvb.doc section .lb .nm { font: 13px/1.5 var(--acf-mono); overflow-wrap: anywhere; user-select: text; }
+.acf .memory .pvb.doc section .lb code { font: inherit; }
+.acf .memory .pvb summary { cursor: pointer; font-size: 13px; padding: 5px 0; }
 .acf .pvd .it .bad { font-size: 12px; font-weight: 400; color: var(--acf-err); }
 .acf .pvd .it.off .nm { color: var(--acf-muted); } .acf .pvl .it.sub { padding-left: 26px; }
 .acf .pvd button.pback { flex: none; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--acf-muted); font-size: 14px; cursor: pointer; }
@@ -2567,3 +2584,13 @@ svg.gi { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; 
 .acf .links .menu .lk .n { flex: none; max-width: 60%; }
 .acf .links .menu .lk .p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--acf-muted); font-size: 11.5px; min-width: 0; }
 .acf .links .menu a.lk:hover { background: var(--acf-soft); }
+
+/* 좁은 카드에서도 파일 목록과 원문, 고급 설정의 스위치가 함께 보이도록 위아래로 놓는다. */
+@media (max-width: 840px) {
+  .acf dialog.pvd > header { height: auto; padding: 8px 12px; gap: 6px; flex-wrap: wrap; }
+  .acf dialog.pvd .tabs { order: 1; width: 100%; overflow-x: auto; }
+  .acf dialog.pvd .pvc.memory, .acf dialog.pvd .pvc.one.two > .pvb { grid-template-columns: minmax(0, 1fr); grid-template-rows: fit-content(38%) minmax(0, 1fr); }
+  .acf dialog.pvd .pvc.memory .pvl, .acf dialog.pvd .pvc.one.two .sxl { border-right: 0; border-bottom: 1px solid var(--acf-line); }
+  .acf dialog.pvd .pvc.one.two .sxl, .acf dialog.pvd .pvc.one.two .sxr { padding: 10px 14px; }
+  .acf dialog.pvd > header .pvhint { display: none; }
+}

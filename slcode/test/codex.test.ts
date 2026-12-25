@@ -461,3 +461,36 @@ test('codex: /플러그인:skill 은 활성 빌드의 name·path 로 부른다. 
   assert.deepEqual(await commands(), ['compact', 'other:b']);
   assert.deepEqual(await send('/core:newskill'), [], '꺼진 플러그인의 옛 경로가 목록에 남아도 보내지 않는다');
 });
+
+test('Codex 홈과 프로젝트 자동 지침은 user 메시지에 한 번만 들어가며 bare와 끈 프로필은 제외한다', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'slcode-codex-auto-'));
+  const cwd = path.join(dir, 'project/sub'), home = path.join(dir, 'home');
+  fs.mkdirSync(cwd, { recursive: true });
+  fs.mkdirSync(path.join(dir, 'project/.git'));
+  for (const [d, body] of [[home, 'HOME-GUIDE'], [path.join(dir, 'project'), 'PROJECT-GUIDE']]) {
+    fs.mkdirSync(path.join(d, '.slcode'), { recursive: true });
+    fs.writeFileSync(path.join(d, '.slcode/AGENTS.md'), body);
+  }
+  const { addProfile } = await import('../src/profiles.ts');
+  await addProfile('disabled', 'default', dir, ['slcode.auto-context-files=off']);
+  await addProfile('explicit', 'default', dir, ['slcode.extraContextFiles=~/.slcode/AGENTS.md\n../.slcode/AGENTS.md']);
+  process.env.SLCODE_CODEX_BIN = `${process.execPath} ${FAKE}`;
+  for (const profile of ['default', 'explicit', 'disabled', 'bare']) {
+    const calls = path.join(dir, profile + '.jsonl'), expected = profile === 'default' || profile === 'explicit';
+    const h = await serveSession({ dir, cwd, vendor: 'codex', profile, web: false, env: { HOME: home, FAKE_CODEX_CALLS: calls } });
+    const c = await connectSession(h.sock);
+    try {
+      const id = h.session.id;
+      await untilReady(dir, id, 1);
+      assert.equal((await c.request('session.units', { id })).units['slcode.autoContextFiles'], expected);
+      const got = fs.readFileSync(calls, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+      assert.doesNotMatch(got[0].developerInstructions, /HOME-GUIDE|PROJECT-GUIDE/);
+      const injected = got.filter((r) => r.method === 'thread/inject_items');
+      assert.equal(injected.length, expected ? 1 : 0);
+      if (expected) {
+        assert.equal(injected[0].items[0].role, 'user');
+        assert.deepEqual(injected[0].items[0].content[0].text.match(/\w+-GUIDE/g), ['HOME-GUIDE', 'PROJECT-GUIDE']);
+      }
+    } finally { c.close(); await h.close('test'); }
+  }
+});

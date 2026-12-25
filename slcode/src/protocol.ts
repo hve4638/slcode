@@ -162,7 +162,7 @@ export type Origin = 'builtin' | 'user' | 'project' | 'local' | 'managed' | 'plu
 /** 스킬·서브에이전트·output style 하나의 출처 (session.sources) — 스킬·서브에이전트는 session.ready 의 이름마다, 출처는 Claude Code 가 준 것(getContextUsage), 거기 없으면 builtin.
  *  output style 은 설정 폴더의 파일(user·project). plugin 은 플러그인 이름, path 는 .md 의 절대 경로 — 화면이 file.get·file.list 로 원문·하위 파일을 읽는다 */
 export type PreviewSkill = { name: string; source: Origin; plugin: string | null; path: string | null };
-/** CLAUDE.md 같은 지시 파일 하나 — Claude Code 가 첫 메시지에 원문 그대로, 이 순서대로 붙인다(@ 로 부른 파일도 따로 한 줄) */
+/** 지침 파일 하나. session.sources에서는 대화 기록을 기준으로 하며 slcode 합성 파일은 원래 경로로 돌려준다. Codex 자체 지침의 경로는 본문을 대조한 추정이다. */
 export type PreviewMemory = { path: string; source: Origin };
 /** 요청 목록 한 줄 (ticket slcode-prompt-outline) — 사용자가 친 turn.start(origin 없음)의 seq·앞 300자·첨부 이름 (ticket slcode-outline-user-only) */
 export type OutlineItem = { seq: number; text: string; files: string[] };
@@ -393,7 +393,7 @@ export type Methods = {
   'session.systemPrompt': { params: { id: string }; result: { current: { name: string; version: number } | null; latest: number | null; failed: string | null; prompts: { name: string; latest: number }[] } };
   /** 이 세션에 들어가는 system prompt 원문 (ticket slcode-sidebar-revamp) — 출처 조각 순서대로. Claude 는 지금 실행의 옵션으로 Claude Code 를 가짜 API 에 한 번 돌려 받은 것
    *  (실행·모델마다 한 번, 몇 초 걸린다), Codex 는 벤더 기본 글을 알 수 없어 그 자리가 text null 이고 slcode 가 넣는 글만.
-   *  context 는 같은 요청의 messages 에 Claude Code 가 붙인 글(system-reminder·system 역할 메시지 — CLAUDE.md·output style·MCP 안내·스킬 목록 등) 원문, 보낸 순서대로. Codex 는 빈 목록 */
+   *  context 는 같은 요청의 messages 에 Claude Code 가 붙인 글(system-reminder·system 역할 메시지 — CLAUDE.md·output style·MCP 안내·스킬 목록 등) 원문, 보낸 순서대로. Codex 는 slcode가 준비한 지침 파일의 합본만. */
   'session.promptPreview': { params: { id: string }; result: { blocks: PreviewBlock[]; context: string[] } };
   /** 세션 구성 항목마다 이 실행에서 켜져 있는가 (ticket slcode-session-config-session-tab 2차) — 이 세션의 하네스에 듣는 것만, 글을 받지 않는다. 줄 하나가 항목인 것(claude.skill:<이름> 등)은 적힌 것만.
    *  saved 는 지금 meta·프로필로 다시 띄우면 달라질 값(저장만 해 둔 것 — 적용 대기), own 은 이 세션만 바꾼 것(meta.units) */
@@ -404,9 +404,9 @@ export type Methods = {
   /** 첫 턴 전의 도구·스킬·서브에이전트·플러그인·MCP 서버 이름 (목록 캐시 listCache, 사용자 2026-12-10) — session.ready 가 오기 전 세션 구성 창이 채운다.
    *  이 세션의 옵션에서 만든 키로 받아 둔 것, 없으면 Claude Code 를 가짜 API 에 한 번 돌려 받는다(요금 없음). 바깥 MCP 서버의 도구는 없다. Claude 세션만 — 그 밖은 null */
   'session.catalog': { params: { id: string }; result: { ready: { tools: string[]; skills: string[]; agents: string[]; plugins: { name: string; path: string }[] }; mcp: { name: string; status: string }[] } | null };
-  /** 이 세션에 실린 것의 출처 (ticket slcode-sidebar-revamp) — 훅(설정 파일·플러그인·에이전트 플러그인 js 훅을 core 가 읽는다), 스킬·서브에이전트·지시 파일(Claude Code 가 준다, 벤더가 안 떠 있으면 목록 캐시 — session.catalog 와 같은 것),
+  /** 이 세션에 실린 것의 출처 (ticket slcode-sidebar-revamp) — 훅(설정 파일·플러그인·에이전트 플러그인 js 훅을 core 가 읽는다), 스킬·서브에이전트(Claude Code 가 준다, 벤더가 안 떠 있으면 목록 캐시 — session.catalog 와 같은 것),
    *  styles 는 사용자·프로젝트 설정 폴더의 output style 파일(core 가 읽는다).
-   *  Codex 는 supported false */
+   *  Codex 는 supported false여도 memory에 지침 경로가 있을 수 있다. */
   'session.sources': { params: { id: string }; result: { supported: boolean; hooks: PreviewHook[]; skills: PreviewSkill[]; agents: PreviewSkill[]; memory: PreviewMemory[]; styles: PreviewSkill[] } };
   /** 이 세션의 system prompt 를 바꾼다 — name 의 최신 판(null 은 벤더 기본). 같은 판이면 아무것도 하지 않는다. 턴이 끝나면 core 가 같은 대화로 다시 뜬다(core.replaced) */
   'session.setSystemPrompt': { params: { id: string; name: string | null }; result: { ok: true } };

@@ -208,6 +208,7 @@ flow 절차 (세션 안의 에이전트가 친다 — Claude·Antigravity 세션
                                  claude.user-md=on|off (~/.claude/CLAUDE.md — 사용자 설정을 끄면 slcode 가 싣는다) · claude.builtin-skills=on|off
                                  claude.context-files=claude-first|agents-first|both|off (프로젝트 CLAUDE.md·AGENTS.md 를 slcode 가 싣는 규칙, --unset 이면 Claude Code 에 맡긴다)
                                  (off 면 Claude 내장 skill 을 숨긴다 — ~/.claude 에 설치한 Claude 플러그인의 skill 도 함께 숨겨진다)
+                                 slcode.auto-context-files=on|off (홈과 Git 루트의 .slcode/AGENTS.md 자동 읽기, 기본 on, bare는 off)
                                  --unset <plugin> · <plugin>.<part|option>: 정한 값을 지워 other-plugins·플러그인 설정을 따르게 한다 (여러 번). 기본 제공 프로필은 그 키를 기본 제공 값으로
   profile reset <name>           기본 제공 프로필에서 고친 값을 모두 지워 기본 제공 값으로 되돌린다
   profile rename <old> <new>     이름을 바꾼다 — 옛 이름(그 이름의 세션·--profile)은 새 이름으로 이어진다

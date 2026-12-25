@@ -43,7 +43,7 @@ test('기본 제공: default 는 slcode 추천(Claude 설정 읽지 않음, 겹�
   assert.deepEqual(listProfiles(dir).map((r) => [r.name, r.builtin]), [['default', true], ['bare', true]]);
   const def = getProfile('default', dir)!, bare = getProfile('bare', dir)!;
   assert.equal(def.rest, true);
-  assert.deepEqual(loadSpec(def.units), { user: false, project: false, userMd: false, builtinSkills: true, contextFiles: 'claude-first' },
+  assert.deepEqual(loadSpec(def.units), { user: false, project: false, userMd: false, builtinSkills: true, autoContextFiles: true, contextFiles: 'claude-first' },
     'Claude 사용자·프로젝트 설정은 읽지 않고(사용자 2026-12-11), 프로젝트 지침 파일만 slcode 가 Claude Code 규칙으로 싣는다 (사용자 2026-12-12)');
   const d = unitOptions(def.units!, true);
   assert.deepEqual([d.disallow, d.env, d.sections, d.tools, d.pin], [['Agent', 'ListAgents', 'SendMessage', 'EnterWorktree', 'ExitWorktree', 'EnterPlanMode', 'ExitPlanMode', 'ReportFindings', 'DesignSync', 'RemoteTrigger'],
@@ -52,7 +52,7 @@ test('기본 제공: default 는 slcode 추천(Claude 설정 읽지 않음, 겹�
     '커밋 표기 안내와 slcode 에 맞지 않는 내장 스킬을 끈다 (사용자 2026-12-12)');
   // bare — 플러그인 없음, Claude 설정은 그대로 읽고, auto memory 끄기 env 는 지워 설정에 맡긴다. slcode 절·도구·고정 없음
   assert.equal(bare.rest, false);
-  assert.deepEqual(loadSpec(bare.units), { user: true, project: true, userMd: true, builtinSkills: true, contextFiles: null }, '지침 파일은 Claude Code 에 맡긴다');
+  assert.deepEqual(loadSpec(bare.units), { user: true, project: true, userMd: true, builtinSkills: true, autoContextFiles: false, contextFiles: null }, '지침 파일은 Claude Code 에 맡긴다');
   const b = unitOptions(bare.units!, true);
   assert.deepEqual([b.disallow, b.env, b.settings, b.sections.length, b.tools, b.pin], [[], { CLAUDE_CODE_DISABLE_AUTO_MEMORY: null }, {}, 6, false, false]);
   assert.deepEqual(unitOptions(bare.units!, false).env, {}, 'Codex 는 claude.* 를 받지 않는다');
@@ -77,7 +77,7 @@ test('사용자 프로필: from 의 값으로 시작하고, set 은 플러그인
   // 항목 키 (사용자 2026-12-02) — claude.<키> 는 kebab 으로도, 줄 하나가 항목인 것과 slcode 절도
   const BARE = getProfile('bare', dir)!.units!;
   assert.deepEqual(r.profile.units, { ...BARE, 'claude.project': true, 'claude.contextFiles': 'agents-first', 'claude.git': false, 'claude.tool:WebFetch': false, 'slcode.display': false });
-  assert.deepEqual(loadSpec(r.profile.units), { user: true, project: true, userMd: true, builtinSkills: true, contextFiles: 'agents-first' });
+  assert.deepEqual(loadSpec(r.profile.units), { user: true, project: true, userMd: true, builtinSkills: true, autoContextFiles: false, contextFiles: 'agents-first' });
   const { 'slcode.display': _, ...rest } = BARE;
   assert.deepEqual((await setProfile('basic', [], dir, ['claude.git', 'claude.tool:WebFetch', 'slcode.display'])).profile.units, { ...rest, 'claude.project': true, 'claude.contextFiles': 'agents-first' }, 'unset 은 키를 지운다 — 그 항목의 기본(켬)으로');
   for (const bad of [['core.base=off'], ['nope=on'], ['core=maybe'], ['claude.user=yes'], ['core.proactive=1'], ['claude.nope=off'], ['claude.skillDesc:pdf=off'], ['claude.project-md=off'], ['claude.context-files=on'], ['claude.git=claude-first']]) {
@@ -135,10 +135,10 @@ test('Claude 로드: 출처는 settingSources 로, CLAUDE.md 만 끄면 claudeMd
   const plug = tmp('plug');
   write(plug, { 'skills/hello/SKILL.md': 'x' });
   const env = { HOME: home };
-  const all = { user: true, project: true, userMd: true, builtinSkills: true, contextFiles: null };
-  assert.deepEqual(claudeLoad(all, cwd, env, []), { settingSources: ['user', 'project', 'local'], claudeMdExcludes: [], skills: null, env: {}, pluginsOff: [], instructions: '', extra: { files: [], text: '', report: [] } });
+  const all = { user: true, project: true, userMd: true, builtinSkills: true, autoContextFiles: false, contextFiles: null };
+  assert.deepEqual(claudeLoad(all, cwd, env, []), { settingSources: ['user', 'project', 'local'], claudeMdExcludes: [], skills: null, env: {}, pluginsOff: [], instructions: '', files: [], extra: { files: [], text: '', report: [] } });
   assert.deepEqual(claudeLoad({ ...all, user: false, project: false, userMd: false, builtinSkills: false }, cwd, env, [{ name: 'core', path: plug }]),
-    { settingSources: [], claudeMdExcludes: [], skills: ['core:hello'], env: { ENABLE_CLAUDEAI_MCP_SERVERS: 'false' }, pluginsOff: [], instructions: '', extra: { files: [], text: '', report: [] } }, '설정을 모두 끈 꼴 — slcode 플러그인 skill 만, claude.ai 커넥터도 끈다');
+    { settingSources: [], claudeMdExcludes: [], skills: ['core:hello'], env: { ENABLE_CLAUDEAI_MCP_SERVERS: 'false' }, pluginsOff: [], instructions: '', files: [], extra: { files: [], text: '', report: [] } }, '설정을 모두 끈 꼴 — slcode 플러그인 skill 만, claude.ai 커넥터도 끈다');
   assert.deepEqual(claudeLoad({ ...all, builtinSkills: false }, cwd, env, []).skills, ['mine', 'projs'], '켠 출처의 skill 은 허용 목록에 남긴다');
   assert.deepEqual(claudeLoad({ ...all, userMd: false }, cwd, env, []).claudeMdExcludes, [path.join(cfg, 'CLAUDE.md'), path.join(cfg, 'rules/**')]);
   // 지침 파일 삽입에 값이 있으면 Claude Code 의 프로젝트 지침 파일 읽기를 막는다 — slcode 가 싣는다 (ticket profile-default-trim). .claude/rules 는 빼지 않는다
@@ -183,7 +183,7 @@ test('CLI: profile add·set·list, new --profile 은 없는 이름을 열기 전
   assert.match(resume.stderr, /--profile is only for a new session/);
 });
 
-test('CLI: Codex 세션은 프로필 이름을 남기고 플러그인 선택만 따른다고 알린다 — default 는 meta 에 남기지 않는다', async () => {
+test('CLI: Codex 세션은 프로필 이름을 남기고 플러그인과 slcode 지침 설정을 따른다고 알린다 — default 는 meta 에 남기지 않는다', async () => {
   const dir = tmp('state');
   async function session(title: string, profile?: string) {
     const child = spawn(process.execPath, ['--import', TSX, CLI, 'new', os.tmpdir(), '--no-web', '--vendor', 'codex', '--title', title, ...(profile ? ['--profile', profile] : [])], { env: baseEnv(dir), stdio: ['ignore', 'pipe', 'pipe'] });
@@ -202,7 +202,7 @@ test('CLI: Codex 세션은 프로필 이름을 남기고 플러그인 선택만 
   }
   const bare = await session('pf-bare', 'bare');
   assert.equal(bare.meta.profile, 'bare');
-  assert.ok(bare.notices.some((m) => /Codex 세션은 프로필\(bare\)의 플러그인 선택만 따릅니다/.test(m)), JSON.stringify(bare.notices));
+  assert.ok(bare.notices.some((m) => /Codex 세션은 프로필\(bare\)의 플러그인과 slcode 지침 설정을 따릅니다/.test(m)), JSON.stringify(bare.notices));
   // 연 표지(ticket slcode-session-open-notice) — 새 세션은 startup, 기동 때의 알림보다 먼저
   const opened = bare.evs.findIndex((e) => e.kind === 'session.opened');
   assert.equal(bare.evs[opened]?.source, 'startup', JSON.stringify(bare.evs));
@@ -365,7 +365,7 @@ test('화면 요청(profile.*): 웹 api·카드 start-call 이 CLI 와 같은 �
   const list = await call('profile.list');
   const cliList = JSON.parse((await run(dir, ['profile', 'list', '--json'])).stdout);
   assert.deepEqual(list.profiles.map(({ summary: _s, ...r }: any) => r), cliList, '화면과 CLI 가 같다');
-  assert.equal(list.profiles.find((r: any) => r.name === 'web').summary, '플러그인 core · Claude 사용자 설정 · 프로젝트 설정 · 끈 항목 slcode 지시문, slcode 도구, 프롬프트 고정');
+  assert.equal(list.profiles.find((r: any) => r.name === 'web').summary, '플러그인 core · Claude 사용자 설정 · 프로젝트 설정 · 끈 항목 slcode 지시문, slcode 도구, 프롬프트 고정 외 1');
   const sfa = list.plugins.find((x: any) => x.name === 'sfa');
   assert.deepEqual([sfa.parts.map((x: any) => [x.name, x.required, x.default]), sfa.options], [[['base', true, true], ['ponytail', false, false]], [{ name: 'proactive', type: 'boolean', value: true, default: false, label: null }]]);
   await assert.rejects(call('profile.set', { name: 'web' }), /needs set or unset/);

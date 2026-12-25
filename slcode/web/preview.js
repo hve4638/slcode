@@ -1,14 +1,31 @@
 // 세션 구성 (ticket slcode-sidebar-revamp, 사용자 결정 2026-11-26) — 사이드바의 한 줄을 누르면 뜨는 창. 이 세션의 모델이 무엇을 받는지와 각 기능이 어디서 왔는지를 보인다.
-// 위의 일곱 탭: 세션(지금 상태만 보이는 읽기 전용 요약, 창을 열면 먼저 — ticket slcode-session-config-session-tab) | 프롬프트(system prompt 조각, 보내는 순서대로 — 2026-11-30 지시문에서 이름만 바꿈) | AGENTS.md(첫 메시지에 붙는 CLAUDE.md 같은 지시 파일, 사용자 2026-11-26 — 벤더 중립 이름) | 도구(도구·서브에이전트·훅) | 스킬 | 플러그인(에이전트 플러그인을 이 세션만 켜고 끄기, Claude Code 플러그인) | 고급 설정(켜고 끄는 항목 — 세션 탭에서 옮김, 사용자 2026-12-01).
+// 위의 일곱 탭: 세션(지금 상태만 보이는 읽기 전용 요약, 창을 열면 먼저 — ticket slcode-session-config-session-tab) | 프롬프트(system prompt 조각, 보내는 순서대로 — 2026-11-30 지시문에서 이름만 바꿈) | 컨텍스트 파일(대화에 실린 지침 파일) | 도구(도구·서브에이전트·훅) | 스킬 | 플러그인(에이전트 플러그인을 이 세션만 켜고 끄기, Claude Code 플러그인) | 고급 설정(켜고 끄는 항목 — 세션 탭에서 옮김, 사용자 2026-12-01).
 // 왼쪽은 목록, 오른쪽은 고른 줄의 정보. 줄 끝의 출처를 누르면 그 출처의 것만 남는다(플러그인이 무엇을 넣었나도 이것으로).
-// system prompt 글은 session.promptPreview (core 가 Claude Code 를 가짜 API 에 한 번 돌려 받는다 — 몇 초, 요금 없음), 출처·지시 파일은 session.sources, 파일 원문은 file.get, 스킬 하위 파일은 file.list.
+// system prompt 글은 session.promptPreview (core 가 Claude Code 를 가짜 API 에 한 번 돌려 받는다 — 몇 초, 요금 없음), 출처·지시 파일은 세션 기록, 스킬 원문은 file.get, 스킬 하위 파일은 file.list.
 // Claude Code 내장 스킬·도구·서브에이전트는 원문이 Claude Code 안에 있어 이름만, 한 줄로 접는다. 쓰는 프롬프트 고르기·에이전트 플러그인 다시 싣기·MCP 다시 연결은 그 줄의 정보에 app.js 가 만든 조각(parts)을 넣는다.
 import { closeOnBackdrop, glyph } from './settings.js';
 import { translateButton } from './translate.js';
 import { blockTag, ctxSplit, ctxTag, mcpTag, splitHeads, styleFile, tagOf, vendorTag } from './origin.js';
+// 요약과 세션 구성에서 같은 항목을 연다. 원문은 고른 파일만 기존 file.get으로 읽는다.
+export const contextKey = (f) => 'm' + f.path;
+export const contextName = (f) => f.path.split(/[\\/]/).pop();
+export const contextSource = (f) => f.inferred ? 'Codex 경로 추정' : ({ claude: 'Claude', codex: 'Codex', slcode: 'slcode' })[f.via];
+const contextNote = (f) => f.inferred ? 'Codex가 합쳐 기록한 지침과 파일 내용을 대조해 경로를 추정했습니다.'
+  : f.via === 'slcode' ? '대화에 기록된 지침이 slcode가 준비한 글과 일치합니다.' : 'Claude의 대화 기록에 첨부된 경로입니다.';
 
-const TABS = [['session', '세션'], ['prompt', '프롬프트'], ['memory', 'AGENTS.md'], ['tool', '도구'], ['skill', '스킬'], ['plug', '플러그인'], ['adv', '고급 설정']];
-const SINGLE = ['tool', 'skill', 'plug']; // 오른쪽에 고른 줄 하나만 보이는 탭 — 나머지는 묶음의 줄을 쌓는다
+// 폴더 이름도 같으면 구분되는 상위 폴더까지 보인다.
+export function contextFolders(files) {
+  const dirs = files.map((f) => f.path?.split(/[\\/]/).slice(0, -1) ?? []);
+  return dirs.map((parts, i) => {
+    if (!parts.length) return '경로 미확인';
+    let n = 1;
+    while (n < parts.length && dirs.some((d, j) => i !== j && contextName(files[i]) === contextName(files[j]) && d.slice(-n).join('/') === parts.slice(-n).join('/'))) n++;
+    return parts.slice(-n).join('/') || '/';
+  });
+}
+
+const TABS = [['session', '세션'], ['prompt', '프롬프트'], ['memory', '컨텍스트 파일'], ['tool', '도구'], ['skill', '스킬'], ['plug', '플러그인'], ['adv', '고급 설정']];
+const SINGLE = ['memory', 'tool', 'skill', 'plug']; // 오른쪽에 고른 줄 하나만 보이는 탭 — 나머지는 묶음의 줄을 쌓는다
 const GROUP_NOTE = { 'system prompt': '요청의 system 에 들어가는 글', '첫 메시지': '첫 사용자 메시지에 Claude Code 가 붙이는 글' };
 const HOOK_FROM = { user: '사용자', project: '프로젝트', local: '프로젝트 local' };
 const kchars = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k자` : `${n}자`);
@@ -85,7 +102,7 @@ export function previewDialog(h, rpc, get, { inline = false } = {}) {
     return [kv([['요약', r.summary], ['적용', '바꾸면 바로 저장되고, 이 프로필로 여는 새 세션부터 적용됩니다']]),
       g.parts.general?.()];
   }
-  // 지시문·AGENTS.md 탭은 줄을 차례로 쌓는다 — 목록의 줄을 누르면 그 자리로 스크롤하고(다른 묶음의 줄이면 그 묶음의 글로 바꾼다), 스크롤하면 지금 보는 줄을 목록에 표시한다 (사용자 2026-11-27)
+  // 지시문 탭은 줄을 차례로 쌓는다 — 목록의 줄을 누르면 그 자리로 스크롤하고(다른 묶음의 줄이면 그 묶음의 글로 바꾼다), 스크롤하면 지금 보는 줄을 목록에 표시한다 (사용자 2026-11-27)
   let jump = null, lock = null, shownTab = null; // jump: 다음 paint 뒤에 갈 줄, lock: 눌러서 가는 동안 스크롤이 표시를 바꾸지 않게
   const mark = (k) => { for (const b of list.querySelectorAll('.it[data-k]')) { const on = b.dataset.k === k; b.setAttribute('aria-current', String(on)); if (on) b.scrollIntoView({ block: 'nearest' }); } };
   const secs = () => [...info.querySelectorAll('section[data-k]')];
@@ -198,16 +215,25 @@ export function previewDialog(h, rpc, get, { inline = false } = {}) {
     return out;
   }
 
-  /** AGENTS.md — Claude Code 가 첫 메시지에 원문 그대로 붙이는 지시 파일(CLAUDE.md, @ 로 부른 파일), 붙는 순서대로 */
+  // slcode가 준비한 글은 기록과 합본 전체가 일치할 때만 목록에 온다. 파일 안에도 머리글 예시가 있어 다시 쪼개지 않는다.
+  function recordedInstructions(g) {
+    if (g.vendor === 'codex' && !prompt) load('prompt');
+    const body = g.vendor === 'codex' ? prompt?.context?.[0] : ensureEffect('claude.contextFiles').on?.[0]?.text;
+    return body ? h('details', {}, h('summary', {}, '전달된 slcode 지침 전체'), pre(body)) : null;
+  }
   function memoryItems(g) {
-    if (g.vendor === 'codex' || g.vendor === 'antigravity') return [empty(`${g.vendor === 'codex' ? 'Codex' : 'Antigravity'} 세션은 지시 파일 목록을 보이지 않습니다`)];
-    // 출처(사용자·프로젝트)마다 묶는다. 그 출처를 읽을지 정하는 스위치는 고급 설정의 'Claude 설정 읽기' 에 (사용자 2026-12-10)
-    const mem = src && !src.loading && !src.error ? src.memory : null;
-    const file = (m) => it(`m${m.path}`, m.path.split('/').pop(), tagOf(m.source), () => [kv([['위치', h('code', {}, m.path)], ['출처', tagOf(m.source)]]), fileBody(m.path)], { side: home(dirOf(m.path)), text: () => files.get(m.path)?.text });
-    const of = (...from) => (mem ?? []).filter((m) => from.includes(m.source)).map(file), rest = (mem ?? []).filter((m) => !['user', 'project', 'local'].includes(m.source)).map(file);
-    const sec = (name, rows) => (rows.length ? [{ sec: name }, ...rows] : []);
-    return [...sec('사용자', of('user')), ...sec('프로젝트', of('project', 'local')), ...sec('그 밖', rest),
-      ...(mem ? (mem.length ? [] : [empty(g.ready ? '실린 지시 파일이 없습니다' : '지시 파일은 첫 턴 뒤에 보입니다')]) : wait(src, () => []))];
+    return wait(g.context, ({ files: entries }) => {
+      if (!entries.length) return [empty('기록에서 확인된 파일이 없습니다.')];
+      const folders = contextFolders(entries);
+      return entries.map((f, i) => it(contextKey(f), h('code', {}, f.path), null, () => {
+        const body = fileBody(f.path), text = files.get(f.path)?.text;
+        return [
+          h('div', { class: 'lb' }, '현재 파일', h('span', { title: contextNote(f) }, contextSource(f)), text != null ? g.copyBtn(text) : null),
+          body,
+          f.via === 'slcode' ? recordedInstructions(g) : null,
+        ];
+      }, { label: contextName(f), side: folders[i] }));
+    });
   }
 
   /** 플러그인 — 출처 자체. slcode 에이전트 플러그인은 꺼진 것도 나오고 줄 끝 스위치로 이 세션만 켜고 끄고, 프로필과 다르면 스위치 옆 아이콘으로 되돌린다 (세션 탭 → 기능 탭 → 따로 탭, 사용자 2026-12-01). 첫 턴 전에도 보인다.
@@ -399,7 +425,8 @@ export function previewDialog(h, rpc, get, { inline = false } = {}) {
     // slcode 도구 (ticket slcode-profile-builtin-revamp, 사용자 2026-12-04) — 끄면 MCP 서버 slcode 를 싣지 않는다. 하네스와 상관없어 첫 쪽에 둔다. 프롬프트 고정(slcode.pin)은 프로필 전용이라 여기 없다
     ['slcode', 'slcode', [['slcode.tools', 'slcode 도구', 'mcpServers: { slcode } 빼기']]],
     // 추가 지침 파일 (ticket custom-context-files, 사용자 2026-12-12 "고급설정에 Claude 와 별도 옵션으로. 벤더 무관") — 첫 쪽. 줄 끝은 스위치 대신 적은 줄 수
-    ['files', '지침 파일', [['slcode.extraContextFiles', '추가 지침 파일', '첫 유저 프롬프트의 맥락에 (Claude·Codex)']]]];
+    ['files', '지침 파일', [['slcode.autoContextFiles', '.slcode/AGENTS.md 자동 읽기', 'Claude · Codex'],
+      ['slcode.extraContextFiles', '추가 지침 파일', '첫 유저 프롬프트의 맥락에 (Claude·Codex)']]]];
   // 글 항목 — 스위치 대신 오른쪽 칸의 여러 줄 글 (units.ts text)
   const TEXTS = new Set(['slcode.extraContextFiles']);
   // 고급 설정의 쪽 (사용자 2026-12-12) — 한 하네스 전용 무리는 그 이름 줄 하나로 묶고, 누르면 그 쪽으로 넘어간다. 다른 하네스·설정이 늘면 줄이 는다. 어느 쪽에도 없는 무리는 첫 쪽에 그대로
@@ -548,10 +575,14 @@ export function previewDialog(h, rpc, get, { inline = false } = {}) {
     if (!u) return [h('div', { class: 'uidle' }, h('b', {}, '항목을 골라 보세요'), h('p', { class: 'note' }, '왼쪽에서 항목 이름을 누르면, 켰을 때와 껐을 때 모델이 받는 글을 비교할 수 있습니다.'))];
     const sv = g.session(), [k, nm, note] = u;
     if (TEXTS.has(k)) return textPane(g, sv, k, nm, note);
-    const e = ensureEffect(k);
     const [, upName] = unitOf(u[3]) ?? [];
     const head = h('div', { class: 'uhead' }, h('div', { class: 'ut2' }, title === '' ? null : unitName(k, title ?? nm, 'b'), note ? h('code', { class: 'ukey' }, note) : null,
       locked(sv, k) ? h('p', { class: 'note' }, `'${upName}' 항목이 꺼져 있어 지금은 쓰이지 않습니다.`) : null), top ? null : h('span', { class: 'uend' }, unsetBtn(sv, k), unitSw(sv, k, nm)));
+    if (k === 'slcode.autoContextFiles') return [head,
+      h('p', { class: 'note' }, '기존 지침 다음에 홈, 프로젝트, 추가 지침 파일 순으로 읽습니다. 프로젝트는 가장 가까운 Git 루트이며 Git 밖에서는 작업 폴더입니다.'),
+      sv.vendor === 'claude' && unitOn(sv, 'claude.contextFiles') === 'off' ? h('p', { class: 'note' }, 'Claude의 지침 파일 삽입이 꺼져 있어 자동 읽기가 적용되지 않습니다.') : null,
+      !sv.prof && !unitOn(sv, k) ? h('p', { class: 'note' }, '이전 대화에 전달한 지침은 남습니다.') : null];
+    const e = ensureEffect(k);
     if (e.nofx) { const fx = FEATURES[k] ?? (k.includes(':') ? DYN_FEATURE[kindOf(k)] : undefined), on = !!unitOn(sv, k) && !offOf(sv, k) && !locked(sv, k);
       // 기능 줄이 제목과 같으면(도구의 '이 도구 쓰기') 빼고, 세션 구성 창으로 가라는 안내도 뺀다 (사용자 2026-12-10)
       return [head, fx && fx !== (title ?? nm) ? h('dl', { class: 'utot' }, h('dt', {}, '기능'), h('dd', { class: on ? 'fon' : 'foff' }, glyph(on ? 'check' : 'x'), h('span', {}, fx))) : null]; }
@@ -573,7 +604,7 @@ export function previewDialog(h, rpc, get, { inline = false } = {}) {
         fx ? [h('dt', {}, '기능'), h('dd', { class: has ? 'fon' : 'foff' }, glyph(has ? 'check' : 'x'), h('span', {}, fx))] : null),
       ...(same || brief ? [] : diffView(g, e, next))];
   }
-  const FILE_STATE = { loaded: ['check', '실림', 'fon'], duplicate: ['minus', '중복 (이미 실림)', 'fdup'], missing: ['x', '찾지 못함', 'foff'] };
+  const FILE_STATE = { loaded: ['check', '준비됨', 'fon'], duplicate: ['minus', '중복 제외', 'fdup'], missing: ['x', '찾지 못함', 'foff'] };
   /** 추가 지침 파일 칸 (ticket custom-context-files) — 여러 줄 글과, 세션이면 지금 값으로 줄마다 실렸는지. 글은 칸을 떠날 때 반영한다(입력마다 다시 그리면 커서를 잃는다) */
   function textPane(g, sv, k, nm, note) {
     const v = unitOn(sv, k) ?? '', e = g.profile || unitNow(sv, k) === undefined ? null : ensureEffect(k);
@@ -691,7 +722,7 @@ export function previewDialog(h, rpc, get, { inline = false } = {}) {
   function tabCount(g, k) {
     if (k === 'tool') return g.ready ? g.ready.tools.length : null;
     if (k === 'skill') return g.ready ? g.ready.skills.length : null;
-    if (k === 'memory') return g.vendor === 'codex' || g.vendor === 'antigravity' || !src || src.loading || src.error ? null : src.memory?.length ?? null;
+    if (k === 'memory') return g.context?.files?.length ?? null;
     // 플러그인은 켜진 것만 — 에이전트 플러그인은 켜 둔 것, Claude Code 플러그인은 실린 것(실린 것만 보인다). 꺼진 줄까지 세면 세션 탭의 'N개 중 M개 켜짐' 과 어긋나 보였다 (사용자 2026-12-09)
     if (k === 'plug') {
       const mine = g.session().plugins ?? [], loaded = (g.ready?.plugins ?? []).map((p) => p.name.replace(/@inline$/, ''));
@@ -704,10 +735,12 @@ export function previewDialog(h, rpc, get, { inline = false } = {}) {
     if (g.key !== key) { key = g.key; prompt = null; src = null; cat = null; filter = null; sel.clear(); files.clear(); dirs.clear(); pick.clear(); effects.clear(); }
     if (!isOpen()) return;
     if (['prompt', 'skill', 'tool'].includes(tab) && !prompt) load('prompt'); // 스킬·도구 탭은 줄마다 첫 메시지에서 빠질 글을 보인다
-    if (!src) load('src');
-    if (!cat && !g.profile && !g.ready && g.vendor === 'claude' && g.id) loadCat(g.id);
-    // 프로필에는 AGENTS.md 탭이 없다 — 실릴 파일은 세션을 여는 폴더마다 다르다 (사용자 2026-12-10)
-    tabs.replaceChildren(...TABS.filter(([k]) => !(k === 'memory' && g.profile)).map(([k, t]) => { const n = tabCount(g, k); return h('button', { 'aria-current': String(tab === k), onclick: () => { tab = k; paint(); } }, k === 'session' && g.profile ? '일반' : t, n == null ? null : h('span', { class: 'n' }, String(n))); }));
+    if (!g.profile && tab === 'memory') g.loadContext();
+    else if (!src) load('src');
+    if (tab !== 'memory' && !cat && !g.profile && !g.ready && g.vendor === 'claude' && g.id) loadCat(g.id);
+    // 프로필과 지침 파일 기록을 제공하지 않는 하네스에는 컨텍스트 파일 탭이 없다.
+    tabs.replaceChildren(...TABS.filter(([k]) => k !== 'memory' || (!g.profile && g.vendor !== 'antigravity')).map(([k, t]) => { const n = tabCount(g, k); return h('button', { 'aria-current': String(tab === k), onclick: () => { tab = k; paint(); } }, k === 'session' && g.profile ? '일반' : t, n == null ? null : h('span', { class: 'n' }, String(n))); }));
+    if (!inline && tabs.scrollWidth > tabs.clientWidth) tabs.querySelector('[aria-current=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     const sv = g.session();
     if (draftOf !== (sv.id ?? g.key)) { draft.clear(); unitDraft.clear(); unitSel = null; profNote = null; draftOf = sv.id ?? g.key; }
     for (const n of draft.keys()) if (sv.plugins && !sv.plugins.some((p) => p.name === n)) draft.delete(n); // 지워진 플러그인
@@ -715,6 +748,7 @@ export function previewDialog(h, rpc, get, { inline = false } = {}) {
     lead.replaceChildren(...[g.parts?.lead?.()].flat().filter(Boolean)); // 프로필 창 — 탭 앞의 프로필 이름 (사용자 2026-12-12)
     // 세션·고급 설정 탭은 목록 없이(.one) — 세션은 한 칸, 고급 설정은 두 칸(.two: 왼쪽 무리, 오른쪽은 고른 항목의 영향)
     body.classList.toggle('one', tab === 'session' || tab === 'adv');
+    body.classList.toggle('memory', tab === 'memory');
     body.classList.toggle('two', tab === 'adv');
     if (tab === 'session' || tab === 'adv') {
       const was = shownTab === tab ? [...info.children].map((c) => c.scrollTop) : [];
@@ -725,7 +759,7 @@ export function previewDialog(h, rpc, get, { inline = false } = {}) {
       return;
     }
     // 거르면 출처가 다른 줄과, 줄이 없어진 묶음 이름을 뺀다
-    const flt = tab === 'plug' ? null : filter; // 플러그인 탭은 출처로 거르지 않는다 — 플러그인이 출처다
+    const flt = tab === 'memory' || tab === 'plug' ? null : filter; // 플러그인 탭은 출처로 거르지 않는다 — 플러그인이 출처다
     const all = (tab === 'prompt' ? promptItems(g) : tab === 'memory' ? memoryItems(g) : tab === 'plug' ? plugItems(g) : tab === 'skill' ? skillItems(g) : toolItems(g)).filter((x) => x && (x.k == null || !flt || x.tag === flt));
     const shown = flt ? all.filter((x) => !x.part).filter((x, i, l) => !x.sec || (l[i + 1] && !l[i + 1].sec)) : all; // 소제목(part)은 출처라 거르면 뺀다
     const rows = shown.filter((x) => x.k != null);
@@ -740,7 +774,7 @@ export function previewDialog(h, rpc, get, { inline = false } = {}) {
           x.rowSw && x.sw ? h('span', { class: 'rsw', onclick: (e) => e.stopPropagation() }, x.sw()) : null)))),
       flt && !rows.length ? empty('이 탭에는 이 출처의 것이 없습니다') : null].filter(Boolean));
     // 오른쪽 칸은 세 탭 모두 같은 꼴 — 줄마다 작은 이름·출처·복사 단추와 그 아래 내용, 원문 상자는 눌러 포커스를 둘 수 있다(Ctrl+A).
-    // 지시문·AGENTS.md 는 고른 줄이 든 묶음의 줄을 모두 쌓고(지시문은 system prompt 와 첫 메시지를 한 화면에 잇지 않는다), 도구·스킬·플러그인은 고른 줄 하나만 (사용자 2026-11-27)
+    // 지시문은 고른 줄이 든 묶음의 줄을 모두 쌓고(지시문은 system prompt 와 첫 메시지를 한 화면에 잇지 않는다), 도구·스킬·플러그인은 고른 줄 하나만 (사용자 2026-11-27)
     const stack = !SINGLE.includes(tab) && !cur?.solo;
     let grp = null, curGrp = null;
     for (const x of shown) { if (x.sec) grp = x.sec; else if (x === cur) curGrp = grp; }
@@ -763,16 +797,19 @@ export function previewDialog(h, rpc, get, { inline = false } = {}) {
       }
     }
     for (const p of out.flatMap((x) => [...x.querySelectorAll('pre')])) p.tabIndex = 0;
+    const keepOpen = tab === 'memory' && shownTab === view && info.querySelector('details[open]');
     info.replaceChildren(...out);
+    if (keepOpen) info.querySelector('details')?.setAttribute('open', '');
     shownTab = view;
     info.scrollTop = top;
     if (stack && jump && goto(jump, top > 0)) jump = null;
+    if (tab === 'memory' && jump) mark(jump);
     if (!stack || hideCut) jump = null; // 숨긴 조각의 줄을 누르면 갈 자리가 없다
   }
 
   /** which 를 주면 그 탭으로, k 를 주면 목록에서 그 줄을 고른다 */
   // 창을 열 때 프로필 목록을 다시 읽는다 — 세션 탭의 프로필 줄이 다른 곳(superlite Settings 카드)에서 고친 것을 모른다 (ticket profile-menu-stale)
-  const open = (which, k) => { tab = which ?? 'session'; if (k) { sel.set(tab, k); jump = k; } filter = null; if (!inline && !dialog.open) { dialog.showModal(); void get().act?.reloadProfiles?.(); } paint(); };
+  const open = (which, k) => { if (!dialog.open) files.clear(); tab = which ?? 'session'; if (k) { sel.set(tab, k); jump = k; } filter = null; if (!inline && !dialog.open) { dialog.showModal(); void get().act?.reloadProfiles?.(); } paint(); };
   /** 새 벤더 프로세스·다시 싣기 — 받은 것을 버리고 보이면 다시 받는다 */
   const reset = () => { prompt = null; src = null; cat = null; files.clear(); dirs.clear(); effects.clear(); paint(); };
   return { dialog, open, paint, reset };

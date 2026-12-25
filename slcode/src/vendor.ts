@@ -63,8 +63,19 @@ function findCodex(id: string): VendorSession | null {
 
 /** 이 id 의 Claude 대화 기록이 있는지 — env 는 벤더에 넘기는 env (세션 env 가 CLAUDE_CONFIG_DIR 을 바꿀 수 있다). claude 는 첫 프롬프트 전에는 기록을 쓰지 않는다 */
 export function claudeSessionExists(id: string, env: NodeJS.ProcessEnv): boolean {
+  return claudeTranscript(id, env) !== null;
+}
+
+export function claudeTranscript(id: string, env: NodeJS.ProcessEnv): string | null {
+  if (!/^[A-Za-z0-9-]+$/.test(id)) return null;
   const root = path.join(env.CLAUDE_CONFIG_DIR || path.join(env.HOME || os.homedir(), '.claude'), 'projects');
-  try { return fs.readdirSync(root).some((d) => fs.existsSync(path.join(root, d, `${id}.jsonl`))); } catch { return false; }
+  try {
+    for (const d of fs.readdirSync(root)) {
+      const file = path.join(root, d, `${id}.jsonl`);
+      if (fs.existsSync(file)) return file;
+    }
+  } catch { /* 기록 없음 */ }
+  return null;
 }
 
 /** 벤더 세션 id 로 기록 파일을 찾는다. vendor 를 주면 그쪽만 */

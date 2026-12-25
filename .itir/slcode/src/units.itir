@@ -3,7 +3,7 @@ import { ClaudeLoadSpec } from './profiles'
 import { UnitPiece } from './protocol'
 import { SLCODE_PROMPT } from './prompt'
 
-role: 세션 탭 프롬프트 칸의 항목 (ticket slcode-session-config-session-tab 2차, 사용자 2026-11-30) — 항목 하나를 바꾸면 모델이 받는 글이 어떻게 바뀌는지 미리 본다. 항목은 Claude Code env 하나(값 '1' 이면 꺼짐, enable 항목은 '1' 이 켬), 프로필 Claude 로드 키 하나, slcode 가 덧붙이는 절 하나(team 은 팀 지시 전체), 막을 도구 묶음(disallowedTools), Claude Code 설정 키 하나(off 값이면 꺼짐) 중 하나다. 도구 묶음·설정 키·일부 env 는 글보다 기능을 끈다(기능 무리, 사용자 2026-12-01). 받은 글(captureSystem)은 system·도구 설명(도구마다, 인자 설명 포함)·첫 메시지를 문단으로 나눠 견주고, 양쪽에 남은 문단은 줄로 다시 견준다. 원문은 디스크에 남기지 않는다(사용자 2026-11-30) — 견준 결과도 남기지 않는다(해시 기록 unit-effects.json 은 사용자 2026-12-06 없앴다). 켠 쪽과 끈 쪽을 받은 때가 다르면 claude.ai 동기화 스킬처럼 설정과 상관없이 몇 분 사이에 바뀌는 글이 항목의 영향에 섞인다 — Claude Code 실행 횟수를 늘리지 않으려고 기준 글은 세션이 받아 둔 것을 쓰고, 섞인 것은 줄로 보이게 둔다 (ticket unit-preview-skill-list-noise, 사용자 2026-12-11)
+role: slcode.autoContextFiles는 기존 지침 파일 무리의 켬·끔 항목이다. Claude와 Codex에만 적용한다. 세션 탭 프롬프트 칸의 항목 (ticket slcode-session-config-session-tab 2차, 사용자 2026-11-30) — 항목 하나를 바꾸면 모델이 받는 글이 어떻게 바뀌는지 미리 본다. 항목은 Claude Code env 하나(값 '1' 이면 꺼짐, enable 항목은 '1' 이 켬), 프로필 Claude 로드 키 하나, slcode 가 덧붙이는 절 하나(team 은 팀 지시 전체), 막을 도구 묶음(disallowedTools), Claude Code 설정 키 하나(off 값이면 꺼짐) 중 하나다. 도구 묶음·설정 키·일부 env 는 글보다 기능을 끈다(기능 무리, 사용자 2026-12-01). 받은 글(captureSystem)은 system·도구 설명(도구마다, 인자 설명 포함)·첫 메시지를 문단으로 나눠 견주고, 양쪽에 남은 문단은 줄로 다시 견준다. 원문은 디스크에 남기지 않는다(사용자 2026-11-30) — 견준 결과도 남기지 않는다(해시 기록 unit-effects.json 은 사용자 2026-12-06 없앴다). 켠 쪽과 끈 쪽을 받은 때가 다르면 claude.ai 동기화 스킬처럼 설정과 상관없이 몇 분 사이에 바뀌는 글이 항목의 영향에 섞인다 — Claude Code 실행 횟수를 늘리지 않으려고 기준 글은 세션이 받아 둔 것을 쓰고, 섞인 것은 줄로 보이게 둔다 (ticket unit-preview-skill-list-noise, 사용자 2026-12-11)
 
 type UnitDef
 export type ContextFiles

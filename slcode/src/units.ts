@@ -65,6 +65,7 @@ export const UNITS: Record<string, UnitDef> = {
   'slcode.tools': { slcode: 'mcp' },
   'slcode.pin': { slcode: 'pin' },
   // 추가 지침 파일 — 한 줄에 경로 하나. 하네스와 상관없다(Claude·Codex) (ticket custom-context-files, 사용자 2026-12-12)
+  'slcode.autoContextFiles': { spec: 'autoContextFiles' },
   'slcode.extraContextFiles': { text: true },
 };
 

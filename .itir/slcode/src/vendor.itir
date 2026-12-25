@@ -24,3 +24,6 @@ export fn vendorResumeCommand(vendor, cwd, id) -> String {
   role: `cd '<폴더>' && claude --resume <id>`, `codex resume <id>` 또는 `agy --conversation <id>`(antigravity) 한 줄 (폴더는 홑따옴표). antigravity 기록은 찾지 않는다 — import·bundle 은 claude·codex 만
 }
 type VendorSession
+export fn claudeTranscript(id, env) -> Path? {
+  role: 세션이 사용하는 Claude 설정 폴더에서 해당 세션 id의 대화 기록만 찾는다. 경로 조각이 될 수 있는 id는 거절한다.
+}

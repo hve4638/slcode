@@ -1,0 +1,13 @@
+import { PreviewMemory } from './protocol'
+import { originOf } from './preview'
+import { codexOrigins, instructionText, instructionBody, InstructionFile } from './contextFiles'
+import { claudeTranscript, codexRollout } from './vendor'
+
+role: 해당 벤더 대화 기록에서만 Claude 지침 첨부와 Codex의 user 지침 블록을 읽는다. 도구 결과나 일반 대화에 적힌 경로를 열지 않는다. Claude 합성 파일과 slcode가 넣은 Codex 블록은 실제 준비한 글과 일치할 때만 원본 경로를 표시한다. Codex 기본 지침은 기록과 대조한 경로 후보만 보인다. 새 기록을 디스크에 남기지 않는다.
+
+export class ContextHistory {
+  role: 열려 있는 세션의 기록을 이전에 읽은 줄 다음부터 본다. 벤더 세션이 바뀌거나 기록을 다시 쓰면 처음부터 읽는다.
+  export fn read(id) {
+    role: 세션 id와 벤더 설정 폴더로 찾은 기록에서 확인한 지침 파일들
+  }
+}

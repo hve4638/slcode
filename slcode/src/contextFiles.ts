@@ -78,6 +78,21 @@ export function instructionFiles(mode: ContextFiles | null, cwd: string, configD
   return out;
 }
 
+/** Git worktree의 .git 파일도 경계다. Git 밖에서는 작업 폴더 바깥을 검색하지 않는다. */
+function projectRoot(cwd: string): string {
+  return ancestors(cwd).reverse().find((d) => fs.existsSync(path.join(d, '.git'))) ?? path.resolve(cwd);
+}
+
+/** slcode 자동 지침은 명시적 추가 지침보다 먼저, 기존 지침과 같은 권한으로 싣는다. */
+export function slcodeFiles(cwd: string, home: string, known: string[]): InstructionFile[] {
+  const seen = new Set(known.filter(isFile).map(real)), files: InstructionFile[] = [];
+  const global = path.resolve(home, '.slcode/AGENTS.md');
+  if (isFile(global)) load(global, 'user', null, seen, files);
+  const root = projectRoot(cwd), project = path.join(root, '.slcode/AGENTS.md');
+  if (isFile(project) && inside(real(project), real(root))) load(project, 'project', real(root), seen, files);
+  return files;
+}
+
 const DESC: Record<InstructionFile['kind'], string> = {
   user: "user's private global instructions for all projects",
   extra: "additional instructions the user chose to load",
@@ -111,6 +126,38 @@ export function codexReads(cwd: string, codexHome: string): string[] {
   return [...names.map((n) => path.join(codexHome, n)), ...ancestors(cwd).flatMap((d) => names.map((n) => path.join(d, n)))];
 }
 
+/** Codex는 전역과 프로젝트 글을 합쳐 경로 없이 기록한다. 기본 규칙으로 전체를 재현해도 경로는 추정이다. */
+export function codexOrigins(text: string, cwd: string, home: string): InstructionFile[] {
+  const root = projectRoot(cwd);
+  function first(dir: string, kind: 'user' | 'project'): InstructionFile[] {
+    for (const name of ['AGENTS.override.md', 'AGENTS.md']) {
+      const file = path.join(dir, name);
+      try {
+        const stat = fs.lstatSync(file);
+        if (!stat.isFile() || stat.size > Buffer.byteLength(text) + 1024 || !inside(real(file), real(kind === 'user' ? home : root))) return [];
+        const body = fs.readFileSync(file, 'utf8').trim();
+        if (body) return [{ path: file, text: body, kind }];
+      } catch { /* 다음 후보 */ }
+    }
+    return [];
+  }
+  const user = first(home, 'user');
+  const project = ancestors(cwd).filter((d) => inside(d, root)).flatMap((d) => first(d, 'project'));
+  // 파일 사이의 빈 줄 수만 다를 수 있다. 본문 안의 공백은 원문과 정확히 일치해야 한다.
+  let left = text.trim();
+  const files = [...user, ...project];
+  for (const [i, file] of files.entries()) {
+    if (i) {
+      const separator = user.length && i === 1 ? /^\n{2,}--- project-doc ---\n{2,}/ : /^\n{2,}/;
+      if (!separator.test(left)) return [];
+      left = left.replace(separator, '');
+    }
+    if (!left.startsWith(file.text)) return [];
+    left = left.slice(file.text.length);
+  }
+  return left ? [] : files;
+}
+
 const INSTRUCTION_TITLE = 'Instruction files';
 /** 머리말을 붙인 글 — Claude Code 가 첫 메시지의 system-reminder 에 넣는 꼴과 같다. Codex 에 넣는 글(추가 지침 파일)이 이것이다. 파일이 없으면 빈 글 */
 export function instructionText(files: InstructionFile[]): string {
@@ -118,7 +165,7 @@ export function instructionText(files: InstructionFile[]): string {
   return [
     `# ${INSTRUCTION_TITLE}`,
     'Codebase and user instructions are shown below. Be sure to adhere to these instructions. IMPORTANT: These instructions OVERRIDE any default behavior and you MUST follow them exactly as written.',
-    ...files.map((f) => `Contents of ${f.path} (${DESC[f.kind]}):\n\n${f.text}`),
+    instructionBody(files),
   ].join('\n\n');
 }
 

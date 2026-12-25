@@ -49,7 +49,8 @@ import { readScripts } from 'slcode-plugin/agentHooks';
 import { BUILD_FILES } from 'slcode-plugin/agentBuild';
 import { latestVersion, promptNames, sessionPrompt, type PromptRef } from './promptLibrary.js';
 import { claudeSessionExists } from './vendor.js';
-import { codexReads, extraFiles, type ExtraLoad } from './contextFiles.js';
+import { ContextHistory } from './contextHistory.js';
+import { codexReads, extraFiles, instructionText, slcodeFiles } from './contextFiles.js';
 import { claudeConnection, claudeThinking, codexProviderArgs, codexProviderEnv, getProvider, modelLimits, providerOpenError, readProviders, type Provider } from './provider.js';
 import { cachedModels, loginDir, prefetchModels, saveModels } from './modelCache.js';
 import { startupDefaults, rememberChoice } from './startupDefaults.js';
@@ -415,7 +416,12 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   const copiesOff = prof.name === 'bare' ? [] : sessionCandidates(P.dir, BUILTIN_DIR).map((c) => `${c.name}@${MARKETPLACE}`);
   const load = !claude ? undefined : claudeLoad(spec, cwd, env, (agent?.loaded ?? []).map((l, i) => ({ name: l.name, path: agent!.plugins[i].path })), copiesOff);
   // 추가 지침 파일 (ticket custom-context-files) — Claude 는 load 에 든다. Codex 는 스스로 읽는 AGENTS.md 와 겹치는 것을 빼고 새 thread 에 넣는다(CodexSession context)
-  const extra: ExtraLoad | null = load ? load.extra : codex ? extraFiles(spec.extraFiles ?? '', cwd, env.HOME || os.homedir(), codexReads(cwd, env.CODEX_HOME || path.join(env.HOME || os.homedir(), '.codex'))) : null;
+  const home = env.HOME || os.homedir(), codexHome = env.CODEX_HOME || path.join(home, '.codex');
+  const known = codex ? codexReads(cwd, codexHome) : [];
+  const auto = codex && spec.autoContextFiles ? slcodeFiles(cwd, home, known) : [];
+  const extra = load?.extra ?? (codex ? extraFiles(spec.extraFiles ?? '', cwd, home, [...known, ...auto.map((f) => f.path)]) : null);
+  const prepared = load?.files ?? [...auto, ...(extra?.files ?? [])];
+  const history = new ContextHistory({ codex, cwd, env: { ...env, ...agent?.env, ...load?.env }, codexHome, sessionDir: logFile.dir, prepared });
   let agentLoaded: Loaded[] = agent?.loaded ?? [];
   // Codex skills/list 는 상태 폴더가 심볼릭 링크여도 실제 경로를 준다.
   function skillRoots(loaded: Loaded[]) {
@@ -516,7 +522,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       mcpServers: !uo.tools ? [] : [{ name: 'slcode', command: process.execPath, args: [path.join(PKG, 'dist', 'mcpMain.js'), JSON.stringify({ cli: path.join(PKG, 'dist', 'cli.js'), cwd, team: canTeam })],
         env: Object.entries(env).filter((e): e is [string, string] => typeof e[1] === 'string').map(([name, value]) => ({ name, value })) }] })
     : codex
-    ? new CodexSession({ log: logFile, env: codexEnv(), checkModel, permissionMode: opts.permissionMode ?? logFile.meta.permissionMode, raw: opts.raw, args: firstArgs, onConfig: (base) => gotBase(base), skillRoots: skillRoots(agentLoaded), instructions: agent?.append ?? '', context: extra?.text ?? '', family, slcode: slcodeText })
+    ? new CodexSession({ log: logFile, env: codexEnv(), checkModel, permissionMode: opts.permissionMode ?? logFile.meta.permissionMode, raw: opts.raw, args: firstArgs, onConfig: (base) => gotBase(base), skillRoots: skillRoots(agentLoaded), instructions: agent?.append ?? '', context: instructionText(prepared), family, slcode: slcodeText })
     : new ClaudeSession({
       log: logFile, env: firstEnv, checkModel, resume: logFile.meta.vendorSessionId, permissionMode: opts.permissionMode ?? logFile.meta.permissionMode, raw: opts.raw, ...(agent ? { agent } : {}),
       ...(firstConn && provider ? { connection: firstConn, thinking: claudeThinking(provider) } : {}), ...(load ? { load } : {}), ...(prompt ? { prompt } : {}), ...(hooks ? { hooks: hooks.sdkHooks() } : {}),
@@ -564,7 +570,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   }
   if (prof.missing) session.notice(`프로필 ${prof.missing} 이 없어 default 로 띄웠습니다`);
   if (acp && prof.name !== DEFAULT_PROFILE) session.notice(`${acp.label} 세션은 프로필(${prof.name})을 따르지 않습니다 — 플러그인·Claude 설정은 Claude·Codex 세션에만 실립니다`);
-  if (codex && prof.name !== DEFAULT_PROFILE) session.notice(`Codex 세션은 프로필(${prof.name})의 플러그인 선택만 따릅니다 — 사용자 설정·AGENTS.md·skill 은 그대로 실립니다`);
+  if (codex && prof.name !== DEFAULT_PROFILE) session.notice(`Codex 세션은 프로필(${prof.name})의 플러그인과 slcode 지침 설정을 따릅니다. Codex 자체 설정과 AGENTS.md는 그대로 읽습니다`);
   if (agentFailed) session.notice(`플러그인을 싣지 못했습니다: ${agentFailed}`);
   for (const n of agent?.notes ?? []) session.notice(`플러그인을 싣지 못했습니다 — ${n}`);
   // 에이전트 플러그인 명령 (ticket slcode-agent-plugin-command) — Claude 세션만(hooks). 벤더 명령 목록은 session.commands 때 새로 받고, 그 사이는 지난 것을 쓴다.
@@ -1057,7 +1063,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
         try { const { system, context } = await s.systemPreview(); return { blocks: labelSystem(system, ours).map(tag), context }; }
         catch (e) { throw new CoreError(ERR.badRequest, (e as Error).message); }
       }
-      if (s instanceof CodexSession) return { blocks: [{ source: 'vendor', text: null }, ...ours.filter((o) => o.source !== 'prompt' && o.text.trim()).map((o) => ({ source: o.source, text: o.text.trim() }))], context: extra?.text ? [extra.text] : [] };
+      if (s instanceof CodexSession) return { blocks: [{ source: 'vendor', text: null }, ...ours.filter((o) => o.source !== 'prompt' && o.text.trim()).map((o) => ({ source: o.source, text: o.text.trim() }))], context: prepared.length ? [instructionText(prepared)] : [] };
       try { const { system, context } = await (s as ClaudeSession).systemPreview(); return { blocks: labelSystem(system, ours).map(tag), context }; }
       catch (e) { throw new CoreError(ERR.badRequest, (e as Error).message); }
     },
@@ -1069,7 +1075,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       const s = mine(p?.id);
       const c = s instanceof ClaudeSession && load ? s : null, l = c?.loaded() ?? null;
       // slcode 실행 요소는 쓰는 하네스만 — MCP 서버는 Claude·ACP, 프롬프트 고정은 Claude
-      const ours = (k: string) => { const u = unitDef(k); return !!u && ('slcode' in u ? (u.slcode === 'mcp' ? !codex : claude) : 'text' in u ? !!extra : k.startsWith('slcode.') || !!c); }; // 추가 지침 파일은 Claude·Codex
+      const ours = (k: string) => { const u = unitDef(k); return !!u && ('slcode' in u ? (u.slcode === 'mcp' ? !codex : claude) : 'text' in u || k === 'slcode.autoContextFiles' ? !!extra : k.startsWith('slcode.') || !!c); }; // 추가 지침 파일은 Claude·Codex
       const keys = [...Object.keys(UNITS), ...Object.keys(units)].filter((k, i, a) => ours(k) && a.indexOf(k) === i);
       const now: Record<string, UnitValue | null> = Object.fromEntries(keys.map((k) => [k, unitNow(k, unitDef(k)!, l)]));
       const next = unitsOf(profileNow()), bare = c?.loaded(true) ?? null, saved: Record<string, UnitValue | null> = {};
@@ -1122,12 +1128,13 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     },
     'session.sources': async (_c, p) => {
       const s = mine(p?.id);
-      if (!claude) return { supported: false, hooks: [], skills: [], agents: [], memory: [], styles: [] };
+      const memory = acp ? [] : await history.read(logFile.meta.vendorSessionId);
+      if (!claude) return { supported: false, hooks: [], skills: [], agents: [], memory, styles: [] };
       // 스킬·서브에이전트는 session.ready 의 이름마다, 출처는 실행 중 query 의 getContextUsage (listEntry). 첫 턴 전(session.ready 가 없다)이나 query 가 없으면 목록 캐시 (사용자 2026-12-10)
       const r = lastReady(), got = r ? await s.sources() : null;
       const e = r && got ? listEntry(readyNames(r), got, loadSrc(r.plugins)) : await catalog(s as ClaudeSession);
       const src = loadSrc(e.ready.plugins);
-      return { supported: true, hooks: listHooks(src), skills: e.skills, agents: e.agents, memory: e.memory, styles: listStyles(src) };
+      return { supported: true, hooks: listHooks(src), skills: e.skills, agents: e.agents, memory, styles: listStyles(src) };
     },
     // 바꾸면 세션에 적고 core 를 다시 띄운다(같은 대화를 resume). 턴 중이면 끝난 뒤에 — core.retire 와 같은 길
     'session.setSystemPrompt': (conn, p) => {

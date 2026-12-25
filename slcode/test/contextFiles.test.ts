@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { codexReads, extraFiles, instructionBody, instructionDir, instructionFiles, instructionText } from '../src/contextFiles.ts';
+import { codexReads, slcodeFiles, extraFiles, instructionBody, instructionDir, instructionFiles, instructionText } from '../src/contextFiles.ts';
 import { claudeLoad } from '../src/profiles.ts';
 
 const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'slcode-ctx-')));
@@ -59,7 +59,7 @@ test('claudeLoad: 사용자 설정을 끄고 사용자 CLAUDE.md 를 켜면 slco
   const root = tmp();
   write(root, { 'home/.claude/CLAUDE.md': 'me', 'home/repo/CLAUDE.md': 'proj' });
   const env = { HOME: path.join(root, 'home') }, cwd = path.join(root, 'home/repo');
-  const base = { user: false, project: false, userMd: true, builtinSkills: true, contextFiles: 'claude-first' as const };
+  const base = { user: false, project: false, userMd: true, builtinSkills: true, autoContextFiles: true, contextFiles: 'claude-first' as const };
   const t = claudeLoad(base, cwd, env, []).instructions;
   assert.ok(t.includes('me') && t.includes('proj'), t);
   assert.ok(!claudeLoad({ ...base, user: true }, cwd, env, []).instructions.includes('global instructions'));
@@ -88,9 +88,44 @@ test('추가 지침 파일: 상대 경로는 작업 폴더 기준, 이미 실린
   assert.match(r.text, /Contents of .*RULES\.md \(additional instructions the user chose to load\)/);
   // claudeLoad — 사용자 설정을 읽고 사용자 CLAUDE.md 를 켜면 Claude Code 가 읽으므로 중복, 다른 지침 파일 뒤에 붙는다
   const env = { HOME: path.join(root, 'home') };
-  const l = claudeLoad({ user: true, project: false, userMd: true, builtinSkills: true, contextFiles: 'claude-first', extraFiles: '~/.claude/CLAUDE.md\ndocs/RULES.md' }, cwd, env, []);
+  const l = claudeLoad({ user: true, project: false, userMd: true, builtinSkills: true, autoContextFiles: true, contextFiles: 'claude-first', extraFiles: '~/.claude/CLAUDE.md\ndocs/RULES.md' }, cwd, env, []);
   assert.deepEqual(l.extra.report.map((x) => x.state), ['duplicate', 'loaded']);
   assert.ok(l.instructions.indexOf('proj') < l.instructions.indexOf('rules @more.md') && !l.instructions.includes('\n\nme'), l.instructions);
   // Codex 가 스스로 읽는 AGENTS.md
   assert.ok(codexReads(cwd, path.join(root, 'home/.codex')).includes(path.join(cwd, 'AGENTS.md')));
+});
+
+test('.slcode 지침은 홈 다음 가장 가까운 Git 루트 한 곳만 읽고 프로젝트 밖 링크와 import를 건너뛴다', () => {
+  const root = tmp(), cwd = path.join(root, 'outer/repo/app'), home = path.join(root, 'home');
+  assert.deepEqual(slcodeFiles(cwd, home, []), []);
+  write(root, {
+    'home/.slcode/AGENTS.md': 'global', 'outer/.git': '', 'outer/.slcode/AGENTS.md': 'outer',
+    'outer/repo/.git': 'gitdir: ../.git/worktrees/repo', 'outer/repo/app/.slcode/AGENTS.md': 'nested',
+    'outer/repo/.slcode/AGENTS.md': 'project @../guide.md @../../outside.md @link',
+    'outer/repo/guide.md': 'guide', 'outer/outside.md': 'outside',
+  });
+  const p = path.join(root, 'outer/repo/.slcode/AGENTS.md');
+  fs.symlinkSync('../../outside.md', path.join(path.dirname(p), 'link'));
+  const files = slcodeFiles(cwd, home, []);
+  assert.deepEqual(files.map((f) => [f.kind, f.text]), [['user', 'global'], ['project', 'project @../guide.md @../../outside.md @link'], ['project', 'guide']]);
+  assert.deepEqual(slcodeFiles(cwd, home, [p]).map((f) => f.text), ['global']);
+  assert.deepEqual(extraFiles('~/.slcode/AGENTS.md\n../.slcode/AGENTS.md', cwd, home, files.map((f) => f.path)).report.map((r) => r.state), ['duplicate', 'duplicate']);
+  fs.unlinkSync(p);
+  fs.symlinkSync('../../outside.md', p);
+  assert.deepEqual(slcodeFiles(cwd, home, []).map((f) => f.text), ['global']);
+  assert.deepEqual(slcodeFiles(home, home, []).map((f) => f.text), ['global']);
+});
+
+test('자동 지침은 기본으로 켜고 Claude 지침 끔과 bare를 유지하며 명시적 추가는 독립적이다', async () => {
+  const { loadSpec, BUILTIN_PROFILES } = await import('../src/profiles.ts');
+  const root = tmp(), cwd = path.join(root, 'repo'), env = { HOME: path.join(root, 'home') };
+  write(root, { 'home/.slcode/AGENTS.md': 'home', 'repo/.slcode/AGENTS.md': 'project', 'repo/CLAUDE.md': 'native', 'repo/more.md': 'extra' });
+  const load = (units: Record<string, string | boolean>) => claudeLoad(loadSpec(units), cwd, env, []);
+  const def = BUILTIN_PROFILES.default.units!;
+  const result = load({ ...def, 'slcode.extraContextFiles': '~/.slcode/AGENTS.md\n.slcode/AGENTS.md\nmore.md' });
+  assert.deepEqual(result.files.map((f) => f.text), ['native', 'home', 'project', 'extra']);
+  assert.deepEqual(result.extra.report.map((f) => f.state), ['duplicate', 'duplicate', 'loaded']);
+  assert.deepEqual(load(BUILTIN_PROFILES.bare.units!).files, []);
+  assert.deepEqual(load({ ...def, 'slcode.autoContextFiles': false }).files.map((f) => f.text), ['native']);
+  assert.deepEqual(load({ ...def, 'claude.contextFiles': 'off', 'slcode.extraContextFiles': 'more.md' }).files.map((f) => f.text), ['extra']);
 });

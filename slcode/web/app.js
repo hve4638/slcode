@@ -12,7 +12,7 @@ import { inspectDialog } from './inspect.js';
 import { rawView } from './raw.js';
 import { activityPanel } from './activity.js';
 import { openTerm, termEvent, termsGone } from './term.js';
-import { previewDialog } from './preview.js';
+import { previewDialog, contextFolders, contextKey, contextName, contextSource } from './preview.js';
 import { bgTerm } from './bgterm.js';
 import { escGate, inputHistory } from './inputkeys.js';
 import { rewindPicker } from './rewind.js';
@@ -660,7 +660,20 @@ export function mountAgentFront(root, transport, opts = {}) {
   const act = activityPanel(h, rpc, { getId: () => current, root: el, feed, input });
   el.append(act.dialog);
   // 세션 구성 (ticket slcode-sidebar-revamp) — 사이드바의 한 줄로 여는 창. 모델을 바꾸면 system prompt 를 다시 받는다
-  const pv = previewDialog(h, rpc, () => ({ id: current, ready, vendor: info?.vendor ?? ready?.vendor, key: `${current}|${modelKey}`,
+  let context = null, contextOpen = true, contextAll = false;
+  function loadContext() {
+    if (!current || context || info?.vendor === 'antigravity') return;
+    const pending = context = { loading: true };
+    const vendor = info?.vendor ?? ready?.vendor;
+    // 첫 실행 전에는 목록 캐시를 채우려고 벤더를 띄우지 않는다.
+    const query = ready || info?.vendorSessionId ? rpc('session.sources', { id: current }) : Promise.resolve({ memory: [] });
+    query.then(({ memory }) => ({ files: memory.map(({ path, source }) => ({
+      path, via: source === 'slcode' ? 'slcode' : vendor, inferred: vendor === 'codex' && source !== 'slcode',
+    })) }), (e) => ({ error: e.message })).then((result) => {
+      if (context === pending) { context = result; renderSide(); }
+    });
+  }
+  const pv = previewDialog(h, rpc, () => ({ id: current, ready, context, loadContext, vendor: info?.vendor ?? ready?.vendor, key: `${current}|${modelKey}`,
     mcp: mcpList(), agentPlugins: plugs?.plugins.map((p) => p.name) ?? [], translator: opts.translator, copyBtn: (text) => iconBtn('copy', '복사', copyOf(text)), parts: { prompt: promptPart, plugins: plugPart, mcp: mcpPart }, session: sessionView, profiles: info?.locked || (info?.vendor ?? ready?.vendor) === 'antigravity' ? null : profilesNow && { ...profilesNow, want: profWant, turned }, act: { saveConfig, setProfile: switchProfile, reloadProfiles: loadProfiles } }));
   el.append(pv.dialog);
   // 스킬 미리보기 (ticket skill-hover-preview, 사용자 2026-12-09 B안) — 말풍선·입력창 맨 앞 명령에 마우스를 올리면 이름·설명·본문 전체(카드 안 스크롤)
@@ -1889,7 +1902,7 @@ export function mountAgentFront(root, transport, opts = {}) {
       case 'turn.end': {
         const answer = endText(); main.inTurn = false;
         if (e.seq > lastEnd) { lastEnd = e.seq; if (rawReqOn && live) rawUi.show(current, lastEnd); }
-        if (live) { tally(ev); loadStatus(); loadPlugins(); } // 기록의 턴은 replayHistory 가 센다 — 열 때 턴마다 status 를 부르지 않게
+        if (live) { context = null; tally(ev); loadStatus(); loadPlugins(); } // 기록의 턴은 replayHistory 가 센다 — 열 때 턴마다 status 를 부르지 않게
         // 실패한 턴은 빨간 오류 블록 — 벤더 문구, 인증 실패면 로그인 안내 한 줄. API 를 쓰지 못한 턴(통계 0)은 통계 줄을 뺀다 (ticket slcode-auth-error-shown-as-answer)
         const failed = !ev.ok && !ev.interrupted;
         if (failed) push(h('div', { class: 'errblock' }, h('div', { class: 'msg' }, h('b', {}, '오류'), ` · ${ev.error ?? ''}`),
@@ -1912,7 +1925,7 @@ export function mountAgentFront(root, transport, opts = {}) {
       case 'session.state': setState(ev.state); if (live) act.refresh(); break;
       // 마지막 턴 뒤의 열 때 알림(main.openNodes)은 다시 열리면 지운다 — 기록을 다시 그릴 때(앞 페이지 포함)도 같은 규칙
       case 'session.opened': main.inTurn = false; for (const n of main.openNodes ?? []) n.remove(); main.openNodes = []; break;
-      case 'session.ready': ready = ev; mcp = null; renderMode(); if (live) pv.reset(); renderSide(); if (live) loadMcp(); break;
+      case 'session.ready': ready = ev; mcp = null; renderMode(); if (live) { context = null; pv.reset(); } renderSide(); if (live) loadMcp(); break;
       case 'plugins.reloaded': {
         endText();
         push(h('div', { class: 'notice' }, ['플러그인 다시 실음', ...ev.plugins.map((p) => `${p.name} ${p.version}`), ev.removed.length ? `뗌 ${ev.removed.join(', ')}` : null].filter(Boolean).join(' · ')));
@@ -2654,6 +2667,28 @@ export function mountAgentFront(root, transport, opts = {}) {
       m.status === 'failed' ? h('button', { title: '다시 연결', disabled: mcpBusy ? '' : null, onclick: () => retryMcp(m.name) }, icon('retry'), '다시 연결') : null,
       m.error ? h('div', { class: 'why' }, m.error) : null);
   }
+  function contextSection() {
+    if (el.classList.contains('side-open')) loadContext();
+    if (context?.files?.length === 0) return null;
+    const limit = 4, files = context?.files ?? [], folders = contextFolders(files);
+    const visible = contextAll ? files : files.slice(0, limit);
+    const toggle = (more) => {
+      if (more) contextAll = !contextAll;
+      else { contextOpen = !contextOpen; contextAll = false; }
+      renderSide();
+      side.querySelector(more ? '.ctx-more' : '.ctx-toggle')?.focus({ preventScroll: true });
+    };
+    const label = context?.error ? '조회 실패' : context?.files ? String(files.length) : '…';
+    return h('section', { class: 'sec ctx' },
+      h('h4', {}, h('button', { class: 'ctx-toggle', 'aria-expanded': String(contextOpen), onclick: () => toggle(false) },
+        '컨텍스트 파일', h('span', {}, label), icon('chevron'))),
+      ...(contextOpen ? visible.map((f, i) => h('button', { class: 'row go', title: f.path, onclick: () => pv.open('memory', contextKey(f)) },
+        h('span', { class: 'v' }, contextName(f), h('small', {}, folders[i])),
+        h('span', { class: 'ctx-from' }, contextSource(f)), glyph('next'))) : []),
+      contextOpen && files.length > limit ? h('button', { class: 'ctx-more', 'aria-expanded': String(contextAll), onclick: () => toggle(true) },
+        contextAll ? '간략히 보기' : `${files.length - limit}개 더 보기`) : null,
+      contextOpen && context?.error ? h('button', { class: 'row dim', title: context.error, onclick: () => { context = null; renderSide(); } }, '다시 시도') : null);
+  }
   function renderSide() {
     renderStat(); paintWk(); paintInsp(); // 남은 시간도 사이드바를 다시 그릴 때 같이 다시 잰다
     const row = (ico, ...kids) => h('div', { class: 'row' }, ico, ...kids);
@@ -2691,7 +2726,7 @@ export function mountAgentFront(root, transport, opts = {}) {
       webs.length ? h('button', { class: 'row go', onclick: openSources }, icon('globe'), h('span', { class: 'v' }, [nSearch ? `웹 검색 ${nSearch}` : null, webs.length - nSearch ? `웹 페이지 ${webs.length - nSearch}` : null].filter(Boolean).join(' · '))) : null,
       files.length || webs.length ? h('button', { class: 'row go dim', onclick: openSources }, icon('listChecks'), h('span', { class: 'v' }, '모두 보기')) : h('div', { class: 'row dim' }, h('span', { class: 'v' }, '첨부·웹 검색이 아직 없습니다')));
     side.replaceChildren(
-      changes, sideChat, sources,
+      ...[changes, sideChat, sources, vendor === 'antigravity' ? null : contextSection()].filter(Boolean),
       sec('세션', null, h('div', { class: 'top' },
         // 💻모델 — claude 상태줄과 같은 줄거리(폴더·repo·리밋·context·비용은 작성창 아래). 값은 SDK 가 주는 때(attach·turn.end)만 갱신 (사용자 2026-09-30)
         row(icon('cpu'), h('span', { class: 'v' }, modelName || ready?.model || '—')),
@@ -2798,7 +2833,7 @@ export function mountAgentFront(root, transport, opts = {}) {
       const u = summary.usage;
       Object.assign(usage, { turns: summary.turns, input: u.input, output: u.output, cacheRead: u.cacheRead, cacheWrite: u.cacheWrite, cost: summary.costUsd ?? 0 });
       costKnown = summary.costUsd != null; costLast = summary.lastCostUsd ?? 0; costBase = (summary.costUsd ?? 0) - costLast;
-      if (summary.ready) ready = summary.ready;
+      if (summary.ready) { ready = summary.ready; context = null; }
     }
     lastSeq = Math.max(lastSeq, history.at(-1)?.seq ?? 0);
     if (follow) jump(feed.scrollHeight);
@@ -2974,7 +3009,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   // ---- attach · 재접속
   let focusWanted = false; // shown() 이 붙기 전에 불렸다 — 붙으면 입력창으로
   async function attach(id) {
-    current = id; renderSide();
+    current = id; context = null; renderSide();
     let r;
     const first = !lastSeq; // 처음이면 끝 한 페이지, 재접속이면 끊긴 동안의 것 전부
     attaching = true;
@@ -3009,7 +3044,7 @@ export function mountAgentFront(root, transport, opts = {}) {
     else if (m.event === 'session.flow' && m.params.id === current) paintFlow(m.params.view);
     else if (m.event === 'session.queue' && m.params.id === current) paintQueue(m.params.items);
     else if (m.event === 'session.restored' && m.params.id === current) restoreInput(m.params.text, m.params.attachments);
-    else if (m.event === 'core.replaced') { termsGone(current); loadCommands(); void loadProfiles(); promptBusy = false; loadPlugins().then(() => { if (plugSaving) { plugSaving = false; renderSide(); } }); if (!switching) loadModels(); } // 새 벤더가 뜨지 못해 core 가 옛 벤더로 되돌렸을 때도 목록이 따라온다 // 옛 core 에서 받은 명령 목록을 새 core 의 것으로 — serve 가 다시 붙은 뒤에 알린다
+    else if (m.event === 'core.replaced') { context = null; pv.reset(); termsGone(current); loadCommands(); void loadProfiles(); promptBusy = false; loadPlugins().then(() => { if (plugSaving) { plugSaving = false; renderSide(); } }); if (!switching) loadModels(); } // 새 벤더가 뜨지 못해 core 가 옛 벤더로 되돌렸을 때도 목록이 따라온다 // 옛 core 에서 받은 명령 목록을 새 core 의 것으로 — serve 가 다시 붙은 뒤에 알린다
     else if (m.event === 'session.closed' && m.params.id === current) paintQueue([]); // 큐는 메모리에만 있어 함께 사라진다. 나머지는 session.exit 이벤트가 이미 그렸다
     else if (m.event === 'settings.changed') setSettings(m.params);
   });
