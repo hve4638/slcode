@@ -1,5 +1,6 @@
 // custom provider (ticket slcode-custom-provider, 사용자 결정 2026-11-25) — providers.json(0600, 키를 내보내지 않음), 벤더 env·인자의 선택(provider.ts 한 곳),
 // 모델 목록 받기, 그리고 실제 세션: Claude 는 진짜 claude CLI 를 가짜 프로바이더로(가짜 키, API 비용 없음), Codex 는 가짜 app-server. dist 를 빌드한 뒤에 돈다
+import { startupDefaults } from '../src/startupDefaults.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -300,7 +301,7 @@ test('setVendor: 공식 Claude 세션에서 첫 메시지 전에 프로바이더
     const c = await connectSession(h.sock);
     await c.request('session.attach', { id });
     await assert.rejects(c.request('session.setVendor', { id, vendor: 'codex', provider: 'fake' }), /runs on claude/);
-    await c.request('session.setVendor', { id, vendor: 'claude', provider: 'fake', model: 'fake/beta' });
+    await c.request('session.setVendor', { id, vendor: 'claude', provider: 'fake', model: 'fake/beta', remember: true });
     await until(() => meta().provider === 'fake');
     assert.equal(meta().model, 'fake/beta'); assert.equal(meta().vendor, 'claude');
     c.close();
@@ -309,6 +310,13 @@ test('setVendor: 공식 Claude 세션에서 첫 메시지 전에 프로바이더
     const c2 = await connectSession(h.sock);
     await until(() => true);
     await c2.request('session.attach', { id }).catch(async () => { await sleep(500); return c2.request('session.attach', { id }); });
+    await until(() => startupDefaults(dir, 'main').model === 'fake/beta');
+    assert.equal(startupDefaults(dir, 'main').provider, 'fake');
+    const next = await serveSession({ dir, cwd: work, web: false });
+    try {
+      const m = EventLog.open(corePaths(dir).sessionsDir, next.session.id)!.meta;
+      assert.equal(m.provider, 'fake'); assert.equal(m.model, 'fake/beta');
+    } finally { await next.close('test'); }
     await c2.request('session.setVendor', { id, vendor: 'claude' });
     await until(() => meta().provider === undefined);
     assert.equal(meta().model, undefined);

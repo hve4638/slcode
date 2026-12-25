@@ -3,6 +3,7 @@
 // FAKE_AGY_LOG(또는 --log=)면 받은 요청(method·params)과, session/new·resume 에서 띄운 MCP 서버의 tools/list 결과를 그 파일에 한 줄씩 남긴다.
 // FAKE_AGY_CMDS=<ms> 면 명령 목록(available_commands_update)을 session/new·resume 응답 그만큼 뒤에, none 이면 보내지 않는다 (기본 5ms)
 // FAKE_AGY_NOAUTH=<1+지연 ms> 면 session/new 가 그만큼 뒤 -32000 로그인 필요로 실패한다 (로그인하지 않은 agy).
+// FAKE_AGY_NO_AUTO 면 목록에는 있는 auto 모드를 적용할 때 거절한다.
 // session/resume 은 sessionId 가 gone 이면 대화가 없다고 실패한다. 프롬프트 글로 턴을 고른다:
 //   (기본) run_command 도구 + 승인 요청(mode auto 면 묻지 않는다) → 'echo:<글>' 'decision=<optionId|cancelled|auto>'
 //   auth → -32000 로그인 필요, ask → interaction_ 질문, slcodetool → slcode MCP 도구 FlowNext 승인 요청(1.5.28 의 call_mcp_tool 모양), slow → session/cancel 까지 기다린다
@@ -113,7 +114,9 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       if (m.params.configId === 'model') state.model = m.params.value; else if (m.params.configId === 'thought_level') state.thought = m.params.value; else if (m.params.configId === 'mode') state.mode = m.params.value;
       update({ sessionUpdate: 'config_option_update', configOptions: config() });
       return out({ jsonrpc: '2.0', id: m.id, result: { configOptions: config() } });
-    case 'session/set_mode': state.mode = m.params.modeId; update({ sessionUpdate: 'current_mode_update', currentModeId: state.mode }); return out({ jsonrpc: '2.0', id: m.id, result: {} });
+    case 'session/set_mode':
+      if (process.env.FAKE_AGY_NO_AUTO && m.params.modeId === 'auto') return out({ jsonrpc: '2.0', id: m.id, error: { code: -32602, message: 'auto is not available' } });
+      state.mode = m.params.modeId; update({ sessionUpdate: 'current_mode_update', currentModeId: state.mode }); return out({ jsonrpc: '2.0', id: m.id, result: {} });
     case 'session/prompt': return void turn(m.id, m.params.prompt.find((b) => b.type === 'text')?.text ?? '');
     case 'session/cancel': for (const [id, w] of waits) { waits.delete(id); w({ outcome: { outcome: 'cancelled' } }); } cancel?.(); return;
     default: if (m.id !== undefined) out({ jsonrpc: '2.0', id: m.id, error: { code: -32601, message: `no ${m.method}` } });

@@ -34,6 +34,7 @@ export const FILES = {
   providers: 'providers.json',
   /** 벤더별 마지막 모델 목록 — 모델 메뉴의 벤더 토글이 곧바로 그린다 (modelCache.ts, ticket slcode-model-switch-wait) */
   models: 'models.json',
+  startupDefaults: 'startup-defaults.json',
 } as const;
 
 export type Vendor = 'claude' | 'codex' | 'antigravity';
@@ -348,14 +349,15 @@ export type Methods = {
   'session.models': { params: { id: string }; result: { current: string | null; effort: string | null; models: { value: string; resolvedModel?: string; displayName: string; description: string; efforts?: string[] }[]; provider?: { id: string; name: string } | null; providers?: { id: string; name: string; vendor: Vendor; models: string[] }[]; cached?: Partial<Record<Vendor, { value: string; resolvedModel?: string; displayName: string; description: string; efforts?: string[] }[]>> } };
   /** 다른 공식 벤더(Claude·Codex)의 목록을 기한(1시간)과 상관없이 곧바로 다시 받아 cached 를 덮어쓴 뒤 session.models 와 같은 답 — 모델 메뉴의 ↻ (ticket model-cache-stale) */
   'session.refreshModels': { params: { id: string }; result: Methods['session.models']['result'] };
+  // setModel·setEffort·setVendor·setMode의 remember는 화면에서 직접 선택할 때만 보낸다.
   /** 다음 턴부터 쓸 모델 — meta 에 남아 --resume 뒤에도 유지 */
-  'session.setModel': { params: { id: string; model: string }; result: { ok: true } };
+  'session.setModel': { params: { id: string; remember?: boolean; model: string }; result: { ok: true } };
   /** 다음 턴부터 쓸 effort (low·medium·high·xhigh·max, 모델마다 efforts 로 가능한 값) — 세션 한정 설정층(SDK applyFlagSettings)이라 설정 파일엔 안 남고 meta 에 남아 --resume 뒤에도 유지 */
-  'session.setEffort': { params: { id: string; effort: string }; result: { ok: true } };
+  'session.setEffort': { params: { id: string; remember?: boolean; effort: string }; result: { ok: true } };
   /** 세션의 벤더를 바꾼다 — 첫 메시지 뒤에는 idle에서 다음 질문에 아직 전달하지 않은 대화를 붙인다. 같은 세션 id 로 core 를 새 벤더로 다시 띄운다(core.replaced 뒤 중계가 다시 붙는다).
    *  복귀할 때는 해당 벤더의 이전 모델·effort를 복원한다. codex 실행 파일이 뜨지 않으면 바꾸지 않고 bad_request (ticket slcode-vendor-model-picker, 사용자 결정 2026-10-23).
    *  provider 를 주면 그 프로바이더의 model 로 (vendor 는 그 프로바이더의 엔진), 주지 않거나 null 이면 공식 계정 (ticket slcode-custom-provider) */
-  'session.setVendor': { params: { id: string; vendor: Vendor; provider?: string | null; model?: string }; result: { ok: true } };
+  'session.setVendor': { params: { id: string; remember?: boolean; vendor: Vendor; provider?: string | null; model?: string }; result: { ok: true } };
   /** 진행 턴 중단 — 대기 항목(session.queue)도 거둬 session.restored 로 화면 입력창에 돌려준다 (ticket slcode-queued-message-bubble) */
   /** answers — 이 중단으로 취소되는 질문의 고른 것 (requestId → 질문별 답), approval.resolved 에 실린다 */
   'session.interrupt': { params: { id: string; answers?: Record<string, string[][]> }; result: { ok: true } };
@@ -364,7 +366,7 @@ export type Methods = {
   /** turn.start 첨부(sha256)의 본문 base64 — 화면의 보낸 이미지 미리보기. 없으면 bad_request */
   'session.attachment': { params: { id: string; sha256: string }; result: { data: string } };
   /** 권한 모드 전환 — 즉시 적용, meta 에 남아 --resume 뒤에도 유지. 현재 값은 SessionInfo.permissionMode (session.changed 로 갱신) */
-  'session.setMode': { params: { id: string; mode: PermissionMode }; result: { ok: true } };
+  'session.setMode': { params: { id: string; remember?: boolean; mode: PermissionMode }; result: { ok: true } };
   /** 벤더 슬래시 명령 목록 — 입력창 `/` 자동완성. session.ready 전에도 답한다 */
   /** 벤더의 슬래시 명령 + 에이전트 플러그인 명령(kind 'command', 이름 <플러그인>:<명령>). 내장 명령과 겹쳐 쓸 수 없는 플러그인 명령은 빠진다 */
   'session.commands': { params: { id: string }; result: { name: string; description: string; argumentHint: string; builtin?: boolean; aliases?: string[]; kind?: 'command'; complete?: boolean }[] };

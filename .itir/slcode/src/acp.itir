@@ -30,7 +30,7 @@ export fn agyUsageLimits(json) -> Limits {
   role: `agy -p /usage --output-format json` 출력(command.data.groups — 묶음마다 description 에 든 모델 표시 이름들과 buckets {window 5h|weekly, remaining_fraction, reset_time}, agy 1.5.16 실측 2026-11-29) → Limits. 지금 모델의 표시 이름이 든 묶음(못 찾으면 첫 묶음)의 5h 를 fiveHour, weekly 를 sevenDay 로 — pct 는 쓴 비율 (1 - remaining_fraction)*100, reset_time 이 1970 이면 resetsAt null. scoped 는 빈 배열. 모양을 모르면 null
 }
 export class AcpSession {
-  role: AgentSession 구현 — 자식 프로세스 수명 = 세션 수명. 옵션 mcpServers 는 session/new·resume 에 넣을 stdio 서버 목록, autoAllow 는 모드와 상관없이 허락할 도구 이름(mcp_<서버>_<도구>), family 는 팀 지시
+  role: 기억한 모델이 현재 선택지에 없으면 벤더 기본으로 시작한다. AgentSession 구현 — 자식 프로세스 수명 = 세션 수명. 옵션 mcpServers 는 session/new·resume 에 넣을 stdio 서버 목록, autoAllow 는 모드와 상관없이 허락할 도구 이름(mcp_<서버>_<도구>), family 는 팀 지시
   export fn send(text, origin, attachments, handoff) {
     role: turn.start 뒤 session/prompt — 글은 text 블록, 이미지는 image 블록(base64), 그 밖 첨부는 본문 인라인. 턴 중이면 큐 — turn.start(AgentSession.turnStart)도 큐에서 꺼낼 때 핸드오프 글은 벤더 입력에만 붙이고 turn.start 와 대기 목록에는 원문을 남긴다.
   }
@@ -44,7 +44,7 @@ export class AcpSession {
     role: session/set_config_option thought_level 뒤 meta
   }
   export fn setMode(mode) {
-    role: 에이전트 모드를 바꾸고(bypass 는 default) meta.permissionMode 에 남긴다
+    role: 에이전트 모드를 바꾸고(bypass 는 default) meta.permissionMode 에 남긴다. 시작할 때 auto가 거절되면 default로 낮추며, 거절된 선택은 전역으로 기억하지 않는다.
   }
   export fn commands() {
     role: available_commands_update 로 받은 에이전트 슬래시 명령. agy 는 session/new·resume 응답 뒤에 따로 보내고 화면은 붙을 때 한 번만 물어서, 열린 뒤 첫 목록을 2초까지 기다리고 오지 않으면 있는 것(빈 목록)을 준다 — 목록이 바뀌었다는 이벤트는 두지 않는다 (ticket agy-commands-late A안, 사용자 2026-12-15). 화면은 / 목록에 agy 꼬리표를 달아 보이고 /fork 는 뺀다, 쳐서 보내면 글 그대로 session/prompt 로 가 에이전트가 처리한다 (사용자 2026-11-29 C안). 결과가 오지 않는 MCP 도구의 성공 카드는 화면이 결과 칸을 그리지 않는다 (B안)

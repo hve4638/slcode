@@ -52,6 +52,7 @@ export type AcpMcpServer = { name: string; command: string; args: string[]; env:
 
 export type AcpOptions = {
   log: EventLog;
+  checkModel?: boolean;
   vendor: AcpVendor;
   permissionMode?: string | null;
   raw?: boolean;
@@ -299,7 +300,10 @@ export class AcpSession extends AgentSession {
       // 기동 때의 모델·effort (meta) — 지금 목록에 없으면 알리고 벤더 기본으로
       const want = this.log.meta.model, wantEffort = this.log.meta.effort;
       if (want && want !== this.opt('model')?.currentValue) {
-        try { await this.setConfig('model', want); }
+        try {
+          if (this.opts.checkModel && !this.opt('model')?.options?.some((o) => o.value === want)) throw new Error('모델 목록에 없음');
+          await this.setConfig('model', want);
+        }
         catch (e) { this.notice(`모델 ${want} 를 쓸 수 없어 ${this.v.label} 기본 모델로 돕니다: ${(e as Error).message}`); this.log.updateMeta({ model: null }); }
       }
       if (wantEffort && wantEffort !== this.opt('thought_level')?.currentValue) {
@@ -307,7 +311,7 @@ export class AcpSession extends AgentSession {
         if (ok) { try { await this.setConfig('thought_level', wantEffort); } catch {} }
         else { this.notice(`effort ${wantEffort} 는 ${this.model} 모델에서 쓸 수 없습니다 — 벤더 기본 effort 로 돕니다`); this.log.updateMeta({ effort: null }); }
       }
-      await this.applyMode();
+      await this.applyMode(this.mode);
       this.emit({ kind: 'session.ready', vendor: this.v.vendor, model: this.model ?? '', cwd: this.cwd, vendorSessionId: this.sessionId!, permissionMode: this.mode ?? 'default',
         tools: [], skills: [], plugins: [], mcp: [], slashCommands: [], agents: [], version: init?.agentInfo?.version ?? null }, this.rawOn ? r : undefined);
       this.emit({ kind: 'session.state', state: 'idle' });
@@ -393,15 +397,22 @@ export class AcpSession extends AgentSession {
     this.applyConfig(r?.configOptions);
   }
   /** slcode 권한 모드 → 에이전트 mode. bypass 는 default 에 slcode 가 모두 허락한다 (agy 는 ACP 에서 yolo 를 거부한다, t3code 기록) */
-  private async applyMode() {
-    const want = this.mode === 'auto' ? 'auto' : 'default';
-    if (this.agentMode === want || !this.sessionId) return;
-    try {
-      if (this.hasModes) await this.request('session/set_mode', { sessionId: this.sessionId, modeId: want });
-      else if (this.opt('mode')) await this.setConfig('mode', want);
-      else return;
-      this.agentMode = want;
-    } catch (e) { this.notice(`${this.v.label} 모드를 ${want} 로 바꾸지 못했습니다: ${(e as Error).message}`); }
+  private async applyMode(mode: string | null, save = false): Promise<void> {
+    const want = mode === 'auto' ? 'auto' : 'default';
+    if (this.agentMode !== want) {
+      try {
+        if (this.hasModes) await this.request('session/set_mode', { sessionId: this.sessionId, modeId: want });
+        else if (this.opt('mode')) await this.setConfig('mode', want);
+        else if (want === 'auto') throw new Error('auto is not available');
+        this.agentMode = want;
+      } catch (e) {
+        if (want !== 'auto') throw e;
+        this.notice(`${this.v.label}에서 자동 승인을 사용할 수 없어 승인 요청으로 전환합니다. ${(e as Error).message}`);
+        return this.applyMode('default', true);
+      }
+    }
+    this.mode = mode;
+    if (save) this.log.updateMeta({ permissionMode: mode });
   }
 
   // ---- 승인
@@ -514,7 +525,7 @@ export class AcpSession extends AgentSession {
   }
   async setModel(model: string) { await this.ready; await this.setConfig('model', model); this.log.updateMeta({ model }); }
   async setEffort(effort: string) { await this.ready; await this.setConfig('thought_level', effort); this.log.updateMeta({ effort }); }
-  async setMode(mode: string) { this.mode = mode; this.log.updateMeta({ permissionMode: mode }); await this.ready.catch(() => {}); await this.applyMode(); }
+  async setMode(mode: string) { await this.ready; await this.applyMode(mode, true); }
   /** 화면은 붙을 때 한 번 묻는다 — 첫 목록을 CMDS_WAIT_MS 까지 기다린다 (ticket agy-commands-late A안, agy 1.5.30 은 session/new 응답 12ms 뒤) */
   async commands(): Promise<Command[]> {
     await this.ready.catch(() => {});

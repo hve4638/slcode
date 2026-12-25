@@ -1,0 +1,16 @@
+import { FILES, PERMISSION_MODES, PermissionMode, Vendor } from './protocol'
+import { acquireLock, releaseLock } from './lock'
+
+role: 웹과 카드가 상태 폴더의 startup-defaults.json 하나를 함께 쓴다. main과 side의 모델 선택(벤더, 공급자 ID, 모델, effort)과 권한은 각각 독립이다. 프로필이나 공급자 인증 정보는 저장하지 않는다.
+
+type Slot
+type Choice
+type Defaults
+fn normalize(saved)
+fn read(dir)
+export fn startupDefaults(dir, slot) {
+  role: 해당 칸에서 직접 고른 값만 읽는다. 파일이 없으면 기존 시작값을 쓰고 손상된 권한은 승인 요청으로 낮춘다.
+}
+export fn rememberChoice(dir, slot, choice) {
+  role: 잠금 안에서 지금 파일을 다시 읽어 해당 칸의 모델 선택 또는 권한만 바꾼다. 임시 파일을 쓴 뒤 이름을 바꾼다.
+}

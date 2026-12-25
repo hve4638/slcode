@@ -67,6 +67,7 @@ export function buildContent(text: string, attachments: Attachment[] = []): stri
 
 export type SessionOptions = {
   log: EventLog;
+  checkModel?: boolean;
   /** 벤더 세션 id 로 이어받기 (복원·벤더 CLI 에서 넘어온 세션) */
   resume?: string | null;
   permissionMode?: string | null;
@@ -157,7 +158,7 @@ export class ClaudeSession extends AgentSession {
   constructor(opts: SessionOptions) {
     super(opts.log, opts.raw);
     this.opts = opts;
-    this.running = this.run(opts);
+    this.running = this.run(opts, opts.checkModel);
     // init 은 첫 프롬프트 뒤에야 온다 — 그 전도 보낼 수 있는 상태. starting 에 두면 첫 턴이 running 을 거치지 않고 idle 로만 보인다 (ticket slcode-first-turn-shows-idle)
     if (this.state === 'starting') this.emit({ kind: 'session.state', state: 'idle' }); // run 이 첫 await 전에 실패해 이미 exited 일 수 있다
   }
@@ -258,6 +259,21 @@ export class ClaudeSession extends AgentSession {
       this.effort = null;
       this.log.updateMeta({ effort: null });
     } catch { /* 벤더가 내려갔다 — 다음 기동 때 다시 본다 */ }
+  }
+
+  /** 새 세션에서만 첫 입력 전에 고른 모델을 적용한다. */
+  async restoreModel() {
+    const q = this.q, model = this.log.meta.model;
+    if (!q || !model) return;
+    const list = await q.supportedModels();
+    const hit = list.find((m) => m.value === model) ?? list.find((m) => m.value !== 'default' && m.resolvedModel === model);
+    if (hit) await this.setModel(hit.value);
+    else {
+      this.model = null;
+      this.log.updateMeta({ model: null });
+      this.notice(`기억한 모델 ${model}이 없어 Claude 기본 모델로 시작합니다.`);
+    }
+    if (this.log.meta.effort) await this.fitEffort(q);
   }
 
   /** 다음 턴부터 쓸 모델. meta 에 남겨 복원 때 options.model 로 넘긴다 */
@@ -512,7 +528,7 @@ export class ClaudeSession extends AgentSession {
     return captureSystem({ ...o, ...(mode ? { permissionMode: mode as any } : {}), allowDangerouslySkipPermissions: true, canUseTool: async () => ({ behavior: 'deny', message: 'preview' }) }, undefined, more);
   }
 
-  private async run(opts: SessionOptions) {
+  private async run(opts: SessionOptions, checkModel = false) {
     const resume = opts.resume ?? this.log.meta.vendorSessionId ?? undefined;
     const permissionMode = opts.permissionMode ?? this.log.meta.permissionMode ?? undefined;
     this.preview = null; this.variants.clear(); // 이 실행의 옵션으로 다시 받는다
@@ -520,6 +536,8 @@ export class ClaudeSession extends AgentSession {
       prompt: this.input,
       options: {
         ...this.loadOptions(opts),
+        // SDK는 --model 값을 지원 목록에도 추가한다. 기억한 모델은 restoreModel에서 목록을 먼저 확인한다.
+        ...(checkModel ? { model: undefined } : {}),
         includePartialMessages: true,
         includeHookEvents: true,
         forwardSubagentText: true,      // 서브에이전트의 텍스트·thinking 도 parent_tool_use_id 를 달고 온다 — 작업 카드 안에 중첩해 그린다
@@ -542,7 +560,7 @@ export class ClaudeSession extends AgentSession {
     });
     this.q = q;
     this.resumeAt = null;
-    if (this.log.meta.effort) void this.fitEffort(q);
+    if (this.log.meta.effort && !checkModel) void this.fitEffort(q);
     try {
       for await (const m of q) this.onMessage(m);
       // ended 를 먼저 세운다 — session.exit 를 받은 serve 가 곧바로 close() 를 부르는데, 그때 ended 가 아니면 종료 줄이 한 번 더 남는다 (2026-10-08 실측)

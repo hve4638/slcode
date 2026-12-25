@@ -18,6 +18,9 @@ export class ClaudeSession {
   export fn models() {
     role: SDK supportedModels + 지금 모델·effort (init 의 값 또는 setModel/setEffort 값, 첫 턴 전엔 getSettings 의 applied). 모델의 efforts 는 supportedEffortLevels, 없으면 CLAUDE_EFFORTS — 화면의 effort 슬라이더는 이 목록만 본다 (ticket slcode-vendor-model-picker)
   }
+  export fn restoreModel() {
+    role: SDK는 실행 인자로 준 모델을 지원 목록에 더한다. 전역에서 기억한 모델은 인자에서 빼고 목록을 먼저 받아 첫 입력 전에 적용한다. 사라진 모델이면 기본값을 유지한다.
+  }
   export fn setModel(model) {
     role: SDK setModel — 다음 턴부터. meta.model 에 남겨 복원 때 options.model 로 넘긴다
   }

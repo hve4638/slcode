@@ -1,5 +1,6 @@
 // serve 교체 (ticket slcode-core-serve-split 2단계) — 실제 cli.ts 를 자식 프로세스로 띄우고 벤더는 가짜 codex 를 쓴다.
 // 가짜 codex 의 턴은 명령 승인 요청에서 멈춘다 — 그동안 serve 를 바꿔도 턴이 이어지는지 본다. dist/ 가 빌드돼 있어야 한다 (core·serve 자식은 dist 에서 뜬다)
+import { startupDefaults } from '../src/startupDefaults.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -420,13 +421,14 @@ test('벤더 전환: 새 벤더가 뜨지 못하면(로그인 없는 agy) 세션
   await a.call('session.attach', { id, since: 0 });
   let closed = false;
   void a.closed.then(() => (closed = true));
-  assert.deepEqual((await a.call('session.setVendor', { id, vendor: 'antigravity' })).result, { ok: true });
+  assert.deepEqual((await a.call('session.setVendor', { id, vendor: 'antigravity', remember: true })).result, { ok: true });
   const back = (l: EventLog) => l.all.some((x) => x.ev.kind === 'error' && /되돌렸습니다/.test((x.ev as any).message));
   await waitFor(async () => back(EventLog.open(corePaths(dir).sessionsDir, id)!), 20000);
   await waitFor(async () => (await a.call('session.models', { id })).result?.current === 'haiku', 20000); // 되돌린 core 가 답한다
   const log = EventLog.open(corePaths(dir).sessionsDir, id)!;
   assert.equal(log.meta.vendor, 'claude');
   assert.equal(log.meta.model, 'haiku', '옛 벤더의 모델도 돌아온다');
+  assert.deepEqual(startupDefaults(dir, 'main'), {}, '기동 실패와 자동 복귀는 기억하지 않는다');
   const msgs = log.all.filter((x) => x.ev.kind === 'error').map((x) => (x.ev as any).message);
   assert.ok(msgs.some((m) => /Antigravity 로그인이 필요합니다/.test(m)), msgs.join(' / '));
   assert.ok(msgs.some((m) => /Antigravity 를 띄우지 못해 Claude 로 되돌렸습니다/.test(m)), msgs.join(' / '));

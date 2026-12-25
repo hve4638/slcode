@@ -61,12 +61,12 @@ export type ServeOptions = {
   /** 새 세션이 팀원을 만들지 못한다 (CoreOptions.noTeam — 입구 설정 team 이 꺼졌을 때, ticket slcode-team-agent) */
   noTeam?: boolean;
   permissionMode?: string;
-  /** 새 세션의 모델 — 없으면 벤더 기본. 이어받는 세션은 meta.model 을 따른다 */
+  /** 새 세션의 모델 — 생략하면 시작 설정을 읽는다. 이어받는 세션은 meta.model 을 따른다 */
   model?: string;
   /** 새 세션의 effort·첫 프롬프트 — core 로 넘긴다 (CoreOptions) */
   effort?: string;
   prompt?: string;
-  /** 새 세션의 벤더 — 기본 claude. 이어받는 세션은 meta.vendor 를 따른다 */
+  /** 새 세션의 벤더 — 기억한 값이 없으면 claude. 이어받는 세션은 meta.vendor 를 따른다 */
   vendor?: Vendor;
   /** 새 세션의 시작 프로필 — core 로 넘긴다 (CoreOptions) */
   profile?: string;
@@ -510,7 +510,7 @@ export async function serveSession(opts: ServeOptions): Promise<ServeHandle> {
             if (!fam.find((s) => s.id === have)?.live) await ownFork((await spawnCore({ dir: P.dir, cwd: me.cwd, resume: have })).sock, have);
             return { id: have };
           }
-          const pair = await spawnCore({ dir: P.dir, cwd: me.cwd, parent: { id, kind: 'pair' } }) // 시작 화면에서 연 새 세션과 같은 기본값 — 프로필·모델은 그 화면에서 고른다;
+          const pair = await spawnCore({ dir: P.dir, cwd: me.cwd, parent: { id, kind: 'pair' } });
           await ownFork(pair.sock, pair.id);
           log(`paired ${id} with ${pair.id}`);
           return { id: pair.id };

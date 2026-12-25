@@ -1,4 +1,5 @@
 // ACP 어댑터(antigravity) — 가짜 agy(test/fixtures/fake-agy.mjs)로 매핑을 본다. 실제 agy 는 부르지 않는다 (ticket slcode-antigravity-vendor)
+import { startupDefaults } from '../src/startupDefaults.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -191,6 +192,22 @@ test('acp: initialize→session/new(지시·slcode MCP), 도구·승인·turn.en
     assert.equal(log.meta.vendorSessionId, 'conv-1');
     assert.ok(log.all.some((e) => e.ev.kind === 'error' && /이어 가지 못해 새 대화로/.test((e.ev as any).message)));
   } finally { await h3.close('test'); }
+});
+
+test('acp: agy가 자동 승인을 거절하면 승인 요청으로 동작하고 표시도 일치한다', async () => {
+  const { dir, work } = setup();
+  const h = await serveSession({ dir, cwd: work, vendor: 'antigravity', web: false, env: { FAKE_AGY_NO_AUTO: '1' } });
+  const id = h.session.id, c = await connectSession(h.sock);
+  try {
+    await c.request('session.models', { id });
+    const { info, history } = await c.request('session.attach', { id });
+    const evs = await turn(c, id, 'approval', () => ({ decision: 'deny' }));
+    assert.ok(evs.some((e) => e.kind === 'approval.requested'));
+    assert.equal(info.permissionMode, 'default');
+    assert.ok(history.some(({ ev }) => ev.kind === 'session.ready' && ev.permissionMode === 'default'));
+    await c.request('session.setMode', { id, mode: 'auto', remember: true });
+    assert.deepEqual(startupDefaults(dir, 'main'), {}, '거절된 자동 승인은 저장하지 않는다');
+  } finally { c.close(); await h.close('test'); }
 });
 
 test('acp: 명령 목록이 session/new 뒤에 늦게 오면 기다려 주고, 끝내 오지 않으면 제한 시간 뒤 빈 목록 (ticket agy-commands-late)', async () => {

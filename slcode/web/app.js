@@ -259,7 +259,7 @@ export function mountAgentFront(root, transport, opts = {}) {
     if (cached?.length) { models = { ...models, current: null, effort: null, models: cached, provider: null }; renderModels(); }
     else { paintVendor(); modelMenu.replaceChildren(vendorRow, h('div', { class: 'note' }, `${switching.name} 로 바꾸는 중…`)); }
     // 응답 뒤 core 가 바뀐다 — 그 사이 보낸 요청은 serve 의 중계가 새 core 에 다시 보낸다. 모델 목록은 새 벤더가 뜬 뒤에 온다
-    rpc('session.setVendor', { id: current, vendor: v, ...(prov ? { provider: prov.id, model } : {}) })
+    rpc('session.setVendor', { id: current, remember: !pick, vendor: v, ...(prov ? { provider: prov.id, model } : {}) })
       .then(async () => {
         loadStatus(); loadCommands(); loadMcp(); loadPlugins(); paintHero();
         const r = await rpc('session.models', { id: current }); // 새 벤더가 뜬 뒤에 온다 — 그때까지 고른 것을 넣는다
@@ -271,7 +271,7 @@ export function mountAgentFront(root, transport, opts = {}) {
         const hit = r.models.find((m) => m.value === pick.value) ?? r.models.find((m) => m.displayName === pick.displayName)
           ?? r.models.find((m) => m.value !== 'default' && pick.resolvedModel && base(m.resolvedModel) === base(pick.resolvedModel));
         if (hit) {
-          await rpc('session.setModel', { id: current, model: hit.value });
+          await rpc('session.setModel', { id: current, remember: true, model: hit.value });
           readyToSend = true;
         }
         else push(h('div', { class: 'meta' }, `${pick.displayName} 모델은 지금 계정의 ${switching.name} 목록에 없어 기본 모델로 돕니다`));
@@ -384,7 +384,7 @@ export function mountAgentFront(root, transport, opts = {}) {
   function renderMode() {
     const cur = info?.permissionMode ?? ready?.permissionMode ?? 'default';
     paintMode(cur);
-    modeMenu.replaceChildren(...MODES.map(([v, label, ico]) => h('button', { class: 'item', 'aria-checked': String(v === cur), onclick: () => { modeMenu.hidePopover(); paintMode(v); rpc('session.setMode', { id: current, mode: v }).catch((e) => { push(h('div', { class: 'meta err' }, e.message)); renderMode(); }); } }, modeIcon(ico, v), h('span', {}, label))));
+    modeMenu.replaceChildren(...MODES.map(([v, label, ico]) => h('button', { class: 'item', 'aria-checked': String(v === cur), onclick: () => { modeMenu.hidePopover(); paintMode(v); rpc('session.setMode', { id: current, remember: true, mode: v }).catch((e) => { push(h('div', { class: 'meta err' }, e.message)); renderMode(); }); } }, modeIcon(ico, v), h('span', {}, label))));
   }
   // start: 버튼 왼쪽 끝에 맞춘다 — 왼쪽 아래 권한 모드 메뉴가 오른쪽 끝에 맞추면 화면 왼쪽 밖으로 나간다
   const anchor = (menu, btn, start = false) => () => { if (menu.matches(':popover-open')) { const r = btn.getBoundingClientRect(); menu.style.left = `${start ? r.left : r.right - menu.offsetWidth}px`; menu.style.bottom = `${innerHeight - r.top + 6}px`; } };
@@ -3151,7 +3151,7 @@ export function mountAgentFront(root, transport, opts = {}) {
       const range = h('input', { type: 'range', min: 0, max: efforts.length - 1, step: 1, value: idx, style: `--n:${efforts.length}` });
       const paint = () => { lbl.textContent = efforts[range.value]; range.style.setProperty('--p', `calc(16px + ${range.value / span} * (100% - 32px))`); };
       range.oninput = paint; paint();
-      range.onchange = () => { effortNow = efforts[range.value]; paintModel(); return rpc('session.setEffort', { id: current, effort: efforts[range.value] }).then(loadModels).catch((e) => push(h('div', { class: 'meta err' }, e.message))); };
+      range.onchange = () => { effortNow = efforts[range.value]; paintModel(); return rpc('session.setEffort', { id: current, remember: true, effort: efforts[range.value] }).then(loadModels).catch((e) => push(h('div', { class: 'meta err' }, e.message))); };
       effortBox = h('div', { class: 'effort' }, lbl, h('div', { class: 'track' }, range, ...efforts.map((_, i) => h('i', { style: `left: calc(16px + ${i / span} * (100% - 32px) - 2px)` }))));
     }
     const VER = /-?\b(\d+(?:\.\d+)*)\b/;
@@ -3167,7 +3167,7 @@ export function mountAgentFront(root, transport, opts = {}) {
       for (const b of modelMenu.querySelectorAll('.item[aria-checked]')) b.setAttribute('aria-checked', String(b === e.currentTarget));
       modelName = m.displayName; modelKey = keyOf(m); paintModel(); renderSide();
       if (switching) { switching.pick = m; return; } // 새 벤더가 뜬 뒤 switchVendor 가 넣는다
-      rpc('session.setModel', { id: current, model: m.value }).then(loadModels).catch((e) => push(h('div', { class: 'meta err' }, e.message)));
+      rpc('session.setModel', { id: current, remember: true, model: m.value }).then(loadModels).catch((e) => push(h('div', { class: 'meta err' }, e.message)));
     } }, m.displayName);
     const more = h('div', { class: 'more' }, ...rest.map(item));
     if (modelMenu.querySelector('.more.open')) more.classList.add('open'); // 다시 그려도 펼친 채로

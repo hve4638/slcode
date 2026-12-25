@@ -15,6 +15,7 @@ import { EventLog } from '../src/eventLog.ts';
 import { pidAlive } from '../src/lock.ts';
 import { familySessions, pairOf, spawnCore } from '../src/live.ts';
 import { familyPrompt } from '../src/prompt.ts';
+import { rememberChoice, startupDefaults } from '../src/startupDefaults.ts';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 function isolated() { process.env.SLCODE_GRACE_SECS = '1'; return fs.mkdtempSync(path.join(os.tmpdir(), 'slcode-serve-')); }
@@ -603,6 +604,55 @@ test('serve.pair: 같은 폴더에 빈 새 세션으로 짝을 만들고(meta.pa
   await h.close('test');
   assert.ok(await waitGone(corePid), '웹(serve)을 닫으면 짝 core 도 닫힌다');
   assert.ok(await waitGone(corePid2), '새 짝 core 도');
+});
+
+test('serve.pair: /side 첫 시작과 /new는 사이드 선택만 읽고, 다시 연 짝은 자기 값을 유지한다', async (t) => {
+  const dir = isolated(), cwd = isolated(), env = { ...process.env };
+  t.after(() => { process.env = env; });
+  process.env.SLCODE_CODEX_BIN = process.execPath + ' ' + path.resolve(import.meta.dirname, 'fixtures/fake-codex.mjs');
+  process.env.SLCODE_AGY_BIN = process.execPath + ' ' + path.resolve(import.meta.dirname, 'fixtures/fake-agy.mjs');
+  await rememberChoice(dir, 'main', { vendor: 'codex', model: 'fake-model', effort: 'high' });
+  await rememberChoice(dir, 'main', 'bypassPermissions');
+  await rememberChoice(dir, 'side', { vendor: 'antigravity', model: 'fake-pro', effort: 'low' });
+  const h = await serveSession({ dir, cwd });
+  const auth = { method: 'core.auth', params: { token: '' } };
+  const pair = async (url: string, id: string, fresh = false) => {
+    const [, r] = await wsCalls(url, [auth, { method: 'serve.pair', params: { id, fresh } }]);
+    return r.result.id as string;
+  };
+  const values = (id: string) => {
+    const m = EventLog.open(corePaths(dir).sessionsDir, id)!.meta;
+    return [m.vendor, m.model, m.effort, m.permissionMode];
+  };
+  const main = ['codex', 'fake-model', 'high', 'bypassPermissions'];
+  const side = ['antigravity', 'fake-claude', 'medium', 'default'];
+  let last: string;
+  try {
+    assert.deepEqual(values(h.session.id), main);
+    const id = await pair(h.url!, h.session.id);
+    assert.deepEqual(values(id), ['antigravity', 'fake-pro', 'low', 'auto'], '메인의 전체 액세스를 물려받지 않는다');
+    const replies = await wsCalls(h.url! + '?id=' + id, [auth,
+      { method: 'session.setModel', params: { id, model: 'fake-claude', remember: true } },
+      { method: 'session.setEffort', params: { id, effort: 'medium', remember: true } },
+      { method: 'session.setMode', params: { id, mode: 'default', remember: true } },
+    ]);
+    for (const r of replies.slice(1)) assert.equal(r.result?.ok, true, JSON.stringify(r));
+    last = await pair(h.url!, h.session.id, true);
+    assert.notEqual(last, id);
+    assert.deepEqual(values(last), side);
+    assert.equal(startupDefaults(dir, 'main').permissionMode, 'bypassPermissions');
+  } finally { await h.close('test'); }
+  await rememberChoice(dir, 'side', 'bypassPermissions');
+  const resumed = await serveSession({ dir, cwd, resume: h.session.id });
+  try {
+    assert.equal(await pair(resumed.url!, h.session.id), last);
+    assert.deepEqual(values(last), side, '기존 짝은 재개할 때 뒤에 바뀐 전역 권한을 쓰지 않는다');
+  } finally { await resumed.close('test'); }
+  const other = await serveSession({ dir, cwd: isolated() });
+  try {
+    assert.deepEqual(values(other.session.id), main);
+    assert.deepEqual(values(await pair(other.url!, other.session.id)), [...side.slice(0, 3), 'bypassPermissions']);
+  } finally { await other.close('test'); }
 });
 
 test('세션 주소: /ws?id= 는 켜진 자손에만 붙고, 관계 없는 세션·없는 id·꺼진 자손은 메인 소켓에 붙어 그 세션을 열지 않는다', async () => {

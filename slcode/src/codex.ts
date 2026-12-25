@@ -18,6 +18,7 @@ import { codexRollout } from './vendor.js';
 
 export type CodexOptions = {
   log: EventLog;
+  checkModel?: boolean;
   permissionMode?: string | null;
   raw?: boolean;
   env?: NodeJS.ProcessEnv;
@@ -264,6 +265,15 @@ export class CodexSession extends AgentSession {
         catch (e) { this.notice(`플러그인 skill 을 싣지 못했습니다: ${(e as Error).message}`); }
       }
       const developerInstructions = [this.opts.slcode ?? SLCODE_PROMPT, this.opts.family, this.opts.instructions?.trim()].filter(Boolean).join('\n\n');
+      if (this.opts.checkModel && this.model) {
+        await this.loadModels();
+        if (this.modelList && !this.listed().models.some((m) => m.value === this.model)) {
+          this.notice(`기억한 모델 ${this.model}이 없어 Codex 기본 모델로 시작합니다.`);
+          this.model = null;
+          this.log.updateMeta({ model: null });
+        }
+        this.opts.checkModel = false;
+      }
       const pol = policyOf(this.mode);
       const base = { cwd: this.cwd, approvalPolicy: pol.approvalPolicy, approvalsReviewer: pol.approvalsReviewer, sandbox: sandboxModeOf(this.mode), ...(this.model ? { model: this.model } : {}) };
       let r: any = null;
@@ -579,9 +589,12 @@ export class CodexSession extends AgentSession {
   }
 
   // ---- 설정
+  private async loadModels() {
+    if (!this.modelList) { try { this.modelList = (await this.request('model/list', {}))?.data ?? []; } catch { this.modelList = null; } }
+  }
   async models(): Promise<ModelsResult> {
     await this.ready;
-    if (!this.modelList) { try { this.modelList = (await this.request('model/list', {}))?.data ?? []; } catch { this.modelList = null; } }
+    await this.loadModels();
     return this.listed();
   }
   private listed(): ModelsResult {
@@ -589,7 +602,7 @@ export class CodexSession extends AgentSession {
   }
   /** 기동 때 meta.effort 가 지금 모델에 없으면 알리고 thread 의 effort(벤더 기본)로 — 기동 전에 온 턴을 보내기 전에 (effortMisfit) */
   private async fitEffort(fallback: string | null) {
-    if (!this.modelList) { try { this.modelList = (await this.request('model/list', {}))?.data ?? []; } catch { return; } }
+    await this.loadModels();
     const fit = this.effort ? effortMisfit(this.listed(), this.effort) : null;
     if (!fit) return;
     this.notice(`effort ${this.effort} 는 ${this.model} 모델에서 쓸 수 없습니다 (${fit.join('|')}) — 벤더 기본 effort 로 돕니다`);

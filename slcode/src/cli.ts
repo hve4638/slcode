@@ -50,9 +50,9 @@ const HELP = `usage: slcode [옵션] | slcode <동사> ...   (<s>·<to> 는 세�
                                  새 세션 — 폴더는 꼭 적는다 (지금 폴더는 slcode new .). 바로 대화 화면으로 간다
                                  --profile: 시작 프로필 (생략 시 default, slcode profile list). 세션은 그 이름을 기억해 resume 때도 따른다.
                                  첫 메시지 전에는 대화 화면 가운데에서 바꿀 수 있다
-                                 --model·--effort: 새 세션의 모델·effort (생략 시 벤더 기본). Claude effort 는 low|medium|high|xhigh|max.
+                                 --model·--effort: 새 세션의 모델·effort (생략 시 화면에서 마지막으로 고른 값). Claude effort 는 low|medium|high|xhigh|max.
                                  --model anthropic:<모델>·openai:<모델>·antigravity:<모델> 은 벤더도 고른다 (claude·codex·antigravity, --vendor 생략 가능)
-                                 --mode: 권한 모드 default|auto|bypassPermissions (화면의 승인 요청·자동 승인·전체 액세스), 생략 시 auto
+                                 --mode: 권한 모드 default|auto|bypassPermissions (화면의 승인 요청·자동 승인·전체 액세스), 생략 시 마지막으로 고른 값(처음은 auto)
                                  모델에 없는 effort 는 세션에 경고를 남기고 벤더 기본으로 돈다
                                  -- 뒤의 단어들은 첫 프롬프트 — 세션이 뜨자마자 첫 턴으로 들어간다 (예: slcode new -- "$(cat plan.md)")
                                  --env NAME=VALUE: 세션의 Claude·Codex 프로세스 env (여러 번). 세션이 기억해 resume·벤더 재기동 때도 넣는다.
@@ -748,13 +748,14 @@ const newParams = () => (flags.param ? sessionParams(flags.param) : undefined);
 async function serve(opts: { cwd: string; resume?: string }) {
   try {
     const entry = !flags.stdio && !flags['no-web'];
+    const vendor = flags.vendor === 'codex' || flags.vendor === 'antigravity' ? flags.vendor : flags.vendor || flags.model ? 'claude' : undefined;
     const inspect = await inspectOf(opts.resume), noTeam = noTeamOf(opts.resume);
     const [{ runEntry }, { serveSession }] = await Promise.all([import('./entry.js'), import('./serve.js')]);
     const h = entry ? await runEntry({
-      dir: flags.dir, ...opts, title: flags.title, raw: flags.raw, inspect, noTeam, permissionMode: flags.mode, model: flags.model, effort: flags.effort, profile: flags.profile, env: newEnv(), params: newParams(), prompt: firstPrompt, vendor: flags.vendor === 'codex' || flags.vendor === 'antigravity' ? flags.vendor : 'claude',
+      dir: flags.dir, ...opts, title: flags.title, raw: flags.raw, inspect, noTeam, permissionMode: flags.mode, model: flags.model, effort: flags.effort, profile: flags.profile, env: newEnv(), params: newParams(), prompt: firstPrompt, vendor,
       host: flags.host, port: flags.port ? Number(flags.port) : undefined, log: err,
     }) : await serveSession({
-      dir: flags.dir, ...opts, title: flags.title, raw: flags.raw, inspect, noTeam, permissionMode: flags.mode, model: flags.model, effort: flags.effort, profile: flags.profile, env: newEnv(), params: newParams(), prompt: firstPrompt, vendor: flags.vendor === 'codex' || flags.vendor === 'antigravity' ? flags.vendor : 'claude',
+      dir: flags.dir, ...opts, title: flags.title, raw: flags.raw, inspect, noTeam, permissionMode: flags.mode, model: flags.model, effort: flags.effort, profile: flags.profile, env: newEnv(), params: newParams(), prompt: firstPrompt, vendor,
       fromStart: flags['from-start'], web: !flags['no-web'], host: flags.host, port: flags.port ? Number(flags.port) : undefined, stdio: flags.stdio, log: err,
       // superlite 서비스(serviceStart web)면 데몬이 정한 웹 소켓 주소 (ticket plugin-service-web)
       webSock: flags.stdio ? serviceWeb() : undefined,

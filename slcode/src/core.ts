@@ -52,11 +52,12 @@ import { claudeSessionExists } from './vendor.js';
 import { codexReads, extraFiles, type ExtraLoad } from './contextFiles.js';
 import { claudeConnection, claudeThinking, codexProviderArgs, codexProviderEnv, getProvider, modelLimits, providerOpenError, readProviders, type Provider } from './provider.js';
 import { cachedModels, loginDir, prefetchModels, saveModels } from './modelCache.js';
+import { startupDefaults, rememberChoice } from './startupDefaults.js';
 import { handoffInput, missingSession, rebuild, recoverHandoff, switchConversation } from './handoff.js';
 import { agentPaths, currentBuilds, loadSessionPlugins, reloadSessionPlugins, sessionCandidates, sessionLoads, SESSION_LINKS, unlinkSessionPlugins, type Loaded, type SessionPlugins } from 'slcode-plugin/agentPlugins';
 import { HookRunner, type LoadedCommand } from 'slcode-plugin/hookRunner';
 import { commandTable, completeInput, fullName, resolveCommand } from './pluginCommands.js';
-import { CoreError, ERR, FILES, PERMISSION_MODES, PROTOCOL_VERSION, TEAM_PRESETS, type AgentCommandEvent, type AgentHookEvent, type ApprovalRequest, type Attachment, type LoggedEvent, type Mail, type QueueItem, type MethodName, type TeamOptions, type TeamAgent, type Methods, type RequestFrame, type SessionInfo, type CoreEventBody, type PreviewBlock, type PluginOverlap, type Vendor } from './protocol.js';
+import { CoreError, ERR, FILES, PERMISSION_MODES, PROTOCOL_VERSION, TEAM_PRESETS, type AgentCommandEvent, type AgentHookEvent, type ApprovalRequest, type Attachment, type LoggedEvent, type Mail, type QueueItem, type MethodName, type TeamOptions, type TeamAgent, type Methods, type RequestFrame, type SessionInfo, type CoreEventBody, type PreviewBlock, type PluginOverlap, type PermissionMode, type Vendor } from './protocol.js';
 import { parentBranch, type Worktree } from './worktree.js';
 
 const SDK_ENV = stripEnv(process.env);
@@ -120,13 +121,13 @@ export type CoreOptions = {
   title?: string;
   raw?: boolean;
   permissionMode?: string;
-  /** 새 세션의 모델 — meta.model 로 남겨 벤더가 기동 때 읽는다. 없으면 벤더 기본. 이어받는 세션은 meta 를 따른다 */
+  /** 새 세션의 모델 — meta.model 로 남겨 벤더가 기동 때 읽는다. 생략하면 시작 설정을 읽는다. 이어받는 세션은 meta 를 따른다 */
   model?: string;
   /** 새 세션의 effort — meta.effort 로 남겨 벤더가 기동 때 읽는다. 모델에 없는 값이면 어댑터가 알리고 벤더 기본으로 (effortMisfit) */
   effort?: string;
   /** 새 세션의 첫 프롬프트 — 세션을 만들자마자 넣는다. 벤더 준비 전이라도 첫 턴으로 돈다 (ticket slcode-new-effort-prompt) */
   prompt?: string;
-  /** 새 세션의 벤더 — 기본 claude. 이어받는 세션은 meta.vendor 를 따른다 */
+  /** 새 세션의 벤더 — 기억한 값이 없으면 claude. 이어받는 세션은 meta.vendor 를 따른다 */
   vendor?: Vendor;
   /** 새 세션의 custom provider id (ticket slcode-custom-provider) — meta.provider 로 남긴다. vendor 는 그 프로바이더의 엔진이어야 한다 */
   provider?: string;
@@ -136,6 +137,8 @@ export type CoreOptions = {
   fromStart?: boolean;
   /** 벤더 전환으로 뜬 core — 전환 뒤 첫 입력 전에 새 벤더가 뜨지 못하면 meta 를 이 옛 벤더 값으로 되돌려 다시 띄운다 (ticket slcode-model-switch-wait, 사용자 결정 2026-11-29) */
   revert?: Pick<SessionMeta, 'vendor' | 'provider' | 'model' | 'effort' | 'vendorSessionId' | 'handoff' | 'forkFrom' | 'forkAt' | 'inspect'>;
+  /** 화면에서 고른 벤더로 교체한 경우에만, 기동 성공 후 기억한다. */
+  rememberVendor?: boolean;
   /** 새 세션의 env (ticket slcode-new-session-env) — meta.env 로 남겨 띄울 때마다 벤더 env 에 넣는다. 이어받는 세션에 주면 bad_request */
   env?: Record<string, string>;
   /** 새 세션의 세션 인자 (ticket slcode-agent-plugin-part-when) — meta.params 로 남겨 띄울 때마다 SLCODE_PARAM_<이름> env·에이전트 플러그인 part 조건·js/ts 훅에 준다. 이어받는 세션에 주면 bad_request */
@@ -172,6 +175,34 @@ function lastProfile(sessionsDir: string, cwd: string, dir: string): string | un
   return p && !p.missing ? p.name : undefined;
 }
 
+/** 새 메인과 새 짝만 시작값을 읽는다. 연결하지 않은 팀원도 리더의 선택을 따른다. */
+async function newSessionOptions(dir: string, opts: CoreOptions): Promise<{ opts: CoreOptions; checkModel?: boolean; notice?: string }> {
+  if (opts.team || (opts.parent && opts.parent.kind !== 'pair')) return { opts };
+  const saved = startupDefaults(dir, opts.parent ? 'side' : 'main');
+  const permissionMode = opts.permissionMode ?? saved.permissionMode;
+  // --vendor는 공식 계정으로 시작한다. 명시한 모델에는 다른 모델의 effort를 섞지 않는다.
+  if (!saved.vendor || opts.provider || opts.model || (opts.vendor && (opts.vendor !== saved.vendor || saved.provider))) {
+    return { opts: { ...opts, permissionMode } };
+  }
+  const custom = saved.provider ? getProvider(dir, saved.provider) : null;
+  const env = { ...SDK_ENV, ...opts.env }, acp = acpVendor(saved.vendor);
+  const missingProvider = saved.provider && (!custom || custom.vendor !== saved.vendor || !custom.models.length);
+  const missingBin = !opts.vendor && !missingProvider && (acp ? await acpRunnable(acp, env) : saved.vendor === 'codex' && await codexRunnable(env));
+  if (missingProvider || missingBin) {
+    const why = `기억한 공급자(${saved.provider ?? saved.vendor})를 사용할 수 없습니다.`;
+    // 다른 공급자에게 첫 프롬프트를 보내지 않는다.
+    if (opts.prompt) throw new CoreError(ERR.badRequest, why);
+    return { opts: { ...opts, permissionMode: opts.permissionMode ?? 'default' }, notice: why + ' Claude로 시작합니다.' };
+  }
+  const missingModel = custom && saved.model && !custom.models.includes(saved.model);
+  return {
+    opts: { ...opts, permissionMode, vendor: saved.vendor, provider: saved.provider, model: missingModel ? undefined : saved.model,
+      effort: opts.effort ?? (missingModel ? undefined : saved.effort) },
+    checkModel: !custom && !!saved.model,
+    notice: missingModel ? `기억한 모델 ${saved.model}이 없어 ${custom.name}의 기본 모델로 시작합니다.` : undefined,
+  };
+}
+
 export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   const log = opts.log ?? (() => {});
   const P = corePaths(opts.dir);
@@ -183,6 +214,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   const isMode = (m: unknown) => (PERMISSION_MODES as readonly unknown[]).includes(m);
   if (opts.permissionMode !== undefined && !isMode(opts.permissionMode)) throw new CoreError(ERR.badRequest, `mode ${PERMISSION_MODES.join('|')}`);
   let logFile: EventLog;
+  let checkModel = false, startupNotice: string | undefined;
   if (opts.resume) {
     if (opts.env && Object.keys(opts.env).length) throw new CoreError(ERR.badRequest, 'env is only for a new session — a resumed session keeps its own env');
     if (opts.params && Object.keys(opts.params).length) throw new CoreError(ERR.badRequest, 'params are only for a new session — a resumed session keeps its own params');
@@ -204,7 +236,8 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     const profile = opts.profile ?? (opts.fromStart || opts.parent?.kind === 'pair' ? lastProfile(P.sessionsDir, opts.cwd, P.dir) : undefined);
     for (const k of Object.keys(opts.env ?? {})) { const why = sessionEnvError(k); if (why) throw new CoreError(ERR.badRequest, why); }
     { const why = sessionParamsError(opts.params ?? {}); if (why) throw new CoreError(ERR.badRequest, why); }
-    // custom provider (ticket slcode-custom-provider) — 벤더는 그 프로바이더의 엔진. 지금은 리더의 프로바이더를 물려받는 팀원만 이 길로 온다 (화면은 session.setVendor)
+    ({ opts, checkModel = false, notice: startupNotice } = await newSessionOptions(P.dir, opts));
+    // custom provider (ticket slcode-custom-provider) — 벤더는 그 프로바이더의 엔진.
     const prov = opts.provider !== undefined ? getProvider(P.dir, opts.provider) : null;
     if (opts.provider !== undefined && !prov) throw new CoreError(ERR.badRequest, `no provider ${opts.provider}`);
     if (prov && opts.vendor && opts.vendor !== prov.vendor) throw new CoreError(ERR.badRequest, `provider ${prov.id} runs on ${prov.vendor}, not ${opts.vendor}`);
@@ -221,7 +254,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       ...(opts.team ? { team: opts.team } : {}), ...(opts.agent ? { agent: opts.agent } : {}), ...(opts.flowNode ? { flowNode: opts.flowNode } : {}), ...(opts.noTeam || opts.team?.noTeam ? { noTeam: true } : {}),
       ...(opts.worktree ? { worktree: opts.worktree } : {}),
     };
-    // 새 세션의 권한 모드는 생략하면 auto (사용자 2026-10-24) — 이미 있는 세션의 null(벤더 기본 = 승인 요청)은 건드리지 않는다
+    // 처음 시작하는 권한은 auto. 이미 있는 세션의 null(벤더 기본 = 승인 요청)은 건드리지 않는다.
     logFile = EventLog.create(P.sessionsDir, meta);
   }
   const cwd = logFile.meta.cwd;
@@ -479,13 +512,13 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   // slcode.tools 를 끈 세션(bare)은 slcode MCP 서버를 싣지 않는다 — 팀 지시는 CLI 꼴 (ticket slcode-profile-builtin-revamp, 사용자 2026-12-04)
   const acpAllow = [...(canTeam ? TEAM_TOOL_NAMES : []), BG_STOP_TOOL, ...FLOW_TOOL_NAMES, PAIR_TOOL_NAME].map((n) => n.replace(/^mcp__slcode__/, 'mcp:slcode/')); // acp.acpTool 의 이름 꼴
   const session: AgentSession = acp
-    ? new AcpSession({ log: logFile, vendor: acp, env, permissionMode: opts.permissionMode ?? logFile.meta.permissionMode, raw: opts.raw, family, slcode: slcodeText, autoAllow: acpAllow,
+    ? new AcpSession({ log: logFile, vendor: acp, env, checkModel, permissionMode: opts.permissionMode ?? logFile.meta.permissionMode, raw: opts.raw, family, slcode: slcodeText, autoAllow: acpAllow,
       mcpServers: !uo.tools ? [] : [{ name: 'slcode', command: process.execPath, args: [path.join(PKG, 'dist', 'mcpMain.js'), JSON.stringify({ cli: path.join(PKG, 'dist', 'cli.js'), cwd, team: canTeam })],
         env: Object.entries(env).filter((e): e is [string, string] => typeof e[1] === 'string').map(([name, value]) => ({ name, value })) }] })
     : codex
-    ? new CodexSession({ log: logFile, env: codexEnv(), permissionMode: opts.permissionMode ?? logFile.meta.permissionMode, raw: opts.raw, args: firstArgs, onConfig: (base) => gotBase(base), skillRoots: skillRoots(agentLoaded), instructions: agent?.append ?? '', context: extra?.text ?? '', family, slcode: slcodeText })
+    ? new CodexSession({ log: logFile, env: codexEnv(), checkModel, permissionMode: opts.permissionMode ?? logFile.meta.permissionMode, raw: opts.raw, args: firstArgs, onConfig: (base) => gotBase(base), skillRoots: skillRoots(agentLoaded), instructions: agent?.append ?? '', context: extra?.text ?? '', family, slcode: slcodeText })
     : new ClaudeSession({
-      log: logFile, env: firstEnv, resume: logFile.meta.vendorSessionId, permissionMode: opts.permissionMode ?? logFile.meta.permissionMode, raw: opts.raw, ...(agent ? { agent } : {}),
+      log: logFile, env: firstEnv, checkModel, resume: logFile.meta.vendorSessionId, permissionMode: opts.permissionMode ?? logFile.meta.permissionMode, raw: opts.raw, ...(agent ? { agent } : {}),
       ...(firstConn && provider ? { connection: firstConn, thinking: claudeThinking(provider) } : {}), ...(load ? { load } : {}), ...(prompt ? { prompt } : {}), ...(hooks ? { hooks: hooks.sdkHooks() } : {}),
       family, slcode: slcodeText, units: uo,
       // MCP 서버 slcode — 도구는 이 판의 CLI 를 부른다. 팀원 도구(Subagent·ContinueSubagent)는 팀원을 만들 수 있는 세션에만, Agent 도구처럼 승인을 묻지 않는다 (사용자 2026-11-08).
@@ -500,6 +533,8 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   for (const ev of hookQueue ?? []) (session as ClaudeSession).emitHook(ev);
   hookQueue = null;
   const sid = session.id;
+  if (startupNotice) session.notice(startupNotice);
+  if (checkModel && session instanceof ClaudeSession) await session.restoreModel();
   // 활동 기록 (ticket slcode-activity-state) — 첫 프롬프트가 상태를 바꾸기 전에 구독한다
   const activity = Activity.open(logFile.dir);
   activity.agent(session.state);
@@ -624,6 +659,19 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     return a;
   };
   const mine = (id: unknown) => { if (id !== sid) throw new CoreError(ERR.badRequest, `this process serves session ${sid} only`); return session; };
+  async function remember(what: 'model' | 'effort' | PermissionMode) {
+    const m = logFile.meta;
+    if (m.team || m.parent?.kind === 'child') return;
+    const slot = m.parent?.kind === 'pair' ? 'side' : 'main';
+    try {
+      if (what !== 'model' && what !== 'effort') {
+        await rememberChoice(P.dir, slot, what);
+      } else {
+        await rememberChoice(P.dir, slot, { vendor: m.vendor, provider: m.provider,
+          ...(what === 'effort' ? { effort: m.effort ?? undefined } : { model: m.model ?? undefined }) });
+      }
+    } catch (e) { session.notice(`새 세션의 기본값을 저장하지 못했습니다. ${(e as Error).message}`); }
+  }
   const webs = () => [...conns].flatMap((c) => (c.web ? [c.web] : []));
   /** 모델 목록을 미리 받을 때 뺄 벤더 — 공식 벤더 세션이면 지금 벤더(그 목록은 session.models 가 남긴다), custom 세션이면 없음 */
   const otherThan = (): Vendor | null => (provider ? null : logFile.meta.vendor ?? 'claude');
@@ -797,11 +845,18 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       await prefetchModels(P.dir, env, cwd, otherThan(), prefetching.signal, true);
       return modelsView(s);
     },
-    'session.setModel': async (_c, p) => { if (typeof p?.model !== 'string' || !p.model) throw new CoreError(ERR.badRequest, 'model required'); await mine(p.id).setModel(p.model); return { ok: true }; },
+    'session.setModel': async (_c, p) => {
+      if (typeof p?.model !== 'string' || !p.model) throw new CoreError(ERR.badRequest, 'model required');
+      await mine(p.id).setModel(p.model);
+      if (p.remember === true) await remember('model');
+      return { ok: true };
+    },
     'session.setEffort': async (_c, p) => {
       if (typeof p?.effort !== 'string' || !p.effort) throw new CoreError(ERR.badRequest, 'effort required');
       if (provider && !(getProvider(P.dir, provider.id) ?? provider).features.effort) throw new CoreError(ERR.badRequest, `provider ${provider.id} does not take effort (turn it on in the provider's details)`);
-      await mine(p.id).setEffort(p.effort); return { ok: true };
+      await mine(p.id).setEffort(p.effort);
+      if (p.remember === true) await remember('effort');
+      return { ok: true };
     },
     'session.setVendor': async (_c, p) => {
       const s = mine(p?.id);
@@ -814,6 +869,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       if (prov && !model) throw new CoreError(ERR.badRequest, `provider ${prov.id} has no model — add one in its settings`);
       if (p.vendor === logFile.meta.vendor && (prov?.id ?? null) === (logFile.meta.provider ?? null)) {
         if (model && model !== logFile.meta.model) await s.setModel(model);
+        if (p.remember === true) await remember('model');
         return { ok: true };
       }
       const check = () => checkSwitch(s, 'vendor');
@@ -832,7 +888,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       logFile.updateMeta({ ...next, vendor: p.vendor, provider: prov?.id, forkFrom: undefined, forkAt: undefined,
         model: model ?? next.model, effort: next.effort });
       log(`vendor switched to ${p.vendor} — replacing this core`);
-      void replace(PKG, true, back); // retiring 을 바로 세운다. 이 응답은 연결이 끝나기 전에 나간다
+      void replace(PKG, true, back, p.remember === true); // retiring 을 바로 세운다. 이 응답은 연결이 끝나기 전에 나간다
       return { ok: true };
     },
     // 시작 프로필 (ticket slcode-session-profile, 사용자 2026-10-30) — 새 세션의 채팅창 가운데에서 첫 메시지 전에 고른다. 바꾸면 meta.profile 을 고치고
@@ -885,7 +941,14 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       queueChanged();
       return { text, attachments: att };
     },
-    'session.setMode': async (_c, p) => { const s = mine(p?.id); if (!isMode(p.mode)) throw new CoreError(ERR.badRequest, `mode ${PERMISSION_MODES.join('|')}`); await s.setMode(p.mode); broadcast('session.changed', s.info()); return { ok: true }; },
+    'session.setMode': async (_c, p) => {
+      const s = mine(p?.id);
+      if (!isMode(p.mode)) throw new CoreError(ERR.badRequest, `mode ${PERMISSION_MODES.join('|')}`);
+      await s.setMode(p.mode);
+      broadcast('session.changed', s.info());
+      if (p.remember === true && logFile.meta.permissionMode === p.mode) await remember(p.mode);
+      return { ok: true };
+    },
     'session.commands': async (_c, p) => {
       const s = mine(p?.id);
       vendorCmds = s.commands();
@@ -1658,7 +1721,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     void replace(PKG, true); // 되돌린 벤더도 못 뜨면 그때는 닫는다 — revert 를 넘기지 않는다
   }
   /** fresh — 새 core 가 옛 벤더 대화를 이어받지 않는다(벤더 전환). 옛 벤더가 내려가기를 기다리지 않고 새 core 를 띄운다. revert — 새 core 가 새 벤더를 못 띄우면 돌아갈 값 */
-  async function replace(pkg: string, fresh = false, revert?: CoreOptions['revert']) {
+  async function replace(pkg: string, fresh = false, revert?: CoreOptions['revert'], rememberVendor = false) {
     retiring = true; closed = true;
     prefetching.abort();
     // background 작업은 지금 놓는다 — closed 뒤에 끝난 것은 take 가 버리는데 기록은 끝남으로 남아 새 core 도 알리지 않았다 (ticket slcode-flaky-tests). 놓으면 새 core 가 exit 파일로 알린다
@@ -1689,7 +1752,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     try {
       // 권한 모드·모델·inspect 는 meta 를 따른다 — 기동 때의 opts.permissionMode 를 넘기면 그 뒤 바꾼 모드가 되돌아간다
       const start = { dir: P.dir, cwd, resume: sid, raw: opts.raw };
-      const next = await spawnCore({ ...start, revert }, pkg).catch((e) => {
+      const next = await spawnCore({ ...start, revert, rememberVendor }, pkg).catch((e) => {
         if (!revert) throw e;
         // 세션 소켓을 열기 전에 새 core가 실패했다. 기존 대화와 초안으로 복귀한다.
         log(`vendor startup failed: ${(e as Error).message}`);
@@ -1717,6 +1780,11 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   if (revertPending) revertVendor();
   else if (earlyExit) { await close(earlyExit); throw new CoreError('vendor_exit', earlyExit); }
   armOwnerGrace();
+  if (opts.rememberVendor && opts.revert) {
+    void session.models().then(() => {
+      if (!reverted && !closed && session.state !== 'exited') return remember('model');
+    }).catch(() => {}); // 로그인 실패 등으로 이전 벤더에 복귀하면 선택을 남기지 않는다.
+  }
   // 첫 메시지는 진입 표시, 지시가 있으면 빈 줄 뒤에 (사용자 2026-11-30). 모든 선언 뒤에 둔다 — start 가 방송하고 스크립트 노드의 결과를 메일로 받는다
   if (entering) {
     const r = await flow.enter(entering, undefined, opts.flowVars), intro = enterText(r.view.flow, flowText(r, sid));
