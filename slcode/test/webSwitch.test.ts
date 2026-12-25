@@ -55,6 +55,9 @@ async function openChrome(bin: string) {
     const ev = async (expression: string) => (await send('Runtime.evaluate', { expression, contextId, awaitPromise: true, returnByValue: true }, frameSession)).result.result?.value;
     // superlite의 pluginFrame과 같은 격리 조건. 같은 프로세스면 새 문맥에서 실행하고, 별도 프로세스면 그 타깃에 붙는다.
     const sandbox = async () => {
+      // Chrome 158에서는 새 탭의 초기 about:blank에 붙인 srcdoc이 로드되지 않는다.
+      await send('Page.navigate', { url: 'data:text/html,<!doctype html><body>' });
+      await until("location.protocol === 'data:' && document.readyState === 'complete'", '카드 호스트 문서');
       const onContext = (e: MessageEvent) => {
         const { method, params } = JSON.parse(e.data);
         if (method === 'Runtime.executionContextCreated' && params.context.auxData?.isDefault) contextId = params.context.id;
@@ -63,7 +66,8 @@ async function openChrome(bin: string) {
       await ev(`new Promise(resolve => {
         const f = document.createElement('iframe');
         f.sandbox = 'allow-scripts'; f.srcdoc = '<!doctype html><body>';
-        f.onload = () => resolve(true);
+        // 키보드 입력 전에 부모 문서에서 격리 프레임으로 포커스를 옮긴다.
+        f.onload = () => { f.focus(); resolve(true); };
         document.body.append(f);
       })`);
       sock.removeEventListener('message', onContext);
