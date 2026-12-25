@@ -33,6 +33,8 @@ export type CodexOptions = {
   onConfig?: (openaiBaseUrl: string | null) => void;
   /** skills/extraRoots/set 으로 건 skill 폴더 → 에이전트 플러그인 이름 */
   skillRoots?: Map<string, string>;
+  /** 다음 사용자 턴에 붙일 플러그인 명령의 보관분을 한 번 꺼낸다 */
+  takeCommandContext?: () => string | null;
   /** default 프로필의 짧은 기본 지시. 새 thread에만 보낸다. */
   baseInstructions?: string;
   /** 에이전트 플러그인의 지시문 — 새 thread 의 developerInstructions 에서 SLCODE_PROMPT 뒤에 */
@@ -68,7 +70,7 @@ const tokenDiff = (a: TokenCounts, b: TokenCounts): TokenCounts => ({
 });
 
 type Pending = ApprovalRequest & { rpcId: number | string; kind: 'command' | 'file' | 'question' | 'permissions' | 'elicitation' };
-type TurnInput = { key: string; text: string; attachments: Attachment[]; handoff: string; answering?: boolean };
+type TurnInput = { key: string; text: string; attachments: Attachment[]; handoff: string; mail?: boolean; answering?: boolean };
 type Waiter = { res: (v: any) => void; rej: (e: Error) => void };
 type Questions = Extract<CoreEvent, { kind: 'question.asked' }>['questions'];
 const questionId = (p: { threadId: string; turnId: string }, itemId: string) => `${p.threadId}:${p.turnId}:${itemId}`;
@@ -554,7 +556,7 @@ export class CodexSession extends AgentSession {
   send(text: string, origin: string | null = null, attachments: Attachment[] = [], handoff = '') {
     const key = randomUUID();
     this.turnStart(key, text, origin, attachments); // 턴 중이면 큐에서 꺼낼 때
-    const turn = { key, text, attachments, handoff };
+    const turn = { key, text, attachments, handoff, mail: origin === 'mail' };
     if (this.state === 'idle') { this.emit({ kind: 'session.state', state: 'running' }); void this.startTurn(turn); }
     else this.queue.push(turn); // 진행 중이면 turn/completed 뒤에
   }
@@ -566,7 +568,7 @@ export class CodexSession extends AgentSession {
     try { return !fs.readFileSync(file, 'utf8').includes(JSON.stringify(text).slice(1, -1)); } catch { return false; }
   }
 
-  private async startTurn({ text, attachments, handoff, answering }: TurnInput) {
+  private async startTurn({ text, attachments, handoff, mail, answering }: TurnInput) {
     await this.ready;
     if (!this.threadId || this.ended) {
       if (answering) throw new CoreError(ERR.notLive, 'session closed');
@@ -586,8 +588,6 @@ export class CodexSession extends AgentSession {
       if (/^image\/(png|jpeg|gif|webp)$/.test(a.mediaType)) input.push({ type: 'image', url: `data:${a.mediaType};base64,${a.data}` });
       else inline.push(`<file name="${a.name}">\n${Buffer.from(a.data, 'base64').toString('utf8')}\n</file>`);
     }
-    const body = [...inline, handoff + text].filter(Boolean).join('\n\n');
-    if (body) input.unshift({ type: 'text', text: body, text_elements: [] });
     const pol = policyOf(this.mode);
     try {
       // 화면이 짧은 이름을 전체 이름으로 넓힌다. 첨부·핸드오프를 붙이기 전 첫 낱말만 보고 원문은 그대로 보낸다.
@@ -597,6 +597,10 @@ export class CodexSession extends AgentSession {
         if (this.ended) return;
         if (hit) input.push({ type: 'skill', name: hit.name, path: hit.path });
       }
+      // 턴 기록·skill 판정은 원문 그대로 두고, 실제 사용자 입력에만 명령 보관분을 붙인다.
+      const command = !mail && !answering && this.opts.takeCommandContext?.();
+      const body = [...inline, handoff + (command ? `${command}\n\n` : '') + text].filter(Boolean).join('\n\n');
+      if (body) input.unshift({ type: 'text', text: body, text_elements: [] });
       const r = await this.request('turn/start', { threadId: this.threadId, input, ...pol, ...(this.model ? { model: this.model } : {}), ...(this.effort ? { effort: this.effort } : {}) });
       if (this.state !== 'idle') this.turnId = r?.turn?.id ?? this.turnId;
       if (this.log.meta.vendorSessionId !== this.threadId) this.log.updateMeta({ vendorSessionId: this.threadId }); // rollout 은 turn/start 응답 때 이미 있다
@@ -691,6 +695,8 @@ export class CodexSession extends AgentSession {
     await this.request('skills/extraRoots/set', { extraRoots: [...roots.keys()] });
     this.opts = { ...this.opts, skillRoots: roots };
   }
+  emitHook(ev: Extract<CoreEvent, { kind: 'agent.hook' | 'agent.command' }>) { if (!this.ended) this.emit(ev); }
+
   /** 다시 싣기의 결과를 기록에 — core 가 링크를 바꾸고 setSkillRoots 를 부른 뒤 */
   emitPlugins(body: Omit<Extract<CoreEvent, { kind: 'plugins.reloaded' }>, 'kind'>) { this.emit({ kind: 'plugins.reloaded', ...body }); }
 

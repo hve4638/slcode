@@ -468,7 +468,7 @@ export async function scriptWarnings(name: string, build: string, stateDir?: str
   const m = config.plugins[name] ? assemble(ap, name, config.plugins[name], config.addons).m : null;
   const file = (s: string) => path.join(m ? partRoot(inst, m, s.split('/')[0]) : inst, s); // "<part>/<경로>" — 애드온 part 는 애드온 폴더에 있다
   const c = await checkScripts(sc.built.map(file), ['claude', 'codex'], stateDir ?? defaultStateDir(), inst);
-  // 명령은 slcode 의 Claude 세션에서만 돈다 — claude 표로만 본다
+  // 명령 API 는 두 하네스가 같아 한 번만 검사한다
   const k = await checkScripts(cm.built.map(file), ['claude'], stateDir ?? defaultStateDir(), inst);
   const skipped = c.skipped ?? k.skipped;
   if (skipped) lines.push(`  type check skipped: ${skipped}`);
@@ -580,7 +580,7 @@ export function loadSessionPlugins(sessionDir: string, env: NodeJS.ProcessEnv, s
 
 /** 다시 싣기 — 실은 플러그인의 링크를 지금 설정의 빌드로 바꾼다. 지운 플러그인은 링크를 뗀다. SDK reloadPlugins()·Codex skills/extraRoots/set 은 부른 쪽이 한다.
  *  later 는 이 세션에 반영되지 않아 새 세션부터인 것 (지시문·env·session.json·Codex 의 MCP·bin 이 바뀐 플러그인, 세션 뒤에 설치한 플러그인).
- *  Codex 는 skill 만 다시 싣는다 — 기동 때의 빌드는 <이름> 링크로 남기고(MCP·bin 이 아직 그것을 쓴다) 새 빌드는 <이름>@skills 링크로 지킨다. roots 는 새 extra root 들 */
+ *  Codex 는 skill 과 명령을 다시 싣는다 — 기동 때의 빌드는 <이름> 링크로 남기고(MCP·bin 이 아직 그것을 쓴다) 새 빌드는 <이름>@skills 링크로 지킨다. roots 는 새 extra root 들 */
 export type Later = { name: string; what: ('instructions' | 'env' | 'session.json' | 'mcp' | 'bin' | 'installed')[] };
 export function reloadSessionPlugins(sessionDir: string, loaded: Loaded[], env: NodeJS.ProcessEnv, session: SessionValues = {}, stateDir?: string, harness: SessionHarness = 'claude', profile?: PluginLayer, params: SessionParams = {}, builtinRoot?: string): { loaded: Loaded[]; later: Later[]; removed: string[]; roots: string[]; notes: string[] } {
   const ap = agentPaths(stateDir);

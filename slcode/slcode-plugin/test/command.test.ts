@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { addPlugin, agentPaths, listPlugins, readConfig } from '../src/agentPlugins.ts';
+import { exportBuild } from '../src/agentExport.ts';
 import { HELD_FILE, HookRunner, STATE_DIR, type AgentCommandEvent, type AgentHookEvent } from '../src/hookRunner.ts';
 
 const tmp = (p: string) => fs.mkdtempSync(path.join(os.tmpdir(), `slcode-cmd-${p}-`));
@@ -62,7 +63,7 @@ test('검사: 같은 플러그인 skill·part 끼리 같은 이름·COMMAND 둘�
   await install(dir, 'ok', { 'main/commands/roleas/COMMAND.ts': `import { who } from '../lib/who'; import { slcode } from 'slcode/api'; slcode.command({ description: who(), run() {} });`, 'main/commands/lib/who.ts': 'export const who = () => "x";' });
 });
 
-test('빌드: commands.json 에 적고 묶은 명령을 둔다 — Claude·Codex 플러그인 폴더에는 commands/ 를 넣지 않고, Codex 는 잃는 것으로 적는다', async () => {
+test('빌드: commands.json 에 적고 묶은 명령을 둔다 — Claude·Codex 플러그인 폴더에는 commands/ 를 넣지 않는다', async () => {
   const dir = tmp('state');
   const id = await install(dir, 'orch', { 'main/commands/roleas/COMMAND.ts': ROLEAS, 'main/skills/other/SKILL.md': '---\ndescription: y\n---\ny', 'main/hooks/hooks.json': JSON.stringify({ hooks: [{ type: 'script', file: 'h.ts' }] }), 'main/h.ts': `import { slcode } from 'slcode/api'; slcode.command({ description: 'x', run() {} }); slcode.on('Stop', () => {}); slcode.run();` });
   const out = path.join(agentPaths(dir).build, id);
@@ -75,10 +76,18 @@ test('빌드: commands.json 에 적고 묶은 명령을 둔다 — Claude·Codex
   assert.deepEqual(report.commands.built, ['main/commands/roleas/COMMAND.ts']);
   assert.ok(report.scripts.warnings.some((w: string) => /commands\/<이름>\/COMMAND\.ts 에서만/.test(w)), '훅 스크립트의 command() 는 무시하고 경고');
   const e = readConfig(agentPaths(dir)).plugins.orch;
-  assert.ok(!fs.existsSync(path.join(agentPaths(dir).build, e.builds.codex!, 'codex/commands')), 'Codex 빌드에도 없다');
-  const codex = JSON.parse(fs.readFileSync(path.join(agentPaths(dir).build, e.builds.codex!, 'report.json'), 'utf8'));
-  assert.ok(codex.lost.some((x: string) => x.startsWith('main/commands/roleas')), 'Codex 빌드 보고에는 적는다');
+  const cx = path.join(agentPaths(dir).build, e.builds.codex!);
+  assert.ok(!fs.existsSync(path.join(cx, 'codex/commands')));
+  assert.ok(!fs.existsSync(path.join(cx, 'scripts.json')), 'Claude 훅은 묶지 않는다');
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(cx, 'commands.json'), 'utf8')), cmds);
+  assert.ok(fs.existsSync(path.join(cx, 'commands/roleas.mjs')));
+  const codex = JSON.parse(fs.readFileSync(path.join(cx, 'report.json'), 'utf8'));
+  assert.deepEqual(codex.commands, report.commands);
+  assert.ok(!codex.lost.some((x: string) => x.includes('commands/')));
   assert.ok(!report.lost.some((x: string) => x.includes('commands/')));
+  const exported = exportBuild(agentPaths(dir), 'orch', e, 'codex', {});
+  assert.ok(!fs.existsSync(path.join(exported.plugin, 'commands')));
+  assert.ok(exported.report.excluded.some((x) => x.startsWith('main/commands/roleas')));
   assert.equal(listPlugins(dir).find((r) => r.name === 'orch')!.grade, 'full', '명령은 등급에 넣지 않는다');
 });
 

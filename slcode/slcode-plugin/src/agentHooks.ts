@@ -99,13 +99,13 @@ export function buildPartHooks(pdir: string, part: string, j: unknown, out: stri
 }
 
 // ---- 명령 (ticket slcode-agent-plugin-command) — part 의 commands/<이름>/COMMAND.ts|js 를 훅 스크립트처럼 묶고(slcode/api alias, node 내장·상대 import 만),
-// 목록 모드(hookWorker --list-command)로 한 번 실어 꼴을 검사해 commands.json 에 적는다. slcode 의 Claude 세션만 쓴다 — 플러그인 폴더·export 판에는 넣지 않는다
+// 목록 모드(hookWorker --list-command)로 한 번 실어 꼴을 검사해 commands.json 에 적는다. slcode 의 Claude·Codex 세션에서 쓴다 — 플러그인 폴더·export 판에는 넣지 않는다
 
 /** 빌드 폴더의 명령 하나 — src 는 "<part>/commands/<이름>/COMMAND.ts", js 는 빌드 폴더 기준 경로 */
 export type CommandEntry = { name: string; src: string; js: string; description: string; argumentHint: string; timeout: number | null; complete: boolean };
 
 /** part 하나의 명령들을 out/commands/ 에 묶어 commands 에 더한다. failed 는 묶거나 싣지 못한 것과 사유, missing 은 esbuild 를 받지 못한 사유 */
-export function buildPartCommands(pdir: string, part: string, files: { name: string; file: string }[], out: string, commands: CommandEntry[], tools = ''): { failed: string[]; warnings: string[]; missing: string | null } {
+export function buildPartCommands(pdir: string, part: string, files: { name: string; file: string }[], out: string, commands: CommandEntry[], tools = '', harness?: ListHarness): { failed: string[]; warnings: string[]; missing: string | null } {
   const r = { failed: [] as string[], warnings: [] as string[], missing: null as string | null };
   for (const { name, file } of files) {
     const src = `${part}/${file}`;
@@ -114,7 +114,7 @@ export function buildPartCommands(pdir: string, part: string, files: { name: str
     const js = `commands/${name}.mjs`;
     const err = bundle(esbuild, pdir, path.join(pdir, file), path.join(out, js));
     if (err) { r.failed.push(`${src}: ${err}`); continue; }
-    const l = listCommand(path.join(out, js));
+    const l = listCommand(path.join(out, js), harness);
     if (!l.def) { fs.rmSync(path.join(out, js), { force: true }); r.failed.push(`${src}: ${l.error}`); continue; }
     r.warnings.push(...l.warnings.map((w) => `${src}: ${w}`));
     commands.push({ name, src, js, ...l.def });
@@ -123,8 +123,8 @@ export function buildPartCommands(pdir: string, part: string, files: { name: str
 }
 
 /** 묶은 COMMAND 파일을 따로 띄운 node 에서 한 번 실어 검사한다 */
-export function listCommand(file: string): { def: Omit<CommandEntry, 'name' | 'src' | 'js'> | null; error: string | null; warnings: string[] } {
-  const p = spawnSync(process.execPath, [WORKER_FILE, '--list-command', file], { encoding: 'utf8', timeout: LIST_MS, cwd: path.dirname(file), windowsHide: true });
+export function listCommand(file: string, harness: ListHarness = 'claude'): { def: Omit<CommandEntry, 'name' | 'src' | 'js'> | null; error: string | null; warnings: string[] } {
+  const p = spawnSync(process.execPath, [WORKER_FILE, '--list-command', file, harness], { encoding: 'utf8', timeout: LIST_MS, cwd: path.dirname(file), windowsHide: true });
   try {
     const j = JSON.parse(p.stdout.trim().split('\n').pop()!);
     return { def: j.def, error: j.error, warnings: j.warnings ?? [] };

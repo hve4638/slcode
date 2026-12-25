@@ -31,8 +31,8 @@ type ToWorker
 export fn checkCommand(cmds, onCalls) {
   role: COMMAND 파일의 등록 검사 (ticket slcode-agent-plugin-command) — slcode.command() 정확히 한 번, slcode.on() 없음, description(비지 않은 글)·run(함수) 필수, complete 함수·argumentHint 글·timeout 양수. 틀리면 error(add 거부 — 플러그인 적용 실패, 사용자 결정 2026-11-02), 모르는 칸은 warnings(새 판의 칸일 수 있다)
 }
-fn listCommand(js) {
-  role: 명령 목록 모드(--list-command <묶은 COMMAND 파일>) — 실어 checkCommand 결과와 description·argumentHint·timeout·complete 유무를 JSON 한 줄로
+fn listCommand(js, harness) {
+  role: 명령 목록 모드(--list-command <묶은 COMMAND 파일> <harness>) — 실어 checkCommand 결과와 description·argumentHint·timeout·complete 유무를 JSON 한 줄로
 }
 fn deepFreeze(v) {
   role: complete 에 넘길 상태 사본을 깊게 얼린다 — complete 는 상태를 바꾸지 못한다

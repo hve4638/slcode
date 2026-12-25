@@ -505,10 +505,14 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
     if (got?.basis === basis) { pinGit = gitStatusText(cwd); prompt = promptOption(pinnedBlocks(got, uo.sys, pinAt, pinGit)); }
     else { pinWanted = basis; pinCutsLost = uo.sys.length > 0; }
   }
-  // js/ts 훅 (ticket slcode-agent-plugin-hooks) — Claude 만. 플러그인을 하나라도 실었으면 디스패처를 건다(다시 싣기로 훅이 생겨도 받게). 세션이 생기기 전의 기록은 모았다가 낸다
+  // Claude 빌드는 훅과 명령을, Codex 빌드는 명령만 담는다. 세션이 생기기 전의 기록은 모았다가 낸다
   let hookQueue: (AgentHookEvent | AgentCommandEvent)[] | null = [];
-  const hooks = claude && agentLoaded.length
-    ? new HookRunner({ sessionDir: logFile.dir, buildDir: agentPaths(P.dir).build, sessionId: logFile.meta.id, params, env: { ...env, ...agent?.env, ...load?.env }, emit: (ev) => { if (hookQueue) hookQueue.push(ev); else (session as ClaudeSession).emitHook(ev); } })
+  function emitHook(ev: AgentHookEvent | AgentCommandEvent) {
+    if (hookQueue) hookQueue.push(ev);
+    else if (session instanceof ClaudeSession || session instanceof CodexSession) session.emitHook(ev);
+  }
+  const hooks = agentLoaded.length
+    ? new HookRunner({ sessionDir: logFile.dir, buildDir: agentPaths(P.dir).build, sessionId: logFile.meta.id, params, harness, env: { ...env, ...agent?.env, ...load?.env }, emit: emitHook })
     : null;
   hooks?.load(agentLoaded);
   // 기록된 Claude 대화가 없으면 resume 하지 않고 새 대화로 (ticket slcode-resume-empty-claude, 사용자 결정 2026-11-08) — 0.5.8 까지는 첫 프롬프트 전의 id 를 남겼고(빈 세션),
@@ -522,7 +526,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   }
   // 세션을 열 때(core 기동마다) SessionStart 를 돌린다 — message 는 바로 화면에, context 는 첫 프롬프트에 (ticket slcode-session-open-notice, 사용자 2026-11-01)
   const openSource = logFile.meta.vendorSessionId ? 'resume' : 'startup';
-  hooks?.openSession(openSource, { cwd, permissionMode: opts.permissionMode ?? logFile.meta.permissionMode ?? null, vendorSessionId: logFile.meta.vendorSessionId ?? null });
+  if (claude) hooks?.openSession(openSource, { cwd, permissionMode: opts.permissionMode ?? logFile.meta.permissionMode ?? null, vendorSessionId: logFile.meta.vendorSessionId ?? null });
   // codex 는 프로세스 env 로 — manifest env 와 PATH 앞의 플러그인 bin/ (Claude 는 ClaudeSession 이 agent.env 를 얹는다)
   const codexEnv = (): NodeJS.ProcessEnv => {
     const keyed = provider ? { ...env, ...codexProviderEnv(provider) } : env; // custom 세션의 키·추가 env (provider.ts)
@@ -550,7 +554,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       mcpServers: !uo.tools ? [] : [{ name: 'slcode', command: process.execPath, args: [path.join(PKG, 'dist', 'mcpMain.js'), JSON.stringify({ cli: path.join(PKG, 'dist', 'cli.js'), cwd, team: canTeam })],
         env: Object.entries(env).filter((e): e is [string, string] => typeof e[1] === 'string').map(([name, value]) => ({ name, value })) }] })
     : codex
-    ? new CodexSession({ baseInstructions: basePrompt, log: logFile, contextWindows: currentWindows(), env: codexEnv(), checkModel, permissionMode: opts.permissionMode ?? logFile.meta.permissionMode, raw: opts.raw, args: firstArgs, onConfig: (base) => gotBase(base), skillRoots: skillRoots(agentLoaded), instructions: agent?.append ?? '', context: instructionText(prepared), family, slcode: slcodeText })
+    ? new CodexSession({ baseInstructions: basePrompt, log: logFile, contextWindows: currentWindows(), env: codexEnv(), checkModel, permissionMode: opts.permissionMode ?? logFile.meta.permissionMode, raw: opts.raw, args: firstArgs, onConfig: (base) => gotBase(base), skillRoots: skillRoots(agentLoaded), takeCommandContext: () => hooks?.takeHeld() ?? null, instructions: agent?.append ?? '', context: instructionText(prepared), family, slcode: slcodeText })
     : new ClaudeSession({
       log: logFile, contextWindows: currentWindows(), env: firstEnv, checkModel, resume: logFile.meta.vendorSessionId, permissionMode: opts.permissionMode ?? logFile.meta.permissionMode, raw: opts.raw, ...(agent ? { agent } : {}),
       ...(firstConn && provider ? { connection: firstConn, thinking: claudeThinking(provider) } : {}), ...(load ? { load } : {}), ...(prompt ? { prompt } : {}), ...(hooks ? { hooks: hooks.sdkHooks() } : {}),
@@ -565,8 +569,9 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   const official = !provider && (session instanceof ClaudeSession || session instanceof CodexSession) ? session : null;
   // 연 표지를 열 때의 훅 기록보다 먼저 — 화면은 이것을 만나면 마지막 턴 뒤의 앞선 열 때 알림(바꾸기 전 프로필·벤더의 것 등)을 지운다
   session.opened(openSource);
-  for (const ev of hookQueue ?? []) (session as ClaudeSession).emitHook(ev);
+  const queuedHooks = hookQueue;
   hookQueue = null;
+  for (const ev of queuedHooks) emitHook(ev);
   const sid = session.id;
   if (startupNotice) session.notice(startupNotice);
   if (checkModel && session instanceof ClaudeSession) await session.restoreModel();
@@ -602,7 +607,7 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   if (codex && prof.name !== DEFAULT_PROFILE) session.notice(`Codex 세션은 프로필(${prof.name})의 플러그인과 slcode 지침 설정을 따릅니다. Codex 자체 설정과 AGENTS.md는 그대로 읽습니다`);
   if (agentFailed) session.notice(`플러그인을 싣지 못했습니다: ${agentFailed}`);
   for (const n of agent?.notes ?? []) session.notice(`플러그인을 싣지 못했습니다 — ${n}`);
-  // 에이전트 플러그인 명령 (ticket slcode-agent-plugin-command) — Claude 세션만(hooks). 벤더 명령 목록은 session.commands 때 새로 받고, 그 사이는 지난 것을 쓴다.
+  // 에이전트 플러그인 명령 (ticket slcode-agent-plugin-command) — 벤더 명령 목록은 session.commands 때 새로 받고, 그 사이는 지난 것을 쓴다.
   // Claude 내장 명령과 겹치는 명령은 쓸 수 없다 — 열 때(와 다시 싣기 뒤) 한 번씩 알린다
   let vendorCmds: Promise<Command[]> | null = null;
   const vendorCommands = () => (vendorCmds ??= session.commands());
@@ -1458,8 +1463,14 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
   function broadcast(event: string, params: unknown) { for (const c of conns) c.send({ event, params }); }
 
   // ---- 에이전트 플러그인 다시 싣기 (ticket slcode-agent-plugin) — 링크를 지금 설정의 빌드로 바꾸고 SDK reloadPlugins(). 결과는 plugins.reloaded 이벤트로.
-  // Codex 는 skill 만 — 새 extra root 로 skills/extraRoots/set, 나머지는 later (slcode-agent-plugin-codex)
+  // Codex 는 skill 과 명령을 다시 싣는다. 지시문·env·bin·MCP 변경은 later
   let reloadWanted = false;
+  function updatePlugins(loaded: Loaded[]) {
+    agentLoaded = loaded;
+    hooks?.load(loaded);
+    vendorCmds = null;
+    if (hooks?.commands().length) void commandsNow().catch(() => {});
+  }
   async function reloadPlugins() {
     reloadWanted = false;
     try {
@@ -1467,16 +1478,13 @@ export async function runCore(opts: CoreOptions): Promise<CoreHandle> {
       for (const n of r.notes) session.notice(`플러그인을 싣지 못했습니다 — ${n}`);
       if (session instanceof CodexSession) {
         await session.setSkillRoots(skillRoots(r.loaded));
-        agentLoaded = r.loaded;
+        updatePlugins(r.loaded);
         session.emitPlugins({ plugins: r.loaded.map((l) => ({ name: l.name, version: l.version, build: l.build, values: l.values })), removed: r.removed, later: r.later, sdk: { plugins: [], commands: [], agents: [], mcp: [] } });
         return;
       }
       const s = session as ClaudeSession;
       const sdk = await s.reloadPlugins();
-      agentLoaded = r.loaded;
-      hooks?.load(r.loaded); // 빌드가 바뀐 플러그인의 worker 만 다시 띄운다
-      vendorCmds = null;
-      if (hooks?.commands().length) void commandsNow().catch(() => {}); // 새로 실린 명령이 내장 명령과 겹치면 알린다
+      updatePlugins(r.loaded);
       s.emitPlugins({
         plugins: r.loaded.map((l) => ({ name: l.name, version: l.version, build: l.build, values: l.values })), removed: r.removed, later: r.later,
         sdk: { plugins: sdk.plugins.map((x) => ({ name: x.name, ...(x.source ? { source: x.source } : {}) })), commands: sdk.commands.map((c) => c.name), agents: sdk.agents.map((a) => a.name), mcp: sdk.mcpServers.map((m) => ({ name: m.name, status: m.status, ...(m.error ? { error: m.error } : {}) })) },

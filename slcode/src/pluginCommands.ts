@@ -17,7 +17,7 @@ export function commandTable(cmds: LoadedCommand[], vendor: Command[]): { usable
   for (const c of cmds) {
     const b = builtin.get(c.name.toLowerCase());
     if (b) blocked.push({ cmd: c, why: `Claude 내장 명령 /${b} 와 이름이 겹칩니다` });
-    else if (names.has(fullName(c).toLowerCase())) blocked.push({ cmd: c, why: `같은 이름의 Claude 명령 /${fullName(c)} 이 있습니다` });
+    else if (names.has(fullName(c).toLowerCase())) blocked.push({ cmd: c, why: `같은 이름의 명령 /${fullName(c)} 이 있습니다` });
     else usable.push(c);
   }
   return { usable, blocked };

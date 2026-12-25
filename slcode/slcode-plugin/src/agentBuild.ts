@@ -24,7 +24,7 @@ export type Report = {
   lost: string[];
   /** js/ts 훅 (Claude, ticket slcode-agent-plugin-hooks) — built 는 묶은 스크립트("<part>/<file>"), failed 는 묶지 못해 뺀 것과 사유, warnings 는 넣었지만 고칠 것(잘못된 등록 등) */
   scripts?: { built: string[]; failed: string[]; warnings: string[] };
-  /** 명령 (Claude, ticket slcode-agent-plugin-command) — built 는 실은 명령의 COMMAND 파일("<part>/commands/<이름>/COMMAND.ts"), failed 는 묶거나 싣지 못한 것 */
+  /** 명령 (Claude·Codex, ticket slcode-agent-plugin-command) — built 는 실은 명령의 COMMAND 파일("<part>/commands/<이름>/COMMAND.ts"), failed 는 묶거나 싣지 못한 것 */
   commands?: { built: string[]; failed: string[]; warnings: string[] };
   /** esbuild 를 받지 못해 js/ts 훅을 뺀 사유 (ticket slcode-plugin-split) — 이 빌드는 다음 ensureBuild 때 다시 만든다 */
   toolMissing?: string;
@@ -56,9 +56,8 @@ const CODEX_SHORT = new Set(['SessionEnd', 'Interrupt']);
 
 /** src(설치한 원본)의 켠 part 를 out 에 Claude 빌드로 쓴다 — out/claude/<이름>/ (플러그인 폴더), instructions.md, session.json(있으면), report.json. tools 는 esbuild 캐시 폴더, filesDir 는 외부 파일 캐시 */
 export function buildClaude(src: string, m: Manifest, r: Resolved, id: string, out: string, tools: string, filesDir: string): Report {
-  const report: Report = { harness: 'claude', name: m.name, version: m.version, build: id, values: valuesString(r), parts: [], instructions: { used: [], skipped: [] }, overridden: [], dropped: [], lost: [], scripts: { built: [], failed: [], warnings: [] }, commands: { built: [], failed: [], warnings: [] } };
+  const report: Report = { harness: 'claude', name: m.name, version: m.version, build: id, values: valuesString(r), parts: [], instructions: { used: [], skipped: [] }, overridden: [], dropped: [], lost: [], scripts: { built: [], failed: [], warnings: [] } };
   const scripts: ScriptEntry[] = [];
-  const commands: CommandEntry[] = [];
   const files = new Map<string, { abs: string; part: string; ext?: string }>();
   const put = (rel: string, abs: string, part: string, ext?: string) => {
     const prev = files.get(rel);
@@ -78,10 +77,6 @@ export function buildClaude(src: string, m: Manifest, r: Resolved, id: string, o
     report.lost.push(...partLost(root, part).claude);
     const pdir = path.join(root, part);
     const all = walk(pdir).filter((f) => !f.startsWith(`${COMMANDS_DIR}/`)); // 명령은 slcode 전용 — 플러그인 폴더에 넣지 않는다
-    const cmds = buildPartCommands(pdir, part, commandFiles(root, part).commands, out, commands, tools);
-    if (cmds.missing) report.toolMissing = cmds.missing;
-    report.commands!.failed.push(...cmds.failed);
-    report.commands!.warnings.push(...cmds.warnings);
     // 바깥 항목 먼저, 그 위에 raw/claude/ — raw/ 의 다른 폴더는 무시한다
     const entries = [...all.filter((f) => !f.startsWith('raw/')).map((f) => ({ rel: f, raw: false })), ...all.filter((f) => f.startsWith(RAW)).map((f) => ({ rel: f.slice(RAW.length), raw: true }))];
     for (const { rel, raw } of entries) {
@@ -166,17 +161,31 @@ export function buildClaude(src: string, m: Manifest, r: Resolved, id: string, o
   if (settings) fs.writeFileSync(path.join(out, BUILD_FILES.settings), JSON.stringify((settings as { j: unknown }).j, null, 2));
   report.scripts!.built = scripts.map((x) => x.src);
   if (scripts.length) fs.writeFileSync(path.join(out, BUILD_FILES.scripts), JSON.stringify(scripts, null, 2));
-  report.commands!.built = commands.map((c) => c.src);
-  if (commands.length) fs.writeFileSync(path.join(out, BUILD_FILES.commands), JSON.stringify(commands, null, 2));
+  buildCommands(src, m, report, out, tools);
   fs.writeFileSync(path.join(out, BUILD_FILES.report), JSON.stringify(report, null, 2));
   return report;
+}
+
+/** slcode 세션 명령은 벤더 플러그인 폴더 밖에 둔다. 끈 part 와 export 판은 묶지 않는다 */
+function buildCommands(src: string, m: Manifest, report: Report, out: string, tools: string) {
+  const commands: CommandEntry[] = [];
+  const failed: string[] = [], warnings: string[] = [];
+  for (const part of report.parts) {
+    const root = partRoot(src, m, part);
+    const cmds = buildPartCommands(path.join(root, part), part, commandFiles(root, part).commands, out, commands, tools, report.harness);
+    if (cmds.missing) report.toolMissing = cmds.missing;
+    failed.push(...cmds.failed);
+    warnings.push(...cmds.warnings);
+  }
+  report.commands = { built: commands.map((c) => c.src), failed, warnings };
+  if (commands.length) fs.writeFileSync(path.join(out, BUILD_FILES.commands), JSON.stringify(commands, null, 2));
 }
 
 /** src 의 켠 part 를 out 에 Codex 빌드로 쓴다 — out/codex/(플러그인 폴더: skills/·bin/·그 밖의 part 파일), instructions.md, codex-args.json, report.json.
  *  훅·raw/ 는 slcode 의 Codex 세션에 싣지 않는다(report.lost). Codex 는 경로 변수를 모르므로 모든 텍스트 파일·지시문·MCP 정의에서 ${CLAUDE_PLUGIN_ROOT} 는 root,
  *  ${CLAUDE_PLUGIN_DATA} 는 data 로 바꾼다 — root 는 그 플러그인 폴더가 놓일 경로다(세션 빌드는 rename 뒤의 빌드 폴더/codex, export 는 export 링크).
  *  Codex export 용으로 codex-mcp.json(이름을 바꾼 서버)과 codex-hooks.json(command 훅 중 Codex 가 받는 이벤트, ${slcode.vars.harness} 는 codex)도 쓴다 */
-export function buildCodex(src: string, m: Manifest, r: Resolved, id: string, out: string, root: string, data: string, filesDir: string): Report {
+export function buildCodex(src: string, m: Manifest, r: Resolved, id: string, out: string, root: string, data: string, filesDir: string, tools?: string): Report {
   const report: Report = { harness: 'codex', name: m.name, version: m.version, build: id, values: valuesString(r), parts: [], instructions: { used: [], skipped: [] }, overridden: [], dropped: [], lost: [] };
   const sub = (t: string) => t.replaceAll('${CLAUDE_PLUGIN_ROOT}', root).replaceAll('${CLAUDE_PLUGIN_DATA}', data);
   const deep = (v: unknown): unknown => typeof v === 'string' ? sub(v) : Array.isArray(v) ? v.map(deep) : isObj(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, deep(x)])) : v;
@@ -201,7 +210,7 @@ export function buildCodex(src: string, m: Manifest, r: Resolved, id: string, ou
     report.lost.push(...partLost(proot, part).codex);
     const pdir = path.join(proot, part);
     for (const rel of walk(pdir)) {
-      if (rel.startsWith(`${COMMANDS_DIR}/`)) continue; // 명령은 slcode 의 Claude 세션 전용 — partLost 가 적었다
+      if (rel.startsWith(`${COMMANDS_DIR}/`)) continue; // 명령은 buildCommands 가 따로 묶는다
       if (rel === 'hooks/hooks.json') { // slcode 의 Codex 세션은 싣지 않는다(partLost 가 적었다) — export 만 쓴다
         const h = partCommandHooks(readJson(path.join(pdir, rel)), part, 'codex', CODEX_EVENTS);
         if (!h) { hooksExcluded.push(`${part}/${rel}: broken`); continue; }
@@ -277,6 +286,7 @@ export function buildCodex(src: string, m: Manifest, r: Resolved, id: string, ou
     args.push('-c', `mcp_servers.${key}=${toml(conf)}`); servers[key] = conf;
   }
   fs.mkdirSync(path.join(out, 'codex'), { recursive: true });
+  if (tools) buildCommands(src, m, report, out, tools);
   fs.writeFileSync(path.join(out, BUILD_FILES.codexArgs), JSON.stringify(args, null, 2));
   fs.writeFileSync(path.join(out, BUILD_FILES.codexMcp), JSON.stringify({ mcpServers: servers }, null, 2));
   fs.writeFileSync(path.join(out, BUILD_FILES.codexHooks), JSON.stringify({ hooks, excluded: hooksExcluded }, null, 2));
@@ -354,8 +364,8 @@ export function ensureBuild(buildDir: string, src: string, m: Manifest, r: Resol
   fs.mkdirSync(buildDir, { recursive: true });
   const tmp = path.join(buildDir, `.tmp-${randomUUID().slice(0, 8)}`);
   // Codex 빌드의 데이터 폴더는 build/ 옆 data/<이름>, esbuild 캐시는 tools/, 외부 파일 캐시는 files/ (agentPaths)
-  const agentDir = path.dirname(buildDir), filesDir = path.join(agentDir, 'files');
-  const report = harness === 'codex' ? buildCodex(src, m, r, id, tmp, path.join(dir, 'codex'), path.join(agentDir, 'data', m.name), filesDir) : buildClaude(src, m, r, id, tmp, path.join(agentDir, 'tools'), filesDir);
+  const agentDir = path.dirname(buildDir), filesDir = path.join(agentDir, 'files'), tools = path.join(agentDir, 'tools');
+  const report = harness === 'codex' ? buildCodex(src, m, r, id, tmp, path.join(dir, 'codex'), path.join(agentDir, 'data', m.name), filesDir, tools) : buildClaude(src, m, r, id, tmp, tools, filesDir);
   if (isObj(have)) { // 받지 못한 것이 있던 빌드 — 이번에도 못 받았으면 있던 것을, 받았으면 바꿔 놓는다(세션 링크는 같은 경로를 가리킨다)
     if (incomplete(report)) { fs.rmSync(tmp, { recursive: true, force: true }); touch(); return { id, dir, report: have as Report }; }
     const old = path.join(buildDir, `.old-${randomUUID().slice(0, 8)}`);

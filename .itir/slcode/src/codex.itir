@@ -31,8 +31,11 @@ export fn estimateCostUsd(model, u) -> Float? {
 }
 export class CodexSession {
   role: core가 finalTurn을 표시하면 이번 턴을 끝으로 다음 대기 입력을 꺼내지 않는다. 공식 모델의 thread를 시작하거나 이어받을 때 현재 Codex 홈에서 확인한 모델 기본과 최대 사이로 제한한 창 크기(압축 시작 시점의 기본값은 450k)를 config.model_context_window로 준다. AgentSession 구현 — 자식 프로세스 수명 = 세션 수명(inspect 토글의 reopen 만 같은 thread 로 갈아 띄운다). 옵션 args 는 app-server 에 덧붙일 인자(inspect 의 -c openai_base_url), onConfig 는 initialize 뒤 thread 를 열기 전에 한 번 사용자가 정한 openai_base_url(config/read 의 userBaseUrl, 못 읽으면 null) — ticket slcode-inspect-codex. turn 이 진행 중이면 send 는 큐에 넣어 turn/completed 뒤 다음 turn/start 로 (Claude 의 streaming input 과 같은 겉모습)
+  export fn emitHook(ev) {
+    role: core 의 명령 실행·보관분 첨부와 worker 로드 기록을 세션이 끝나기 전까지 남긴다.
+  }
   export fn send(text, origin, attachments, handoff) {
-    role: turn.start 이벤트(AgentSession.turnStart — 턴 중이면 큐에 두었다가 turn/completed 뒤 꺼낼 때) 뒤 turn/start — 이미지는 data URL 로 image 입력, 그 밖 첨부는 본문 인라인 핸드오프 글은 벤더 입력에만 붙이고 turn.start 와 대기 목록에는 원문을 남긴다. 사용자 글의 첫 낱말이 /<플러그인>:<skill> 이면 원문과 인자를 그대로 두고 현재 목록의 name·path 로 skill 입력을 더한다.
+    role: turn.start 이벤트(AgentSession.turnStart — 턴 중이면 큐에 두었다가 turn/completed 뒤 꺼낼 때) 뒤 turn/start — 이미지는 data URL 로 image 입력, 그 밖 첨부는 본문 인라인 핸드오프 글은 벤더 입력에만 붙이고 turn.start 와 대기 목록에는 원문을 남긴다. 사용자 글의 첫 낱말이 /<플러그인>:<skill> 이면 원문과 인자를 그대로 두고 현재 목록의 name·path 로 skill 입력을 더한다. 메일·질문 답·압축은 건너뛰고 다음 사용자 턴의 본문 앞에 takeCommandContext 로 받은 플러그인 명령 보관분을 한 번 붙인다.
   }
   export fn models() {
     role: model/list → {value: id, resolvedModel: model, displayName, description, efforts: supportedReasoningEfforts}

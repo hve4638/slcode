@@ -1,6 +1,6 @@
 # orchestrate
 
-slcode 에 들어 있는 에이전트 플러그인이다. flow 셋(orchestrator·leader·worker)으로 세션이 팀원에게 일을 맡긴다. `/roleas orchestrator` 로 시작한다. flow 의 형식은 [flow.md](flow.md)에 있다.
+slcode 에 들어 있는 에이전트 플러그인이다. flow 셋(orchestrator·leader·worker)으로 세션이 팀원에게 일을 맡긴다. Claude·Codex 채팅에서 `/roleas orchestrator` 로 시작한다. flow 의 형식은 [flow.md](flow.md)에 있다.
 
 기본은 2단계다. orchestrator 가 worker 를 띄우고, 큰 일은 leader 에게 맡긴다. leader 는 worker 로 일을 나누고 끝나면 land 한다. 설정 없이 돈다.
 
