@@ -1980,7 +1980,8 @@ export function mountAgentFront(root, transport, opts = {}) {
         ...radios.map(r => h('label', {}, r, questionText({}, r.value))), other);
     });
     const card = h('form', { class: 'card ask async live' }, ...panes, h('div', { class: 'btns' }, submit, error));
-    card.onsubmit = async e => {
+    // 카드의 allow-scripts 격리에서는 submit 이벤트가 막힌다. 입력칸의 Enter도 기본 버튼의 click으로 온다.
+    submit.onclick = async e => {
       e.preventDefault();
       if (submit.disabled) return;
       error.textContent = '';

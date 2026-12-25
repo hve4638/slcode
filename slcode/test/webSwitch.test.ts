@@ -45,16 +45,36 @@ async function openChrome(bin: string) {
     const wait = new Map<number, (m: any) => void>();
     sock.onmessage = (e) => { const m = JSON.parse(String(e.data)); if (m.id && wait.has(m.id)) { wait.get(m.id)!(m); wait.delete(m.id); } };
     // 응답이 끊겨도 finally 의 정리까지 가도록 호출마다 시한을 둔다
-    const send = (method: string, params: unknown = {}) => new Promise<any>((r, j) => {
+    const send = (method: string, params: unknown = {}, sessionId?: string) => new Promise<any>((r, j) => {
       const id = ++n;
       const timer = setTimeout(() => { wait.delete(id); j(new Error(`cdp ${method} timed out`)); }, 15000);
       wait.set(id, (m) => { clearTimeout(timer); r(m); });
-      sock.send(JSON.stringify({ id, method, params }));
+      sock.send(JSON.stringify({ id, method, params, sessionId }));
     });
-    const ev = async (expression: string) => (await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })).result.result?.value;
+    let frameSession: string | undefined, contextId: number | undefined;
+    const ev = async (expression: string) => (await send('Runtime.evaluate', { expression, contextId, awaitPromise: true, returnByValue: true }, frameSession)).result.result?.value;
+    // superlite의 pluginFrame과 같은 격리 조건. 같은 프로세스면 새 문맥에서 실행하고, 별도 프로세스면 그 타깃에 붙는다.
+    const sandbox = async () => {
+      const onContext = (e: MessageEvent) => {
+        const { method, params } = JSON.parse(e.data);
+        if (method === 'Runtime.executionContextCreated' && params.context.auxData?.isDefault) contextId = params.context.id;
+      };
+      sock.addEventListener('message', onContext);
+      await ev(`new Promise(resolve => {
+        const f = document.createElement('iframe');
+        f.sandbox = 'allow-scripts'; f.srcdoc = '<!doctype html><body>';
+        f.onload = () => resolve(true);
+        document.body.append(f);
+      })`);
+      sock.removeEventListener('message', onContext);
+      if (contextId !== undefined) return;
+      const target = (await send('Target.getTargets')).result.targetInfos.find((t: any) => t.type === 'iframe' && t.url === 'about:srcdoc');
+      assert.ok(target, '격리된 카드 iframe');
+      frameSession = (await send('Target.attachToTarget', { targetId: target.targetId, flatten: true })).result.sessionId;
+    };
     const until = async (expression: string, what: string) => { const t = Date.now(); while (Date.now() - t < 60000) { if (await ev(expression)) return; await sleep(30); } assert.fail(`timed out: ${what}`); };
     await send('Page.enable'); await send('Runtime.enable');
-    return { send, ev, until, close };
+    return { send, ev, until, close, sandbox };
   } catch (e) {
     await close();
     throw e;
@@ -463,6 +483,10 @@ async function openTestCard(t: TestContext) {
         open: async () => ({ onClose(fn) { window.disconnect = () => { window.disconnect = null; fn(null); }; } }),
         async send(_, { id: key, method, params }) {
           calls.push([method, params]);
+          if (method === 'session.answer') {
+            window.reply = response => receive({ id: key, ...response });
+            return;
+          }
           const result = method === 'web.files' ? web
             : method === 'server.info' ? { session: id }
             : method === 'session.attach' ? { info, history: log.slice(params.since ?? 0), pending: [], queue: ${JSON.stringify(queue)} }
@@ -479,6 +503,49 @@ async function openTestCard(t: TestContext) {
   };
   return { b, mount };
 }
+
+test('카드: allow-scripts 안에서 비동기 질문에 답한다', { skip: !chrome && 'chrome 없음' }, async (t) => {
+  const card = await openTestCard(t);
+  if (!card) return;
+  const { b, mount } = card;
+  await b.sandbox();
+  assert.equal(await b.ev('location.href'), 'about:srcdoc');
+  await mount();
+  const questions = [{ title: '이름?', options: null }, { title: '범위?', options: ['여기', '전체'] }];
+  const asked = (requestId: string) => ({ kind: 'question.asked', requestId, questions });
+  await b.ev(`emit(...${JSON.stringify([asked('one'), asked('two'), { kind: 'turn.end', ok: true }])})`);
+  await b.until(`document.querySelectorAll('.card.async').length === 2`, '비동기 질문 두 장');
+  await b.ev(`
+    const [first, second] = document.querySelectorAll('.card.async');
+    const btn = first.querySelector('button'), input = first.querySelector('input[type=text]');
+    first.querySelector('label').click();
+    second.querySelectorAll('label')[1].click();
+    input.addEventListener('keydown', e => { window.composing = e.isComposing; }, { once: true });
+    input.focus();
+  `);
+  assert.equal(await b.ev('btn.disabled'), true, '직접 입력이 비었다');
+  assert.equal(await b.ev('document.querySelectorAll(".card.async :checked").length'), 2, '카드별 라디오 그룹');
+  await b.send('Input.insertText', { text: ' 바다, ' });
+  await b.send('Input.imeSetComposition', { text: '산', selectionStart: 1, selectionEnd: 1 });
+  for (const type of ['rawKeyDown', 'keyUp']) await b.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 229 });
+  assert.equal(await b.ev('window.composing && !btn.disabled'), true, '한글 조합 중 Enter');
+  await b.send('Input.insertText', { text: '산 ' });
+  assert.equal(await b.ev('btn.disabled'), false);
+  assert.equal(await b.ev(`btn.click(); btn.click(); !first.querySelector('input:enabled, button:enabled')`), true, '전송 중 잠금');
+  const sent = "calls.filter(([m]) => m === 'session.answer').map(([, p]) => p)";
+  const params = { id: 'demo', requestId: 'one', answers: ['바다, 산', '여기'] };
+  await b.until(`${sent}.length === 1`, '답변 요청');
+  assert.deepEqual(await b.ev(sent), [params]);
+  await b.ev(`reply({ error: { message: '전송 실패' } })`);
+  await b.until(`!btn.disabled && first.querySelector('[role=alert]').textContent === '전송 실패'`, '오류 후 재시도');
+  await b.ev('input.focus()');
+  for (const type of ['keyDown', 'keyUp']) await b.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: type === 'keyDown' ? '\r' : undefined });
+  await b.until(`${sent}.length === 2`, '입력칸의 Enter로 재시도');
+  await b.ev(`reply({ result: { ok: true } }); emit({ kind: 'question.answered', ...${JSON.stringify(params)} })`);
+  await b.until(`document.querySelector('.mark.ask .res')?.textContent === '답변함'`, '답변 완료');
+  assert.deepEqual(await b.ev(sent), [params, params]);
+  assert.equal(await b.ev('second.querySelector(":checked").value'), '전체');
+});
 
 test('카드 한 턴: 도구 사이 진행 글에는 버튼·완료 알림이 없고 마지막 답에만 한 번 붙는다', { skip: !chrome && 'chrome 없음' }, async (t) => {
   const card = await openTestCard(t);
