@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 // @ts-ignore — 빌드 없는 웹 ES 모듈 (tsc 검사 밖)
-import { renderInline, renderMarkdown, setFileToken } from '../web/markdown.js';
+import { linkTarget, renderInline, renderMarkdown, setFileToken } from '../web/markdown.js';
 
 test('markdown: 이미지·링크 — 웹 주소는 그대로, 로컬 절대 경로는 file?path= 로 (토큰이 있으면 붙인다); data-open 은 superlite 카드가 open 동사에 넘길 대상', () => {
   setFileToken('');
@@ -23,6 +23,36 @@ test('markdown: 이미지·링크 — 웹 주소는 그대로, 로컬 절대 경
   assert.equal(renderMarkdown('[x](javascript:alert(1))'), '<p>[x](javascript:alert(1))</p>');
   assert.equal(renderMarkdown('![a" onerror="x](/b.png)'),
     '<p><a class="img" href="file?path=%2Fb.png" data-open="/b.png" target="_blank" rel="noopener"><img src="file?path=%2Fb.png" alt="a&quot; onerror=&quot;x"></a></p>', '따옴표는 속성을 깨지 못한다');
+});
+
+test('markdown: sandbox 파일은 웹과 카드에서 절대 경로로 연다 (ticket slcode-sandbox-links)', async (t) => {
+  const reply = '[1,000턴 측정 결과](sandbox:/mnt/data/slcode-1000-turns.csv) · [세션 재개 측정 결과](sandbox:/mnt/data/slcode-resume.csv)';
+  const absolute = reply.replaceAll('sandbox:', '');
+  setFileToken('t&1');
+  t.after(() => setFileToken(''));
+  assert.equal(renderMarkdown(reply), renderMarkdown(absolute));
+  const path = '/mnt/data/sub/한글 결과 #1.csv';
+  assert.deepEqual(linkTarget('sandbox:/mnt/data/sub/%ED%95%9C글%20결과%20%231.csv', '/w'),
+    { href: `file?path=${encodeURIComponent(path)}&token=t%261`, open: path });
+  assert.equal(renderMarkdown(`![그림](<sandbox:${path}.png>)`), renderMarkdown(`![그림](<${path}.png>)`));
+  assert.equal(renderMarkdown('`' + reply + '`'), `<p><code>${reply}</code></p>`);
+  // @ts-ignore — 카드의 setNoFileUrls 가 다른 시험에 남지 않게 웹 모듈을 따로 읽는다.
+  const card = await import('../web/markdown.js?card');
+  card.setNoFileUrls();
+  assert.equal(card.renderMarkdown(reply), card.renderMarkdown(absolute));
+  assert.deepEqual(card.linkTarget('sandbox:/mnt/data/slcode-resume.csv'), { href: '', open: '/mnt/data/slcode-resume.csv' });
+});
+
+test('markdown: sandbox 는 /mnt/data/ 아래 파일만 받는다', () => {
+  for (const u of [
+    'other:/mnt/data/a', 'sandbox://mnt/data/a', 'sandbox:relative', 'sandbox:/tmp/a', 'sandbox:/mnt/data2/a',
+    'sandbox:/mnt/data/', 'sandbox:/mnt/data/sub/', 'sandbox:/mnt/data//a', 'sandbox:/mnt/data/./a',
+    'sandbox:/mnt/data/../a', 'sandbox:/mnt/data/sub/%2e%2e%2fa', 'sandbox:/mnt/data/..%5ca',
+    'sandbox:/mnt/data/%00', 'sandbox:/mnt/data/%zz',
+  ]) {
+    assert.equal(linkTarget(u, '/w'), null, u);
+    assert.equal(renderMarkdown(`[x](${u})`, '/w'), `<p>[x](${u})</p>`);
+  }
 });
 
 test('markdown: <…> 로 감싼 주소와 상대 경로(./ ../ 맨 이름) — 세션 cwd 기준 절대 경로로 풀어 file?path= 와 data-open 에 (ticket slcode-markdown-relative-links)', () => {

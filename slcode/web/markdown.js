@@ -34,8 +34,14 @@ function resolve(rel) {
 function target(raw) {
   const u = unesc(raw);
   if (/^https?:\/\//.test(u)) return { href: raw, open: raw };
+  const sandbox = u.startsWith('sandbox:/mnt/data/');
   let p = u;
-  try { p = decodeURIComponent(u); } catch {}
+  try { p = decodeURIComponent(u); } catch { if (sandbox) return null; }
+  if (sandbox) {
+    // sandbox: 는 /mnt/data/ 아래 파일에만 허용한다. 인코딩된 경로 조각도 풀고 검사한다.
+    if (/[\\\x00-\x1f]/.test(p) || p.split('/').some((s) => !s || s === '.' || s === '..')) return null;
+    p = p.slice('sandbox:'.length);
+  }
   const abs = /^(\/|[A-Za-z]:[\\/])/.test(p);
   if (!abs && (/^[A-Za-z][\w+.-]*:|^#/.test(p) || !cwd)) return null;
   if (!abs) p = resolve(p);
